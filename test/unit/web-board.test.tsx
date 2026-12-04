@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { SessionState, SubagentItem } from "../../src/core/types";
-import { Board, FinishedLanes, CollapseAllButton, COLLAPSED_KEY, COLLAPSED_MAX, PINNED_KEY, PINNED_MAX, readPinned, writePinned, readCollapsed, setAllCollapsed, StageHeader, writeCollapsed } from "../../web/components/Board";
+import { Board, pinFocusTarget, FinishedLanes, CollapseAllButton, COLLAPSED_KEY, COLLAPSED_MAX, PINNED_KEY, PINNED_MAX, readPinned, writePinned, readCollapsed, setAllCollapsed, StageHeader, writeCollapsed } from "../../web/components/Board";
 import { CARD_RUNNING_MAX, SessionCard } from "../../web/components/SessionCard";
 import { SessionModal } from "../../web/components/SessionModal";
 import { DONE_VISIBLE, stageCounts, Swimlane } from "../../web/components/Swimlane";
@@ -391,5 +391,22 @@ describe("SessionModal: Subagents", () => {
       <SessionModal session={session()} events={[]} now={NOW} tab="activity" resume={{ busy: false }} onClose={noop} onTab={noop} onResume={noop} />,
     );
     expect(html).not.toContain("subagents-title");
+  });
+});
+
+
+describe("pinFocusTarget", () => {
+  const pin = (key: string) => ({ getAttribute: (name: string) => name === "data-pin-lane" ? key : null }) as HTMLElement;
+  const root = (pins: HTMLElement[], toggle: HTMLElement | null) => ({ querySelectorAll: () => pins, querySelector: () => toggle }) as unknown as Pick<ParentNode, "querySelector" | "querySelectorAll">;
+  test("finds the matching pin, including special characters", () => {
+    const target = pin('/w/a"b] c');
+    const board = root([pin("first"), target, pin("last")], pin("toggle"));
+    expect(pinFocusTarget(board, '/w/a"b] c')).toBe(target);
+    expect(pinFocusTarget(board, "first")).not.toBe(target);
+  });
+  test("falls back to the Finished toggle or null", () => {
+    const toggle = pin("toggle");
+    expect(pinFocusTarget(root([], toggle), "gone")).toBe(toggle);
+    expect(pinFocusTarget(root([], null), "gone")).toBeNull();
   });
 });
