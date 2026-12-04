@@ -1,0 +1,64 @@
+{
+  "session_id": "1511945f-0c87-4e79-b793-4f714bd7b253",
+  "transcript_path": "~/.claude/projects/-HOME-Documents-projects-switchboard-spike-sandbox-e/1511945f-0c87-4e79-b793-4f714bd7b253.jsonl",
+  "cwd": "~/Documents/projects/switchboard/spike/sandbox/e",
+  "prompt_id": "4b08bd33-f1f5-4282-b1de-2f335fb83997",
+  "effort": {
+    "level": "medium"
+  },
+  "session_name": "sbspike-e",
+  "model": {
+    "id": "claude-haiku-5-5",
+    "display_name": "Haiku 5.5"
+  },
+  "workspace": {
+    "current_dir": "~/Documents/projects/switchboard/spike/sandbox/e",
+    "project_dir": "~/Documents/projects/switchboard/spike/sandbox/e",
+    "added_dirs": []
+  },
+  "version": "2.1.326",
+  "output_style": {
+    "name": "default"
+  },
+  "cost": {
+    "total_cost_usd": 0.0021628999999999997,
+    "total_duration_ms": 16045,
+    "total_api_duration_ms": 5906,
+    "total_lines_added": 0,
+    "total_lines_removed": 0
+  },
+  "context_window": {
+    "total_input_tokens": 65055,
+    "total_output_tokens": 81,
+    "context_window_size": 1000000,
+    "current_usage": {
+      "input_tokens": 2,
+      "output_tokens": 81,
+      "cache_creation_input_tokens": 42,
+      "cache_read_input_tokens": 65011
+    },
+    "used_percentage": 7,
+    "remaining_percentage": 93
+  },
+  "exceeds_200k_tokens": false,
+  "prompt_cache": {
+    "warm": true,
+    "caching_observed": true,
+    "ttl": "5m",
+    "expires_at": 1795780559,
+    "requests": 2,
+    "misses": 0,
+    "expected_rebuilds": 0,
+    "hit_ratio": 0.9996458378245203,
+    "cache_write_tokens": 42,
+    "miss_recache_tokens": 0,
+    "last_miss_at": null,
+    "last_miss_cause": null,
+    "miss_causes": {},
+    "recache_tokens_if_cold": 65055
+  },
+  "fast_mode": false,
+  "thinking": {
+    "enabled": true
+  }
+}

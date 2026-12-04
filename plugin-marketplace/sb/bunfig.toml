@@ -1,0 +1,3 @@
+# Switchboard plugin: intentionally empty.
+# Every command Switchboard gives Claude Code runs `bun --no-env-file --config=<this file> …`, so Bun never loads
+# the session folder's own bunfig.toml (whose `preload` would run code) or .env (which could redirect Switchboard).

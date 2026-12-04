@@ -1,0 +1,60 @@
+{
+  "name": "switchboard",
+  "version": "0.1.0",
+  "description": "A local dashboard for Claude Code sessions.",
+  "license": "MIT",
+  "author": "Vaibhav Solanki",
+  "repository": { "type": "git", "url": "git+https://github.com/VAIBHAV7500/switchboard.git" },
+  "engines": { "bun": ">=1.4" },
+  "private": true,
+  "type": "module",
+  "bin": {
+    "sb": "src/cli/sb.ts"
+  },
+  "scripts": {
+    "postinstall": "bun src/cli/path-hint.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test test/unit spike/test",
+    "test:integration": "SWITCHBOARD_INTEGRATION=1 bun test test/integration",
+    "e2e": "bun scripts/e2e-phase1.ts",
+    "e2e:phase2": "bun scripts/e2e-phase2.ts",
+    "e2e:phase3": "bun scripts/e2e-phase3.ts",
+    "e2e:phase4": "bun scripts/e2e-phase4.ts",
+    "e2e:phase5": "bun scripts/e2e-phase5.ts",
+    "e2e:phase8": "bun scripts/e2e-phase8.ts",
+    "e2e:groups": "bun scripts/e2e-groups.ts",
+    "e2e:session-view": "bun scripts/e2e-session-view.ts",
+    "e2e:composer": "bun scripts/e2e-composer.ts",
+    "e2e:copy-code": "bun scripts/e2e-copy-code.ts",
+    "demo:artifacts": "bun scripts/demo-artifacts.ts",
+    "e2e:questions": "bun scripts/e2e-questions.ts",
+    "e2e:afk": "bun scripts/e2e-afk.ts",
+    "e2e:sounds": "bun scripts/e2e-sounds.ts",
+    "measure:hooks": "bun scripts/measure-hooks.ts",
+    "chaos": "bun scripts/chaos.ts",
+    "spike": "bun spike/run.ts",
+    "spike:report": "bun spike/report.ts",
+    "spike:clean": "tmux -L sbspike kill-server 2>/dev/null; rm -rf /tmp/sbspike"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "bun-plugin-tailwind": "^0.1.2",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.82.0",
+    "mermaid": "^12.4.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "tailwind-merge": "^3.7.1",
+    "tailwindcss": "^4.3.5"
+  }
+}

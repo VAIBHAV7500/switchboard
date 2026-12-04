@@ -1,0 +1,130 @@
+import { describe, expect, test } from "bun:test";
+import { parseUpdate, startPolling, telegramApi, telegramChannel, TelegramError, TOKEN_RE, type TelegramEvent } from "../../src/server/integrations/telegram";
+
+const TOKEN = "123456789:FAKE_TOKEN_FOR_TESTS_ONLY_1234567890";
+type Call = { url: string; method: string; body: Record<string, unknown> };
+
+/** A fake Bot API: `reply(method, body)` gives each method's result (or throws to fail the request). */
+function fakeFetch(reply: (method: string, body: Record<string, unknown>) => unknown) {
+  const calls: Call[] = [];
+  const doFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const method = String(url).split("/").pop() ?? "";
+    const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    calls.push({ url: String(url), method, body });
+    const result = await reply(method, body);
+    return Response.json(result instanceof Error ? { ok: false, description: result.message } : { ok: true, result });
+  }) as unknown as typeof fetch;
+  return { calls, fetch: doFetch };
+}
+
+describe("telegramApi", () => {
+  test("posts JSON to <base>/bot<token>/<method> and answers the result", async () => {
+    const fake = fakeFetch(() => ({ username: "sb_bot" }));
+    const api = telegramApi(TOKEN, { fetch: fake.fetch, apiBase: "http://fake" });
+    expect(await api("getMe")).toEqual({ username: "sb_bot" });
+    expect(fake.calls[0]?.url).toBe(`http://fake/bot${TOKEN}/getMe`);
+  });
+
+  test("Telegram's refusal becomes its description; a network failure never shows the token", async () => {
+    const refused = telegramApi(TOKEN, { fetch: fakeFetch(() => new Error("Unauthorized")).fetch });
+    expect(refused("getMe")).rejects.toThrow(new TelegramError("Unauthorized"));
+    const down = telegramApi(TOKEN, { fetch: (async () => Promise.reject(new Error(`connect failed for /bot${TOKEN}/getMe`))) as unknown as typeof fetch });
+    const error = await down("getMe").catch((e: Error) => e);
+    expect(String(error)).toContain("couldn’t reach Telegram");
+    expect(String(error)).not.toContain(TOKEN);
+  });
+
+  test("token format", () => {
+    expect(TOKEN_RE.test(TOKEN)).toBe(true);
+    for (const bad of ["", "abc", "123:short", `${TOKEN} `, "xoxb-123"]) expect(TOKEN_RE.test(bad)).toBe(false);
+  });
+});
+
+describe("parseUpdate", () => {
+  test("/start <code> from the pairing link, with the chat it came from", () => {
+    const u = { update_id: 1, message: { message_id: 5, text: "/start abc_123", from: { id: 7 }, chat: { id: 7, type: "private" } } };
+    expect(parseUpdate(u)).toEqual({ kind: "start", code: "abc_123", chatId: 7, userId: 7, isPrivate: true });
+    expect(parseUpdate({ ...u, message: { ...u.message, chat: { id: -9, type: "group" } } })).toMatchObject({ isPrivate: false });
+  });
+
+  test("a button press", () => {
+    const u = { update_id: 2, callback_query: { id: "q1", data: "sb:x", from: { id: 7 }, message: { message_id: 11, chat: { id: 7 } } } };
+    expect(parseUpdate(u)).toEqual({ kind: "press", queryId: "q1", data: "sb:x", chatId: 7, userId: 7, messageId: 11 });
+  });
+
+  test("anything else is ignored", () => {
+    for (const u of [null, {}, { message: { text: "hello", from: { id: 1 }, chat: { id: 1 } } }, { message: { text: "/start", from: { id: 1 }, chat: { id: 1 } } }, { callback_query: { id: "q", from: { id: 1 } } }])
+      expect(parseUpdate(u)).toBeUndefined();
+  });
+});
+
+describe("startPolling", () => {
+  test("hands over each update once, confirming it by offset; a failed poll is reported and retried", async () => {
+    let polls = 0;
+    const fake = fakeFetch((method) => {
+      if (method !== "getUpdates") return true;
+      polls++;
+      if (polls === 1) return [{ update_id: 10, callback_query: { id: "q", data: "d", from: { id: 1 }, message: { message_id: 2, chat: { id: 1 } } } }];
+      if (polls === 2) return new Error("Bad Gateway");
+      return [];
+    });
+    const events: TelegramEvent[] = [];
+    const errors: string[] = [];
+    const poller = startPolling(telegramApi(TOKEN, { fetch: fake.fetch }), (e) => events.push(e), { onError: (m) => errors.push(m), retryMs: 5, minEmptyPollMs: 5 });
+    while (polls < 4) await Bun.sleep(5);
+    poller.stop();
+    expect(events).toHaveLength(1);
+    expect(errors).toEqual(["Bad Gateway"]);
+    const offsets = fake.calls.filter((c) => c.method === "getUpdates").map((c) => c.body.offset);
+    expect(offsets.slice(0, 3)).toEqual([0, 11, 11]);
+    expect(fake.calls[0]?.body).toMatchObject({ timeout: 30, allowed_updates: ["message", "callback_query"] });
+  });
+
+  test("an empty answer that comes back at once isn't asked for again at once", async () => {
+    let polls = 0;
+    const fake = fakeFetch(() => (polls++, []));
+    const poller = startPolling(telegramApi(TOKEN, { fetch: fake.fetch }), () => {}, { onError: () => {}, minEmptyPollMs: 50 });
+    await Bun.sleep(120);
+    poller.stop();
+    expect(polls).toBeGreaterThanOrEqual(2);
+    expect(polls).toBeLessThanOrEqual(4);
+  });
+
+  test("a handler that throws doesn't stop polling", async () => {
+    let polls = 0;
+    const fake = fakeFetch(() => (++polls <= 2 ? [{ update_id: polls, message: { text: "/start x", from: { id: 1 }, chat: { id: 1, type: "private" } } }] : []));
+    const errors: string[] = [];
+    const poller = startPolling(
+      telegramApi(TOKEN, { fetch: fake.fetch }),
+      () => {
+        throw new Error("boom");
+      },
+      { onError: (m) => errors.push(m), minEmptyPollMs: 5 },
+    );
+    while (polls < 3) await Bun.sleep(5);
+    poller.stop();
+    expect(errors).toEqual(["a Telegram update failed: boom", "a Telegram update failed: boom"]);
+  });
+});
+
+describe("telegramChannel", () => {
+  test("posts plain text with an inline keyboard, and edits it (dropping the keyboard when there are no buttons)", async () => {
+    const fake = fakeFetch((method) => (method === "sendMessage" ? { message_id: 99 } : true));
+    const channel = telegramChannel(telegramApi(TOKEN, { fetch: fake.fetch }), 42);
+    const ref = await channel.post({ text: "hi", rows: [[{ label: "Approve", data: "sb:a" }]] });
+    expect(ref).toEqual({ chat: "42", id: "99" });
+    expect(fake.calls[0]?.body).toEqual({ chat_id: 42, text: "hi", reply_markup: { inline_keyboard: [[{ text: "Approve", callback_data: "sb:a" }]] } });
+    expect(fake.calls[0]?.body).not.toHaveProperty("parse_mode");
+    await channel.edit(ref, { text: "done", rows: [] });
+    expect(fake.calls[1]).toMatchObject({ method: "editMessageText", body: { chat_id: 42, message_id: 99, text: "done", reply_markup: { inline_keyboard: [] } } });
+    await channel.post({ text: "no buttons", rows: [] });
+    expect(fake.calls[2]?.body).not.toHaveProperty("reply_markup");
+  });
+
+  test("an edit to the same text is fine; other failures are thrown", async () => {
+    const same = telegramChannel(telegramApi(TOKEN, { fetch: fakeFetch(() => new Error("Bad Request: message is not modified")).fetch }), 1);
+    expect(same.edit({ chat: "1", id: "2" }, { text: "x", rows: [] })).resolves.toBeUndefined();
+    const gone = telegramChannel(telegramApi(TOKEN, { fetch: fakeFetch(() => new Error("Bad Request: message to edit not found")).fetch }), 1);
+    expect(gone.edit({ chat: "1", id: "2" }, { text: "x", rows: [] })).rejects.toThrow("message to edit not found");
+  });
+});

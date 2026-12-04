@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "types": ["bun"],
+    "jsx": "react-jsx",
+    "paths": { "@/*": ["./web/*"] },
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "noFallthroughCasesInSwitch": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": ["spike/**/*.ts", "src/**/*.ts", "test/**/*.ts", "test/**/*.tsx", "scripts/**/*.ts", "plugin-marketplace/**/*.ts", "web/**/*.ts", "web/**/*.tsx"]
+}

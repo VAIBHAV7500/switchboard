@@ -1,0 +1,5 @@
+{
+  "name": "sbspike",
+  "version": "0.0.0",
+  "description": "Switchboard integration spike: records hook payloads for scenario g (packaging)."
+}

@@ -1,0 +1,157 @@
+/* source(none): without it Tailwind scans the folder the server was started in (`cd /tmp && sb start` crashed the build). */
+@import "tailwindcss" source(none);
+@import "@xterm/xterm/css/xterm.css";
+@source "./";
+
+/*
+ * Two accents only: attention (amber, "needs you") and active (emerald, "working"). Nothing else borrows them:
+ * focus is neutral (the foreground), and the solid accents are fills, never text (text uses the -soft-foreground tokens).
+ * `--border` separates; `--input` outlines a field or select, at 3:1 against the card and the page.
+ * Every value is inside sRGB, so it renders and measures the same on any display (test/unit/interface-tokens.test.ts).
+ * One theme switch, `data-theme` on <html> (web/lib/theme.ts): light values here, dark (the default,
+ * shipped in index.html) below. The OS preference doesn't override the choice made in the dashboard.
+ */
+:root {
+  color-scheme: light;
+  --background: oklch(0.985 0 0);
+  --foreground: oklch(0.21 0.006 286);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.21 0.006 286);
+  --muted: oklch(0.967 0.001 286);
+  --muted-foreground: oklch(0.45 0.016 286);
+  --border: oklch(0.91 0.004 286);
+  --input: oklch(0.62 0.004 286);
+  /* Board columns: a soft fill under each stage, so empty stages read as columns without outlines. */
+  --track: oklch(0.97 0.002 286);
+  --ring: var(--foreground);
+  --attention: oklch(0.77 0.16 70);
+  --attention-foreground: oklch(0.28 0.07 46);
+  --attention-soft: oklch(0.96 0.05 90);
+  --attention-soft-foreground: oklch(0.41 0.11 46);
+  --active: oklch(0.53 0.11 163);
+  --active-foreground: oklch(0.99 0 0);
+  --active-soft: oklch(0.95 0.05 163);
+  --active-soft-foreground: oklch(0.38 0.075 166);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --background: oklch(0.18 0 0);
+  --foreground: oklch(0.92 0 0);
+  --card: oklch(0.22 0 0);
+  --card-foreground: oklch(0.92 0 0);
+  --muted: oklch(0.27 0 0);
+  --muted-foreground: oklch(0.74 0 0);
+  --border: oklch(0.32 0 0);
+  --input: oklch(0.55 0 0);
+  --track: oklch(0.2 0 0);
+  --attention-soft: oklch(0.3 0.06 60);
+  --attention-soft-foreground: oklch(0.9 0.1 85);
+  --active-soft: oklch(0.3 0.05 163);
+  --active-soft-foreground: oklch(0.88 0.1 163);
+}
+
+/* Tailwind's `dark:` follows the same switch, never the OS. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* Esc hides the card tips (web/components/Board.tsx). Unlayered, so it wins over the hover utilities. */
+[data-tips-hidden] [data-context-tip] {
+  visibility: hidden;
+  opacity: 0;
+}
+
+/* While the theme switches, nothing transitions, so every colour changes in one frame instead of smearing. The toggle's icon cross-fade is exempt. */
+[data-theme-switching] *:not([data-theme-icon]),
+[data-theme-switching] *::before,
+[data-theme-switching] *::after {
+  transition: none !important;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-track: var(--track);
+  --color-ring: var(--ring);
+  --color-attention: var(--attention);
+  --color-attention-foreground: var(--attention-foreground);
+  --color-attention-soft: var(--attention-soft);
+  --color-attention-soft-foreground: var(--attention-soft-foreground);
+  --color-active: var(--active);
+  --color-active-foreground: var(--active-foreground);
+  --color-active-soft: var(--active-soft);
+  --color-active-soft-foreground: var(--active-soft-foreground);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  /* The header is sticky from 1024px (where it carries the stage row): keep focused cards and lane toggles clear of it. */
+  @media (min-width: 64rem) {
+    html {
+      scroll-padding-top: 9rem;
+    }
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+}
+
+/* Kanban: a card slides to its new column when its session changes stage (web/lib/motion.ts). */
+::view-transition-group(*) {
+  animation-duration: 250ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/*
+ * Overlays enter; they leave instantly, so focus can go straight back to the card that opened them.
+ * Everyone gets the fade. Movement and scale join it only without a reduced-motion preference.
+ * The hidden state lives in the `from` keyframe, so an overlay whose animation never runs is still visible.
+ */
+@keyframes sb-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes sb-slide-in {
+  from {
+    opacity: 0;
+    translate: 2.5rem 0;
+  }
+}
+@keyframes sb-grow-in {
+  from {
+    opacity: 0;
+    scale: 0.98;
+  }
+}
+.sb-backdrop {
+  animation: sb-fade-in 250ms ease-out both;
+}
+.sb-drawer,
+.sb-modal {
+  animation: sb-fade-in 350ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sb-drawer {
+    animation-name: sb-slide-in;
+  }
+  .sb-modal {
+    animation-name: sb-grow-in;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}

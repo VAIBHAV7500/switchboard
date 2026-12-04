@@ -1,0 +1,25 @@
+{
+  "session_id": "a02a8fba-1ac2-4bdd-b6d3-66078aa9cdc3",
+  "transcript_path": "~/.claude/projects/-HOME-Documents-projects-switchboard-spike-sandbox-b-allow/a02a8fba-1ac2-4bdd-b6d3-66078aa9cdc3.jsonl",
+  "cwd": "~/Documents/projects/switchboard/spike/sandbox/b-allow",
+  "prompt_id": "a67a5f9f-b107-4228-91a2-183e3a6e8276",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "printf ok > /tmp/sbspike/b-allow.flag",
+    "description": "Write \"ok\" to the b-allow flag file"
+  },
+  "tool_response": {
+    "stdout": "",
+    "stderr": "",
+    "interrupted": false,
+    "isImage": false,
+    "noOutputExpected": false
+  },
+  "tool_use_id": "toolu_01K2F11nQEegAT9ZqBRdr6rZ",
+  "duration_ms": 1420
+}

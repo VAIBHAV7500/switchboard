@@ -1,0 +1,163 @@
+/**
+ * Starts Claude Code inside tmux, for `sb new` and the dashboard's "New session" / "Resume in tmux".
+ * Sessions go on tmux's default server (so `tmux ls` / `tmux attach` just work). argv only.
+ */
+import { statSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
+import { envVar } from "../core/env";
+import { argLiteral, formatLiteral, isPaneId, serverArgs, SESSION_PREFIX, tmuxRunner, type Env, type TmuxRun } from "./tmux";
+
+export type LaunchErrorCode = "invalid-name" | "invalid-dir" | "invalid-session" | "exists" | "no-claude" | "tmux-failed";
+
+export class LaunchError extends Error {
+  constructor(
+    readonly code: LaunchErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = "LaunchError";
+  }
+}
+
+export interface LaunchResult {
+  session: string;
+  pane: string;
+  socket: string;
+  /** The claude process's PID; matches the hooks' `pid`, unlike the pane, which hook-spawned `claude -p` children share. */
+  pid: number;
+  dir: string;
+}
+
+export interface LaunchRequest {
+  name: string;
+  dir: string;
+  args?: string[];
+}
+
+export interface LaunchConfig {
+  run: TmuxRun;
+  serverArgs: string[];
+  claude: string | undefined;
+  /** Extra variables for the claude process (`-e KEY=VALUE`). */
+  env: Record<string, string>;
+  home: string;
+}
+
+export const NAME_MAX = 40;
+const LAUNCH_FORMAT = "#{session_name}\t#{pane_id}\t#{socket_path}\t#{pane_pid}";
+/** Always argv through env: no shell (tmux runs a lone argument via `sh -c`), and env execs, so pane_pid is claude's PID. */
+const ENV_BIN = "/usr/bin/env";
+const SESSION_ID_RE = /^[0-9a-f-]{8,64}$/i;
+
+/**
+ * A name for a session started without one: the first 8 hex digits of a random UUID (the same length as the
+ * dashboard's short session ids), so the tmux session reads `sb-3f2a1c9e`. A clash is refused like any taken name.
+ */
+export function randomSessionName(uuid: () => string = () => crypto.randomUUID()): string {
+  return uuid().replace(/-/g, "").slice(0, 8);
+}
+
+/** tmux turns `.` and `:` into `_` and matches names by prefix, so Switchboard uses its own safe alphabet and prefix. */
+export function safeSessionName(name: string): string {
+  const cleaned = name.trim().replace(/[^A-Za-z0-9_-]/g, "-").slice(0, NAME_MAX);
+  if (!/[A-Za-z0-9]/.test(cleaned)) throw new LaunchError("invalid-name", "The name needs at least one letter or digit");
+  return cleaned.startsWith(SESSION_PREFIX) ? cleaned : `${SESSION_PREFIX}${cleaned}`;
+}
+
+/** tmux silently falls back to $HOME for a missing -c folder, so the folder is checked first. */
+export function validateDir(dir: string, home: string): string {
+  const raw = dir.trim();
+  if (!raw) throw new LaunchError("invalid-dir", "Choose a folder");
+  const expanded = raw === "~" ? home : raw.startsWith("~/") ? join(home, raw.slice(2)) : raw;
+  if (!isAbsolute(expanded)) throw new LaunchError("invalid-dir", "Use an absolute folder path, or one starting with ~/");
+  const abs = resolve(expanded);
+  let isDir: boolean;
+  try {
+    isDir = statSync(abs).isDirectory();
+  } catch {
+    throw new LaunchError("invalid-dir", `Folder not found: ${abs}`);
+  }
+  if (!isDir) throw new LaunchError("invalid-dir", `Not a folder: ${abs}`);
+  return abs;
+}
+
+export interface NewSessionSpec {
+  session: string;
+  dir: string;
+  env: Record<string, string>;
+  claude: string;
+  args: string[];
+  serverArgs: string[];
+}
+
+/**
+ * `-c` is a tmux format (a folder named `#(cmd)` would run cmd), so `#` is escaped; any argument
+ * ending in `;` would split the command, so it is escaped too. `remain-on-exit failed` keeps the
+ * pane when claude exits with an error (bad flag, unknown --resume id), so its message stays visible.
+ */
+export function newSessionArgs(o: NewSessionSpec): string[] {
+  const envArgs = Object.entries(o.env).flatMap(([key, value]) => ["-e", argLiteral(`${key}=${value}`)]);
+  const command = [o.claude, ...o.args].map(argLiteral);
+  return [
+    ...o.serverArgs,
+    "new-session", "-d", "-s", o.session, "-c", argLiteral(formatLiteral(o.dir)), ...envArgs, "-P", "-F", LAUNCH_FORMAT, "--", ENV_BIN, "--", ...command,
+    ";", "set-option", "-w", "-t", `=${o.session}:`, "remain-on-exit", "failed",
+  ];
+}
+
+/** A leftover session whose panes have all exited (kept by remain-on-exit) can be replaced. */
+function isDeadSession(cfg: LaunchConfig, session: string): boolean {
+  const r = cfg.run([...cfg.serverArgs, "list-panes", "-s", "-t", `=${session}`, "-F", "#{pane_dead}"]);
+  const flags = r.stdout.split("\n").filter(Boolean);
+  return r.code === 0 && flags.length > 0 && flags.every((f) => f === "1");
+}
+
+export function parseLaunchOutput(stdout: string, dir: string): LaunchResult {
+  const [session, pane, socket, pidText] = stdout.trim().split("\t");
+  const pid = Number(pidText);
+  if (!session || !isPaneId(pane) || !socket?.startsWith("/") || !Number.isInteger(pid) || pid <= 0) {
+    throw new LaunchError("tmux-failed", `Unexpected tmux output: ${stdout.trim().slice(0, 200)}`);
+  }
+  return { session, pane, socket, pid, dir };
+}
+
+const exists = (session: string) => new LaunchError("exists", `A tmux session named ${session} already exists`);
+
+export function launchSession(cfg: LaunchConfig, req: LaunchRequest): LaunchResult {
+  const session = safeSessionName(req.name);
+  const dir = validateDir(req.dir, cfg.home);
+  if (!cfg.claude) throw new LaunchError("no-claude", "The claude command was not found on PATH");
+  // `=` makes the match exact: plain `-t sb-foo` also matches sb-foobar.
+  if (cfg.run([...cfg.serverArgs, "has-session", "-t", `=${session}`]).code === 0) {
+    if (!isDeadSession(cfg, session)) throw exists(session);
+    cfg.run([...cfg.serverArgs, "kill-session", "-t", `=${session}`]);
+  }
+  const r = cfg.run(newSessionArgs({ session, dir, env: cfg.env, claude: cfg.claude, args: req.args ?? [], serverArgs: cfg.serverArgs }));
+  // new-session prints the pane only once claude has started; a later step failing (e.g. remain-on-exit
+  // "failed" on tmux < 3.3) must not report a running session as a failed launch.
+  if (r.code !== 0 && !r.stdout.trim()) {
+    if (/duplicate session/i.test(r.stderr)) throw exists(session);
+    throw new LaunchError("tmux-failed", `tmux could not start the session: ${r.stderr.trim() || `exit ${r.code}`}`);
+  }
+  return parseLaunchOutput(r.stdout, dir);
+}
+
+export function resumeArgs(sessionId: string): string[] {
+  if (!SESSION_ID_RE.test(sessionId)) throw new LaunchError("invalid-session", "Not a Claude Code session id");
+  return ["--resume", sessionId];
+}
+
+export const resumeName = (sessionId: string): string => `resume-${sessionId.slice(0, 8)}`;
+
+/** Real configuration. SWITCHBOARD_TMUX_SOCKET (a private `-L` server) and SWITCHBOARD_CLAUDE_BIN exist for tests. */
+export function launchConfig(env: Env = process.env): LaunchConfig {
+  const home = envVar(env, "HOME");
+  return {
+    run: tmuxRunner(env),
+    serverArgs: serverArgs(env.SWITCHBOARD_TMUX_SOCKET),
+    claude: env.SWITCHBOARD_CLAUDE_BIN || Bun.which("claude", { PATH: env.PATH ?? "" }) || undefined,
+    env: home ? { SWITCHBOARD_HOME: home } : {},
+    home: env.HOME || homedir(),
+  };
+}

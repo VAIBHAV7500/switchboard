@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- The Switchboard mark (web/components/SwitchboardMark.tsx) on its tile; light tile on dark browser chrome. -->
+  <style>
+    .tile { fill: #18181b; }
+    .mark { color: #fafafa; }
+    @media (prefers-color-scheme: dark) {
+      .tile { fill: #ebebeb; }
+      .mark { color: #18181b; }
+    }
+  </style>
+  <rect class="tile" width="32" height="32" rx="8"/>
+  <g class="mark" transform="translate(5 5) scale(0.9167)" fill="none" stroke="currentColor" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="5.5" cy="12" r="3"/>
+    <circle cx="18.5" cy="12" r="3"/>
+    <path d="M8.5 12h7"/>
+    <circle cx="18.5" cy="4.5" r="2" fill="currentColor" stroke="none"/>
+    <circle cx="18.5" cy="19.5" r="2" fill="currentColor" stroke="none"/>
+  </g>
+</svg>

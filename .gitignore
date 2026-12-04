@@ -1,0 +1,14 @@
+node_modules/
+spike/out/
+spike/sandbox/
+*.log
+
+.ccg/
+SESSION_SUMMARIES.md
+.claude/PRP[s]/
+.claude/settings.local.json
+.DS_Store
+.env
+.env.*
+*.tsbuildinfo
+coverage/

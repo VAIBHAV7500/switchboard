@@ -1,0 +1,9 @@
+{
+  "session_id": "a4660494-1d7c-4793-9120-3687e5440efb",
+  "transcript_path": "~/.claude/projects/-HOME-Documents-projects-switchboard-spike-sandbox-b-wait/a4660494-1d7c-4793-9120-3687e5440efb.jsonl",
+  "cwd": "~/Documents/projects/switchboard/spike/sandbox/b-wait",
+  "prompt_id": "f01babb7-efe6-4460-be93-391575e8d149",
+  "hook_event_name": "Notification",
+  "message": "Claude needs your permission",
+  "notification_type": "permission_prompt"
+}

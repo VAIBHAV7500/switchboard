@@ -1,0 +1,26 @@
+{
+  "description": "Switchboard: append every hook event to the local spool (async, silent, fail-open); sb-approve lets the dashboard answer permission prompts when `sb approvals on` (otherwise it exits at once)",
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "bun --no-env-file --config=\"${CLAUDE_PLUGIN_ROOT}/bunfig.toml\" \"${CLAUDE_PLUGIN_ROOT}/scripts/sb-hook.ts\"", "async": true, "timeout": 10 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "bun --no-env-file --config=\"${CLAUDE_PLUGIN_ROOT}/bunfig.toml\" \"${CLAUDE_PLUGIN_ROOT}/scripts/sb-hook.ts\"", "async": true, "timeout": 10 }] }],
+    "PreToolUse": [{ "hooks": [{ "type": "command", "command": "bun --no-env-file --config=\"${CLAUDE_PLUGIN_ROOT}/bunfig.toml\" \"${CLAUDE_PLUGIN_ROOT}/scripts/sb-hook.ts\"", "async": true, "timeout": 10 }] }],
+    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "bun --no-env-file --config=\"${CLAUDE_PLUGIN_ROOT}/bunfig.toml\" \"${CLAUDE_PLUGIN_ROOT}/scripts/sb-hook.ts\"", "async": true, "timeout": 10 }] }],
+    "PostToolUseFailure": [{ "hooks": [{ "type": "command", "command": "bun --no-env-file --config=\"${CLAUDE_PLUGIN_ROOT}/bunfig.toml\" \"${CLAUDE_PLUGIN_ROOT}/scripts/sb-hook.ts\"", "async": true, "timeout": 10 }] }],
+    "PermissionRequest": [{ "hooks": [
+      { "type": "command", "command": "bun --no-env-file --config=\"${CLAUDE_PLUGIN_ROOT}/bunfig.toml\" \"${CLAUDE_PLUGIN_ROOT}/scripts/sb-hook.ts\"", "async": true, "timeout": 10 },
+      { "type": "command", "command": "bun --no-env-file --config=\"${CLAUDE_PLUGIN_ROOT}/bunfig.toml\" \"${CLAUDE_PLUGIN_ROOT}/scripts/sb-approve.ts\"", "timeout": 630 }
+    ] }],
+    "PermissionDenied": [{ "hooks": [{ "type": "command", "command": "bun --no-env-file --config=\"${CLAUDE_PLUGIN_ROOT}/bunfig.toml\" \"${CLAUDE_PLUGIN_ROOT}/scripts/sb-hook.ts\"", "async": true, "timeout": 10 }] }],
+    "Notification": [{ "hooks": [{ "type": "command", "command": "bun --no-env-file --config=\"${CLAUDE_PLUGIN_ROOT}/bunfig.toml\" \"${CLAUDE_PLUGIN_ROOT}/scripts/sb-hook.ts\"", "async": true, "timeout": 10 }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "bun --no-env-file --config=\"${CLAUDE_PLUGIN_ROOT}/bunfig.toml\" \"${CLAUDE_PLUGIN_ROOT}/scripts/sb-hook.ts\"", "async": true, "timeout": 10 }] }],
+    "StopFailure": [{ "hooks": [{ "type": "command", "command": "bun --no-env-file --config=\"${CLAUDE_PLUGIN_ROOT}/bunfig.toml\" \"${CLAUDE_PLUGIN_ROOT}/scripts/sb-hook.ts\"", "async": true, "timeout": 10 }] }],
+    "SubagentStart": [{ "hooks": [{ "type": "command", "command": "bun --no-env-file --config=\"${CLAUDE_PLUGIN_ROOT}/bunfig.toml\" \"${CLAUDE_PLUGIN_ROOT}/scripts/sb-hook.ts\"", "async": true, "timeout": 10 }] }],
+    "SubagentStop": [{ "hooks": [{ "type": "command", "command": "bun --no-env-file --config=\"${CLAUDE_PLUGIN_ROOT}/bunfig.toml\" \"${CLAUDE_PLUGIN_ROOT}/scripts/sb-hook.ts\"", "async": true, "timeout": 10 }] }],
+    "TaskCreated": [{ "hooks": [{ "type": "command", "command": "bun --no-env-file --config=\"${CLAUDE_PLUGIN_ROOT}/bunfig.toml\" \"${CLAUDE_PLUGIN_ROOT}/scripts/sb-hook.ts\"", "async": true, "timeout": 10 }] }],
+    "TaskCompleted": [{ "hooks": [{ "type": "command", "command": "bun --no-env-file --config=\"${CLAUDE_PLUGIN_ROOT}/bunfig.toml\" \"${CLAUDE_PLUGIN_ROOT}/scripts/sb-hook.ts\"", "async": true, "timeout": 10 }] }],
+    "PreCompact": [{ "hooks": [{ "type": "command", "command": "bun --no-env-file --config=\"${CLAUDE_PLUGIN_ROOT}/bunfig.toml\" \"${CLAUDE_PLUGIN_ROOT}/scripts/sb-hook.ts\"", "async": true, "timeout": 10 }] }],
+    "PostCompact": [{ "hooks": [{ "type": "command", "command": "bun --no-env-file --config=\"${CLAUDE_PLUGIN_ROOT}/bunfig.toml\" \"${CLAUDE_PLUGIN_ROOT}/scripts/sb-hook.ts\"", "async": true, "timeout": 10 }] }],
+    "CwdChanged": [{ "hooks": [{ "type": "command", "command": "bun --no-env-file --config=\"${CLAUDE_PLUGIN_ROOT}/bunfig.toml\" \"${CLAUDE_PLUGIN_ROOT}/scripts/sb-hook.ts\"", "async": true, "timeout": 10 }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "bun --no-env-file --config=\"${CLAUDE_PLUGIN_ROOT}/bunfig.toml\" \"${CLAUDE_PLUGIN_ROOT}/scripts/sb-hook.ts\"", "timeout": 5 }] }]
+  }
+}
