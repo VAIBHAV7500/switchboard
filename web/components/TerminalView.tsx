@@ -154,7 +154,10 @@ export function TerminalView({ target, label }: Props) {
       webgl.onContextLoss(() => webgl.dispose());
       term.loadAddon(webgl);
     } catch {
-      // ponytail: no WebGL2 (rare) → stay on the DOM renderer.
+      // No WebGL2 (hardware acceleration off, or the GPU is blocklisted) → stay on xterm's DOM renderer,
+      // which reflows cells on scroll and lags in a long session. Warn so this is diagnosable: the fix is
+      // to enable hardware acceleration in the browser (chrome://gpu should show WebGL2 as hardware accelerated).
+      console.warn("Switchboard terminal: WebGL2 unavailable, using the slower DOM renderer. Enable hardware acceleration in your browser for smooth scrolling.");
     }
     term.textarea?.setAttribute("aria-describedby", hintId);
     fit.fit();
