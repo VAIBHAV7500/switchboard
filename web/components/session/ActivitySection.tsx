@@ -173,7 +173,7 @@ export function ActivitySection({ session: s, events, now, canLoadMore = false, 
       </Block>
 
       {/* Keyed, so attached files and the loaded skills never carry over to another session. */}
-      {s.status !== "ended" && s.tmuxPane ? <PromptComposer key={s.sessionId} sessionId={s.sessionId} blocked={s.status === "needs_approval"} /> : null}
+      {s.status !== "ended" && s.tmuxPane ? <PromptComposer key={s.sessionId} sessionId={s.sessionId} sessionStatus={s.status} blocked={s.status === "needs_approval"} /> : null}
 
       {progress && s.tasks.length > 0 ? <TasksBlock tasks={s.tasks} /> : null}
 
