@@ -1,5 +1,5 @@
 import type { SessionTab } from "../lib/route";
-import { ChevronRight, Layers, Loader, Pencil, Plus } from "lucide-react";
+import { ChevronRight, Layers, Loader, Pencil, Pin, Plus } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import type { SessionState } from "../../src/core/types";
 import { lastSegment, STAGES, type Epic, type Stage } from "../lib/board";
@@ -30,6 +30,7 @@ interface Props {
   launching?: boolean;
   /** A group lane's ✎: edits the group. */
   onEditGroup?(groupId: string): void;
+  onTogglePin?(key: string): void;
 }
 
 /** "api, sdk, docs +2": a group's repositories by name. */
@@ -140,7 +141,7 @@ function LaneLocation({ epic }: { epic: Epic }) {
 }
 
 /** An Epic: every session of one repository (or folder), or of a session group, across the five stages. */
-export function Swimlane({ epic, now, windowDays = DEFAULT_WINDOW_DAYS, collapsed, onToggle, onOpen, onNewSessionIn, launching = false, onEditGroup }: Props) {
+export function Swimlane({ epic, now, windowDays = DEFAULT_WINDOW_DAYS, collapsed, onToggle, onOpen, onNewSessionIn, launching = false, onEditGroup, onTogglePin }: Props) {
   const id = useId();
   const [allDone, setAllDone] = useState(false);
   const isGroup = epic.kind === "group";
@@ -194,6 +195,20 @@ export function Swimlane({ epic, now, windowDays = DEFAULT_WINDOW_DAYS, collapse
             data-edit-group={epic.groupId}
           >
             <Pencil aria-hidden="true" />
+          </Button>
+        ) : null}
+        {onTogglePin ? (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="-mx-1 size-7"
+            aria-label={`Pin ${epic.name}`}
+            aria-pressed={epic.pinned}
+            title={epic.pinned ? "Unpin: let this lane fold into Finished when its sessions end" : "Pin: keep this lane open and first"}
+            onClick={() => onTogglePin(epic.key)}
+            data-pin-lane={epic.key}
+          >
+            <Pin aria-hidden="true" fill={epic.pinned ? "currentColor" : undefined} className={epic.pinned ? "text-foreground" : "text-muted-foreground"} />
           </Button>
         ) : null}
         {epic.waiting > 0 ? <Badge variant="attention-soft">{epic.waiting} need you</Badge> : null}
