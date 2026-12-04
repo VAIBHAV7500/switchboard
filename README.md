@@ -1,4 +1,4 @@
-# <img src="web/favicon.svg" alt="" width="32" height="32" align="absmiddle"> Switchboard (`sb`)
+# Switchboard (`sb`)
 
 One place to see every coding-agent session on this machine (Claude Code today): what each is doing, which one needs you, and when one has ended. You can answer its permission prompts, open its terminal in the browser, and see what it costs. It works for sessions in tmux and in plain terminals. It is local-only, and it does nothing to your sessions when it isn't running.
 
@@ -214,16 +214,7 @@ Everything stays on this machine; Switchboard makes no network requests (except 
 | Something else | `~/.switchboard/server.log` |
 
 ## How it works
-```
-claude session ──hooks (async, silent)──▶ ~/.switchboard/spool/<date>.jsonl
-       │ statusline, approval hook ──▶ (same spool)
-       ▼                                          │  tail (exactly-once offsets)
-  tmux pane ◀── terminal / send-keys ──┐          ▼
-                                       └── Switchboard server (Bun, 127.0.0.1) ── SQLite ── state machine
-                                                  │                              + liveness sweep
-                                                  ▼                              + transcript reconcile
-                                          dashboard (React) · JSON + WebSocket API
-```
+![Claude Code session to hooks (async, silent; statusline and approvals) to an append-only JSONL spool, tailed exactly once by the Switchboard server (Bun, 127.0.0.1 only; SQLite, state machine, liveness and reconcile), which serves the React dashboard over JSON and WebSocket, types into the session's tmux pane (browser terminal, send keys) and, in optional AFK mode, relays to Slack or Telegram.](docs/images/how-it-works.png)
 - **Hooks** (`plugin-marketplace/sb/`):
   - `sb-hook.ts` appends one line per event and records the tmux pane and the claude PID;
   - `sb-approve.ts` waits for dashboard decisions when approvals are on (AFK mode answers through the same decisions);
