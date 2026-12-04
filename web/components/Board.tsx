@@ -107,14 +107,14 @@ export function StageHeader({ epics }: { epics: Epic[] }) {
 }
 
 /**
- * A card or pin control that moves may become a new element. If the old one had focus, focus its new copy,
+ * A card that changes column or lane is a new element. If the old one had focus, focus its new copy,
  * so keyboard users keep their place. Focus that moved elsewhere (the old card still exists) is left alone.
  */
 function useKeepCardFocus(): void {
   const focused = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const onFocusIn = (e: FocusEvent) => {
-      focused.current = e.target instanceof Element ? e.target.closest<HTMLElement>("[data-session-id], [data-pin-lane]") : null;
+      focused.current = e.target instanceof Element ? e.target.closest<HTMLElement>("[data-session-id]") : null;
     };
     document.addEventListener("focusin", onFocusIn);
     return () => document.removeEventListener("focusin", onFocusIn);
@@ -122,8 +122,7 @@ function useKeepCardFocus(): void {
   useLayoutEffect(() => {
     const old = focused.current;
     if (!old || old.isConnected || (document.activeElement && document.activeElement !== document.body)) return;
-    const attribute = old.hasAttribute("data-pin-lane") ? "data-pin-lane" : "data-session-id";
-    const next = document.querySelector<HTMLElement>(`[${attribute}="${CSS.escape(old.getAttribute(attribute) ?? "")}"]`);
+    const next = document.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(old.dataset.sessionId ?? "")}"]`);
     focused.current = next;
     next?.focus({ preventScroll: true });
   });
@@ -203,10 +202,24 @@ export function FinishedLanes({ epics, open, onToggle, ...laneProps }: Omit<Lane
   );
 }
 
+/** After a pin toggle: the lane's pin wherever it now sits, else the Finished toggle it folded behind. */
+export function pinFocusTarget(root: Pick<ParentNode, "querySelector" | "querySelectorAll">, key: string): HTMLElement | null {
+  return [...root.querySelectorAll<HTMLElement>("[data-pin-lane]")].find((el) => el.getAttribute("data-pin-lane") === key) ?? root.querySelector<HTMLElement>("[data-finished-toggle]");
+}
+
 /** Kanban board: one swimlane per Epic (session group, then repository), five stage columns, a Story card per session. */
 export function Board({ epics, foldFinished = true, ...laneProps }: Props) {
   const board = useRef<HTMLDivElement>(null);
   const [finishedOpen, setFinishedOpen] = useState(false);
+  const pinToggled = useRef<string | undefined>(undefined);
+  const onTogglePin = laneProps.onTogglePin && ((key: string) => { pinToggled.current = key; laneProps.onTogglePin!(key); });
+  useLayoutEffect(() => {
+    const key = pinToggled.current;
+    pinToggled.current = undefined;
+    if (key === undefined || !board.current) return;
+    const target = pinFocusTarget(board.current, key);
+    if (target && target !== document.activeElement) target.focus({ preventScroll: true });
+  });
   useKeepCardFocus();
   useDismissTips(board);
   const finished = epics.filter(foldsAway);
@@ -214,8 +227,8 @@ export function Board({ epics, foldFinished = true, ...laneProps }: Props) {
   const visible = folding ? epics.filter((epic) => !foldsAway(epic)) : epics;
   return (
     <div ref={board} className="flex flex-col gap-6" data-board>
-      {visible.map((epic) => renderLane(epic, laneProps))}
-      {folding ? <FinishedLanes {...laneProps} epics={finished} open={finishedOpen} onToggle={() => setFinishedOpen((open) => !open)} onToggleLane={laneProps.onToggle} /> : null}
+      {visible.map((epic) => renderLane(epic, { ...laneProps, onTogglePin }))}
+      {folding ? <FinishedLanes {...laneProps} onTogglePin={onTogglePin} epics={finished} open={finishedOpen} onToggle={() => setFinishedOpen((open) => !open)} onToggleLane={laneProps.onToggle} /> : null}
     </div>
   );
 }
