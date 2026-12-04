@@ -1,4 +1,4 @@
-# Switchboard (`sb`)
+# <img src="web/favicon.svg" alt="" width="32" height="32" align="absmiddle"> Switchboard (`sb`)
 
 One place to see every coding-agent session on this machine (Claude Code today): what each is doing, which one needs you, and when one has ended. You can answer its permission prompts, open its terminal in the browser, and see what it costs. It works for sessions in tmux and in plain terminals. It is local-only, and it does nothing to your sessions when it isn't running.
 
