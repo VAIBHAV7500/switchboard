@@ -190,7 +190,7 @@ export function PromptComposer({ sessionId, blocked = false, send = sendInput, u
     if (listOpen) return `${matches.length === 1 ? "1 command" : `${matches.length} commands`}: ↑ ↓ to choose, Tab or Enter to complete, Esc to close.`;
     if (files.uploading) return "Attaching…";
     if (files.failed) return "Remove the files that weren’t attached to send the message.";
-    if (status.kind === "sent") return "Sent to the session.";
+    if (status.kind === "sent") return "Sent. Waiting for Claude to start.";
     return "Enter to send, Shift+Enter for a new line. Type / for commands; paste, drop or attach files.";
   }
 
