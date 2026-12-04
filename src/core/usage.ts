@@ -15,7 +15,10 @@ export interface CounterState {
  * the counter reset (so the whole new value is new spend), an older sample is stale and ignored.
  */
 export function costDelta(prev: CounterState | undefined, cost: number, ts: string): { delta: number; stale: boolean } {
-  if (!prev) return { delta: cost, stale: false };
+  // First sight of a process books zero: SwitchBoard often attaches to an already-running claude
+  // whose cost is already high (resumed session, statusline added late, pid reuse). Counting that
+  // pre-existing lifetime total as today's spend is the $700-in-a-day bug. Count only forward deltas.
+  if (!prev) return { delta: 0, stale: false };
   if (ts < prev.lastTs) return { delta: 0, stale: true };
   return { delta: cost >= prev.lastCost ? cost - prev.lastCost : cost, stale: false };
 }
