@@ -1,4 +1,5 @@
 import { FitAddon } from "@xterm/addon-fit";
+import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import { Maximize2, Minimize2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -17,6 +18,8 @@ interface Props {
 const FONT = 'ui-monospace, SFMono-Regular, Menlo, Monaco, "Cascadia Mono", monospace';
 export const BASE_FONT = 13;
 const MIN_FONT = 7;
+/** Lines kept above the viewport. 1000 (xterm's default) fills fast in a long Claude session; 10k keeps more history scrollable without a meaningful memory cost on the GPU renderer. */
+const SCROLLBACK = 10_000;
 /** The host's 8px padding on each side. */
 const HOST_PADDING_PX = 16;
 
@@ -140,10 +143,19 @@ export function TerminalView({ target, label }: Props) {
     setStatus({ state: "connecting" });
     setMirrored(false);
     const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-    const term = new Terminal({ fontFamily: FONT, fontSize: BASE_FONT, cursorBlink: !reduceMotion });
+    const term = new Terminal({ fontFamily: FONT, fontSize: BASE_FONT, cursorBlink: !reduceMotion, scrollback: SCROLLBACK });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(el);
+    // GPU renderer: the DOM renderer reflows every cell on scroll, which lags in a long session. Dispose on
+    // context loss (OOM/sleep) → xterm falls back to the DOM renderer, so the terminal keeps working.
+    try {
+      const webgl = new WebglAddon();
+      webgl.onContextLoss(() => webgl.dispose());
+      term.loadAddon(webgl);
+    } catch {
+      // ponytail: no WebGL2 (rare) → stay on the DOM renderer.
+    }
     term.textarea?.setAttribute("aria-describedby", hintId);
     fit.fit();
     // Cell size at the base font, measured once from xterm's own screen element.
