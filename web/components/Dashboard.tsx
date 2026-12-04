@@ -6,7 +6,7 @@ import { boardTotals, buildBoard } from "../lib/board";
 import { DEFAULT_WINDOW_DAYS, windowOf } from "../lib/board-window";
 import { EMPTY_FILTER, filterOptions, isFiltering, matchesFilter, readFilter, writeFilter } from "../lib/filter";
 import { AppHeader, type AppHeaderProps } from "./AppHeader";
-import { Board, CollapseAllButton, StageHeader, useCollapsedLanes } from "./Board";
+import { Board, CollapseAllButton, StageHeader, useCollapsedLanes, usePinnedLanes } from "./Board";
 import { BoardFilter } from "./BoardFilter";
 import { BoardScope } from "./BoardScope";
 import { UpdateBanner } from "./UpdateBanner";
@@ -78,16 +78,17 @@ function SignedOut() {
 export function Dashboard(p: DashboardProps) {
   const [filter, setFilter] = useState(() => readFilter(tabStorage()));
   const lanes = useCollapsedLanes();
+  const pins = usePinnedLanes();
   useEffect(() => writeFilter(tabStorage(), filter), [filter]);
   const groups = p.groups ?? [];
   const windowDays = p.windowDays ?? DEFAULT_WINDOW_DAYS;
-  const all = buildBoard(p.sessions, p.now, groups, { windowDays });
+  const all = buildBoard(p.sessions, p.now, groups, { windowDays, pinned: pins.pinned });
   // An empty group shows (to start a session in it) unless a filter is narrowing the board.
   const epics = buildBoard(
     p.sessions.filter((s) => matchesFilter(s, filter)),
     p.now,
     groups,
-    { showEmptyGroups: !isFiltering(filter), windowDays },
+    { showEmptyGroups: !isFiltering(filter), windowDays, pinned: pins.pinned },
   );
   const totals = boardTotals(all);
   const total = totals.sessions;
@@ -136,10 +137,12 @@ export function Dashboard(p: DashboardProps) {
                 {epics.length === 0 ? <NoMatches onClear={() => setFilter(EMPTY_FILTER)} /> : null}
                 <Board
                   epics={epics}
+                  foldFinished={!isFiltering(filter)}
                   now={p.now}
                   windowDays={windowDays}
                   collapsed={lanes.collapsed}
                   onToggle={lanes.toggle}
+                  onTogglePin={pins.toggle}
                   onOpen={p.onOpen}
                   onNewSessionIn={p.onNewSessionIn}
                   launchingDir={p.launchingDir}

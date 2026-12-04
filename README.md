@@ -47,7 +47,7 @@ Commands write errors to stderr and exit non-zero.
   - A **Last 24 hours / 3 days / 7 days** select above the filters picks the window and shows its session count and estimated cost.
   - Sessions **Running in background** stay in Working: Claude finished its turn, but background jobs or subagents it started still run, and it will carry on by itself. The card lists each job with how long it has run; sessions move to Your turn when the work finishes.
   - One swimlane per git repository, with its worktrees and branches together. Folders outside git get a lane each.
-  - Lanes collapse, and your browser remembers which. Lanes stay in a fixed order (live ones first, then by name), so a busy board doesn't reshuffle.
+  - Lanes collapse, and your browser remembers which. Lanes with work or a wait for you come first, then idle lanes, then finished lanes, by name within each. Lanes whose sessions have all ended fold into a collapsed **Finished** section at the bottom and return when a session starts there. Finished lanes show normally while filtering or when no lane is open. The pin beside a lane’s name keeps it open and first, even after its sessions end; your browser remembers pins.
   - When a session changes stage, its card slides to the new column. It doesn't animate if your system asks for reduced motion.
 - **Each card is one session:**
   - its status and how long it has waited, its name or latest prompt, its branch (and worktree folder), and what it's doing or waiting on;

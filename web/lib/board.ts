@@ -71,6 +71,7 @@ export interface Epic {
   /** The repository itself, or the repositories a group claims (by name); a group's + starts sessions in these. */
   repos: string[];
   name: string;
+  pinned: boolean;
   stages: Record<StageId, SessionState[]>;
   total: number;
   /** Sessions in "Needs approval" or "Your turn". */
@@ -96,7 +97,7 @@ const emptyStages = (): Record<StageId, SessionState[]> => ({ working: [], appro
 
 const byRepoName = (a: string, b: string) => lastSegment(a).localeCompare(lastSegment(b)) || a.localeCompare(b);
 
-function toEpic(key: string, sessions: SessionState[], group?: Group): Epic {
+function toEpic(key: string, sessions: SessionState[], pinned: ReadonlySet<string> | undefined, group?: Group): Epic {
   const stages = emptyStages();
   for (const s of sessions) stages[stageOf(s)].push(s);
   for (const stage of STAGES) stages[stage.id].sort(STAGE_ORDER[stage.id]);
@@ -107,6 +108,7 @@ function toEpic(key: string, sessions: SessionState[], group?: Group): Epic {
     ...(group ? { groupId: group.id } : {}),
     repos: group ? [...group.repos].sort(byRepoName) : [key],
     name: group ? group.name : lastSegment(key) || "Unknown folder",
+    pinned: pinned?.has(key) ?? false,
     stages,
     total: sessions.length,
     waiting: stages.approval.length + stages["your-turn"].length,
@@ -116,10 +118,15 @@ function toEpic(key: string, sessions: SessionState[], group?: Group): Epic {
   };
 }
 
-/** Lanes with live sessions first, then by name. */
-const laneOrder = (a: Epic, b: Epic) => Number(b.live > 0) - Number(a.live > 0) || a.name.localeCompare(b.name) || a.key.localeCompare(b.key);
+export const isFinished = (e: Epic): boolean => e.total > 0 && e.live === 0;
+
+export const foldsAway = (e: Epic): boolean => isFinished(e) && !e.pinned;
+
+const laneTier = (e: Epic): number => e.stages.working.length || e.waiting ? 0 : isFinished(e) ? 2 : 1;
+const laneOrder = (a: Epic, b: Epic) => Number(b.pinned) - Number(a.pinned) || laneTier(a) - laneTier(b) || a.name.localeCompare(b.name) || a.key.localeCompare(b.key);
 
 export interface BoardOptions {
+  pinned?: ReadonlySet<string>;
   /** Show groups with no session on the board too (a header to start one from); off while a filter is active. */
   showEmptyGroups?: boolean;
   /** How many days of ended sessions to show (BOARD_WINDOWS); 1 by default. */
@@ -128,8 +135,8 @@ export interface BoardOptions {
 
 /**
  * Swimlanes in a stable order, so a busy board doesn't reshuffle on every tool call: group lanes first, then
- * repository lanes; within each, lanes with live sessions first, then by name. Each session is in exactly one lane.
- * Waiting work is surfaced by its columns and the header count instead.
+ * repository lanes; within each, pinned lanes first, then unpinned lanes, ordered by tier and name.
+ * Each session is in exactly one lane.
  */
 export function buildBoard(sessions: SessionState[], nowMs: number, groups: readonly Group[] = [], opts: BoardOptions = {}): Epic[] {
   const index = groupIndex(groups);
@@ -142,8 +149,8 @@ export function buildBoard(sessions: SessionState[], nowMs: number, groups: read
   const groupLanes = groups
     .map((g) => ({ g, list: lanes.get(`${GROUP_LANE_PREFIX}${g.id}`) }))
     .filter(({ list }) => list || opts.showEmptyGroups)
-    .map(({ g, list }) => toEpic(`${GROUP_LANE_PREFIX}${g.id}`, list ?? [], g));
-  const repoLanes = [...lanes].filter(([key]) => !key.startsWith(GROUP_LANE_PREFIX)).map(([key, list]) => toEpic(key, list));
+    .map(({ g, list }) => toEpic(`${GROUP_LANE_PREFIX}${g.id}`, list ?? [], opts.pinned, g));
+  const repoLanes = [...lanes].filter(([key]) => !key.startsWith(GROUP_LANE_PREFIX)).map(([key, list]) => toEpic(key, list, opts.pinned));
   return [...groupLanes.sort(laneOrder), ...repoLanes.sort(laneOrder)];
 }
 

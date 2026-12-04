@@ -38,13 +38,13 @@ describe("buildBoard with groups (R3, R4, R7)", () => {
 
   test("a group's repositories become one lane; their own lanes go; each session is shown exactly once", () => {
     const epics = buildBoard(SESSIONS, NOW, [group(G1, ["/w/api", "/w/sdk"], "Agent identity")]);
-    expect(epics.map((e) => e.key)).toEqual([`group:${G1}`, "/w/docs", "/w/other"]);
+    expect(epics.map((e) => e.key)).toEqual([`group:${G1}`, "/w/other", "/w/docs"]);
     const [g] = epics;
     expect(g).toMatchObject({ kind: "group", groupId: G1, name: "Agent identity", repos: ["/w/api", "/w/sdk"], total: 2, waiting: 1, live: 2, costUsd: 1.5 });
     expect(total(epics)).toBe(SESSIONS.length);
   });
 
-  test("group lanes come first (live ones first, then by name), then repository lanes in today's order", () => {
+  test("group lanes come first (active before finished), then repository lanes", () => {
     const groups = [group(G1, ["/w/other"], "Zeta"), group(G2, ["/w/docs"], "Alpha")];
     const ended = s("docs-1", "/w/docs", { status: "ended", endedAt: at(50) });
     const epics = buildBoard([...SESSIONS.filter((x) => x.sessionId !== "docs-1"), ended], NOW, groups);
