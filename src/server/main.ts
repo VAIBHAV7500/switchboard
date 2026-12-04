@@ -1,0 +1,317 @@
+#!/usr/bin/env -S bun --no-env-file --config=/dev/null
+/**
+ * Switchboard server: backfills and tails the spool into SQLite, sweeps process liveness,
+ * and serves the loopback API. Run directly, via `sb start`, or `sb start --foreground`.
+ */
+import { mkdirSync, watch } from "node:fs";
+import { join } from "node:path";
+import { VERSION, loadOrCreateConfig, readSettings, updateSettings } from "../core/config";
+import type { Env } from "../core/env";
+import { appPaths, type AppPaths } from "../core/paths";
+import type { SessionState } from "../core/types";
+import { createStore, migrate, openDb, type Store } from "./db";
+import { cleanupDecisions, reconcileApprovals, removeHeartbeat, touchHeartbeat } from "./approvals";
+import { createServer, publishApprovals, publishSessions, publishSettings, publishUsage, revalidateSockets, setServerToken, TOPIC } from "./http";
+import { MAX_WINDOW_DAYS, windowMs } from "../core/window";
+import { computeMetrics } from "./metrics";
+import { createMacNotifier, notifyDecision } from "./notifier";
+import { buildUi, bundleName } from "./ui";
+import { IDLE_MS, MAX_AGE_MS } from "./auth";
+import { pruneUploads } from "./attachments";
+import { pruneSpool, rotateLog } from "./housekeeping";
+import { realEnrich, type Enricher } from "./enrich";
+import { createFolderPicker } from "./folder-picker";
+import { createAfkRelay, type AfkRelay } from "./integrations/afk";
+import { createStatusNotifier, type StatusNotifier } from "./integrations/notify";
+import { createIntegrations } from "./integrations/manager";
+import { backfillRepos, ingestOnce, settleBackground, type IngestResult } from "./ingest";
+import { launchConfig, launchSession } from "./launcher";
+import { realProbe, sweep } from "./liveness";
+import { reconcile } from "./reconcile";
+import { openTerminal, type TerminalHandle } from "./terminal";
+import { terminalEnv, tmuxRunner } from "./tmux";
+import { usageSummary } from "./usage";
+
+/** Days of totals pushed to dashboards with each usage update. */
+const USAGE_DAYS = 7;
+
+export const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const POLL_MS = 1000;
+const SWEEP_MS = 5000;
+const DEBOUNCE_MS = 100;
+const HOUSEKEEPING_MS = 60 * 60 * 1000;
+
+export interface RunningServer {
+  port: number;
+  stop(): void;
+}
+
+const isDefined = <T>(value: T | undefined): value is T => value !== undefined;
+
+type Guard = (label: string, fn: () => void) => void;
+
+/** Run the same bounded cleanup at startup and on each periodic housekeeping interval. */
+export function runHousekeeping(store: Store, paths: AppPaths, now: number, guard: Guard, log: (message: string) => void = console.log): void {
+  guard("event cleanup", () => { store.pruneEvents(new Date(now - RETENTION_MS).toISOString()); });
+  guard("decision cleanup", () => { cleanupDecisions(paths.approvalsDir, now); });
+  guard("log rotation", () => { rotateLog(paths.log); });
+  guard("spool cleanup", () => {
+    const removed = pruneSpool(paths.spoolDir, store, now);
+    if (removed.length) log(`sb: removed ${removed.length} old spool file(s): ${removed.join(", ")}`);
+  });
+  guard("attachment cleanup", () => {
+    const removed = pruneUploads(paths.uploads, now);
+    if (removed.length) log(`sb: removed ${removed.length} old attachment folder(s)`);
+  });
+  guard("sign-in cleanup", () => {
+    store.pruneWebSessions(new Date(now - IDLE_MS).toISOString(), new Date(now - MAX_AGE_MS).toISOString());
+    store.pruneLoginTickets(new Date(now).toISOString());
+  });
+}
+
+/** Log only hook ingestion, while publishing sessions changed by status samples too. */
+export function ingestAndPublish(store: Store, spoolDir: string, enrich: Enricher, publish: (ids: string[]) => void, log: (message: string) => void = console.log): IngestResult {
+  const result = ingestOnce(store, spoolDir, enrich);
+  if (result.changed.length) {
+    if (result.hookEvents) log(`sb: ingested ${result.applied}/${result.lines} lines (${result.skipped} skipped), ${result.changed.length} sessions changed`);
+    publish(result.changed);
+  }
+  return result;
+}
+
+export async function runServer(env: Env = process.env): Promise<RunningServer> {
+  const paths = appPaths(env);
+  mkdirSync(paths.spoolDir, { recursive: true, mode: 0o700 });
+  mkdirSync(paths.approvalsDir, { recursive: true, mode: 0o700 });
+  const config = loadOrCreateConfig(paths.config, env);
+  let currentToken = config.token;
+  const db = openDb(paths.db);
+  migrate(db);
+  const store = createStore(db);
+  const uiDir = join(paths.home, "ui");
+  const ui = await buildUi(uiDir);
+  if (!ui.ok) console.error(`sb: dashboard build failed (API still running): ${ui.error}`);
+  const launch = launchConfig(env);
+  const terminals = new Set<TerminalHandle>();
+  // Presses arrive only after integrations.start(), below, once the relay exists.
+  let relay: AfkRelay | undefined;
+  let afkStatus: StatusNotifier | undefined;
+  // Another Bot API / Web API server: a self-hosted Telegram Bot API, or the fakes the AFK end-to-end test runs.
+  const telegramApiBase = env.SWITCHBOARD_TELEGRAM_API;
+  const slackApiBase = env.SWITCHBOARD_SLACK_API;
+  const integrations = createIntegrations({
+    path: paths.integrations,
+    onPress: (kind, press) => void relay?.handlePress(kind, press),
+    ...(telegramApiBase ? { telegramApiBase } : {}),
+    ...(slackApiBase ? { slackApiBase } : {}),
+    log: (message) => console.log(message),
+  });
+  const errors = new Map<string, string>();
+  const guard = (label: string, fn: () => void) => {
+    try { fn(); errors.delete(label); } catch (e) {
+      const message = String(e);
+      if (errors.get(label) !== message) console.error(`sb: ${label} failed: ${message}`);
+      errors.set(label, message);
+    }
+  };
+  let lastGoodSettings = readSettings(paths.config, env);
+  const runtimeSettings = () => {
+    guard("settings read", () => { lastGoodSettings = readSettings(paths.config, env); });
+    return lastGoodSettings;
+  };
+  /** AFK mode can't reach a disconnected app, so it turns off rather than move to another one unasked. */
+  const afterDisconnect = (kind: string) => {
+    const s = runtimeSettings();
+    if (s.afk && s.afkChannel === kind) updateSettings(paths.config, { afk: false }, env, integrations.connected());
+  };
+  /** Settings as the dashboard sees them: config.json's preferences plus the apps AFK mode can use. */
+  const settingsView = () => ({ ...runtimeSettings(), afkChannels: integrations.connected() });
+  let lastSettings = "";
+  /** Tells dashboards when settings changed (here, in another tab, by `sb afk`, or a Telegram pairing finishing). */
+  const announceSettings = () => {
+    const view = settingsView();
+    const key = JSON.stringify(view);
+    if (key === lastSettings) return;
+    lastSettings = key;
+    publishSettings(server, view);
+  };
+  const notifierOpts = { enabled: config.macNotifications };
+  const server = createServer({
+    store,
+    token: config.token,
+    port: config.port,
+    version: VERSION,
+    ...(ui.ok ? { uiDir, uiBundle: bundleName(uiDir) } : { uiError: ui.error ?? "unknown error" }),
+    metrics: (days) => computeMetrics(store, days, new Date().toISOString()),
+    usage: (days) => usageSummary(store, days, Date.now()),
+    launch: (req) => launchSession(launch, req),
+    ...(process.platform === "darwin" ? { pickFolder: createFolderPicker({ home: launch.home }) } : {}),
+    approvalsDir: paths.approvalsDir,
+    uploadsDir: paths.uploads,
+    terminal: { run: tmuxRunner(env), open: openTerminal, env: terminalEnv(env) },
+    terminals,
+    log: (message) => console.log(message),
+    settings: {
+      read: settingsView,
+      update: (patch) => {
+        const next = updateSettings(paths.config, patch, env, integrations.connected());
+        if (typeof next === "string") return next;
+        // Applies at once: the notifier reads `enabled` on every call; AFK mode sends what is already waiting.
+        config.notifyOn = next.notifyOn;
+        notifierOpts.enabled = next.macNotifications && !next.macNotificationsForcedOff;
+        void relay?.sync();
+        void afkStatus?.sync();
+        announceSettings();
+        return settingsView();
+      },
+    },
+    integrations: {
+      status: () => integrations.status(),
+      connect: async (kind, body) => {
+        const result = await integrations.connect(kind, body);
+        if (result.ok) announceSettings();
+        return result;
+      },
+      check: (kind, body) => integrations.check(kind, body),
+      disconnect: (kind) => {
+        readSettings(paths.config, env);
+        const result = integrations.disconnect(kind);
+        if (result.ok) {
+          afterDisconnect(kind);
+          announceSettings();
+        }
+        return result;
+      },
+      test: (kind) => integrations.test(kind),
+    },
+  });
+  const afkState = () => {
+    const s = runtimeSettings();
+    return { on: s.afk, channel: s.afkChannel, notifyOn: s.afkNotifyOn };
+  };
+  relay = createAfkRelay({
+    store,
+    approvalsDir: paths.approvalsDir,
+    afk: afkState,
+    channel: (kind) => integrations.channel(kind),
+    publish: (approval) => publishApprovals(server, [approval]),
+    log: (message) => console.log(message),
+  });
+  const afk = relay;
+  const statusMessages = createStatusNotifier({ store, afk: afkState, channel: (kind) => integrations.channel(kind), log: (message) => console.log(message) });
+  afkStatus = statusMessages;
+  integrations.start();
+  const notifier = createMacNotifier(notifierOpts);
+  const lastStatus = new Map(store.listSessions({ all: true }).map((s) => [s.sessionId, s.status] as const));
+  const publish = (ids: string[]) => {
+    const states = ids.map((id) => store.getSession(id)).filter(isDefined) as SessionState[];
+    for (const s of states) {
+      guard("notification", () => {
+        const fresh = notifyDecision(lastStatus.get(s.sessionId), s, config.notifyOn, Date.now());
+        if (fresh && server.subscriberCount(TOPIC) === 0) notifier.notify(s);
+        statusMessages.observe(s);
+      });
+      lastStatus.set(s.sessionId, s.status);
+    }
+    publishSessions(server, states);
+  };
+
+  let busy = false;
+  const tick = () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const result = ingestAndPublish(store, paths.spoolDir, realEnrich, publish);
+      if (result.usageChanged) publishUsage(server, usageSummary(store, USAGE_DAYS, Date.now()));
+      const approvals = [...result.approvals, ...reconcileApprovals({ store, dir: paths.approvalsDir, nowMs: Date.now() })];
+      if (approvals.length) {
+        publishApprovals(server, approvals);
+        void afk.sync();
+      }
+    } catch (e) {
+      console.error(`sb: ingest failed: ${e}`);
+    } finally {
+      busy = false;
+    }
+  };
+  const sweepTick = () => {
+    guard("approvals heartbeat", () => {
+      touchHeartbeat(paths.approvalsDir);
+    });
+    guard("token check", () => {
+      // `sb logout` rotates the token and revokes sign-ins: adopt it, and close what no longer authenticates.
+      const token = loadOrCreateConfig(paths.config, env, false).token;
+      if (token !== currentToken) {
+        currentToken = token;
+        setServerToken(server, token);
+      }
+    });
+    guard("sign-in revalidation", () => {
+      const closed = revalidateSockets(server, Date.now());
+      if (closed) console.log(`sb: closed ${closed} connection(s) whose sign-in ended`);
+    });
+    guard("liveness sweep", () => {
+      const now = new Date().toISOString();
+      const changed = [...new Set([...sweep(store, realProbe, now), ...reconcile(store), ...settleBackground(store, now)])];
+      if (changed.length) publish(changed);
+      const approvals = reconcileApprovals({ store, dir: paths.approvalsDir, nowMs: Date.now() });
+      if (approvals.length) publishApprovals(server, approvals);
+    });
+    // Also catches dashboard answers and AFK mode switched on with `sb afk on`.
+    void afk.sync();
+    void statusMessages.sync();
+    guard("settings check", () => {
+      announceSettings();
+    });
+  };
+
+  const housekeeping = () => runHousekeeping(store, paths, Date.now(), guard);
+
+  try {
+    // Backfill every ended session that can appear in the board's longest window.
+    const filled = backfillRepos(store, realEnrich, new Date(Date.now() - windowMs(MAX_WINDOW_DAYS)).toISOString());
+    if (filled.length) console.log(`sb: recorded the repository of ${filled.length} earlier session(s)`);
+  } catch (e) {
+    console.error(`sb: repository backfill failed: ${e}`);
+  }
+  tick();
+  housekeeping();
+  touchHeartbeat(paths.approvalsDir);
+  let debounce: ReturnType<typeof setTimeout> | undefined;
+  const watcher = watch(paths.spoolDir, () => {
+    clearTimeout(debounce);
+    debounce = setTimeout(tick, DEBOUNCE_MS);
+  });
+  const poll = setInterval(tick, POLL_MS);
+  const liveness = setInterval(sweepTick, SWEEP_MS);
+  const tidy = setInterval(housekeeping, HOUSEKEEPING_MS);
+  console.log(`sb ${VERSION} listening on http://127.0.0.1:${server.port} (home ${paths.home})`);
+
+  return {
+    port: server.port ?? config.port,
+    stop() {
+      for (const terminal of terminals) terminal.close();
+      terminals.clear();
+      integrations.stop();
+      statusMessages.stop();
+      watcher.close();
+      clearTimeout(debounce);
+      clearInterval(poll);
+      clearInterval(liveness);
+      clearInterval(tidy);
+      removeHeartbeat(paths.approvalsDir);
+      server.stop(true);
+      db.close();
+    },
+  };
+}
+
+if (import.meta.main) {
+  const running = await runServer();
+  const shutdown = () => {
+    running.stop();
+    process.exit(0);
+  };
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+}

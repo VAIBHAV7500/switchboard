@@ -1,0 +1,18 @@
+{
+  "session_id": "dbb0615f-b0a2-41b0-89fb-ef1401d05e6b",
+  "transcript_path": "~/.claude/projects/-HOME-Documents-projects-switchboard-spike-sandbox-b-deny/dbb0615f-b0a2-41b0-89fb-ef1401d05e6b.jsonl",
+  "cwd": "~/Documents/projects/switchboard/spike/sandbox/b-deny",
+  "prompt_id": "916d9021-ef72-4461-ad8b-72e8def895bb",
+  "permission_mode": "default",
+  "agent_id": "abbb8906797577c79",
+  "agent_type": "",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "SubagentStop",
+  "stop_hook_active": false,
+  "agent_transcript_path": "~/.claude/projects/-HOME-Documents-projects-switchboard-spike-sandbox-b-deny/dbb0615f-b0a2-41b0-89fb-ef1401d05e6b/subagents/agent-abbb8906797577c79.jsonl",
+  "last_assistant_message": "try the write again",
+  "background_tasks": [],
+  "session_crons": []
+}

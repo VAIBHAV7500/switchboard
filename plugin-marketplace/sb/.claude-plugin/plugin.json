@@ -1,0 +1,6 @@
+{
+  "name": "sb",
+  "version": "0.1.0",
+  "author": { "name": "Switchboard (local)" },
+  "description": "Records Claude Code session events to ~/.switchboard/spool for the local Switchboard dashboard (silent and fail-open) and lets the dashboard answer permission prompts once you run `sb approvals on`."
+}

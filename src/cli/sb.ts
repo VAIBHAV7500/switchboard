@@ -1,0 +1,137 @@
+#!/usr/bin/env -S bun --no-env-file --config=/dev/null
+/** sb: Switchboard CLI. */
+import { join } from "node:path";
+import { loadOrCreateConfig } from "../core/config";
+import { appPaths } from "../core/paths";
+import { runServer } from "../server/main";
+import { hasHealthyServer, runningPid, startDetached, stopServer, type DaemonResult } from "./daemon";
+import { afkCommand } from "./afk";
+import { approvalsCommand } from "./approvals";
+import { doctor, doctorExitCode, realDoctorDeps, renderChecks } from "./doctor";
+import { install, uninstall, type StepReport } from "./install";
+import { logoutCommand } from "./logout";
+import { newCommand, realNewDeps } from "./new";
+import { openDashboard, realOpenDeps } from "./open";
+import { reportCommand } from "./report";
+import { parseDays, statsText } from "./stats";
+import { statusText } from "./status";
+
+export const REPO_ROOT = join(import.meta.dir, "..", "..");
+
+export const USAGE = `sb — Switchboard: one place to watch every coding-agent session on this machine (Claude Code today)
+
+Usage: sb <command>
+
+Commands:
+  install                Install the Switchboard hook plugin (via 'claude plugin'); snapshots settings.json first
+  uninstall              Remove the plugin; restore settings.json when only Switchboard's entries changed
+  start [--foreground]   Start the local server (detached by default)
+  stop                   Stop the local server
+  open [--print]         Open the dashboard in your browser, signed in (--print: show the URL instead)
+  logout                 Sign out every dashboard and replace the access token (sign-ins also expire
+                         after 7 idle days)
+  new [name] [dir] [--detach] [-- <claude args>]
+                         Start Claude Code in tmux (session sb-<name>, a random name if omitted; pass ""
+                         to set only dir) and attach to it; the dashboard can open its terminal too. Inside tmux or with --detach, prints how to attach
+  approvals [on|off|status]
+                         Answer permission prompts from the dashboard too (off by default; the terminal
+                         dialog always works, and whichever answers first wins)
+  afk [on [slack|telegram]|off|status]
+                         AFK mode: also send permission requests and Claude's questions to Slack or
+                         Telegram, answerable from there (connect one in Settings → Integrations first)
+  status [--all]         List sessions with their live status (--all includes old ended sessions)
+  stats [--days N]       Wait-time baseline: how long sessions waited for you (default 7 days)
+  report [--baseline A..B] [--compare C..D]
+                         Success metrics, baseline vs comparison window (local dates; defaults: first
+                         7 days of data vs the last 7 complete days)
+  doctor                 Diagnose the installation
+  help                   Show this help`;
+
+function printSteps(steps: StepReport[]): number {
+  for (const s of steps) console.log(`${s.ok ? "✓" : "✗"} ${s.step}: ${s.detail}`);
+  return steps.every((s) => s.ok) ? 0 : 1;
+}
+
+function printResult(r: DaemonResult): number {
+  console.log(r.message);
+  return r.ok ? 0 : 1;
+}
+
+function emit(result: { text: string; code: number }): number {
+  (result.code !== 0 ? console.error : console.log)(result.text);
+  return result.code;
+}
+
+async function foreground(): Promise<number> {
+  // A second server would rebuild (and briefly delete) the running one's dashboard before failing to bind.
+  const pid = runningPid();
+  if (pid) {
+    console.error(`sb is already running (pid ${pid}). Stop it first: sb stop`);
+    return 1;
+  }
+  const port = loadOrCreateConfig(appPaths(process.env).config, process.env).port;
+  if (await hasHealthyServer(port)) {
+    console.error(`sb is already running on http://127.0.0.1:${port}. Stop it first: sb stop`);
+    return 1;
+  }
+  const running = await runServer();
+  const shutdown = () => {
+    running.stop();
+    process.exit(0);
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+  return new Promise<number>(() => {});
+}
+
+export async function main(argv: string[]): Promise<number> {
+  const [command, ...rest] = argv;
+  switch (command) {
+    case "install":
+      return printSteps(install({ repoRoot: REPO_ROOT }));
+    case "uninstall":
+      return printSteps(uninstall());
+    case "start":
+      return rest.includes("--foreground") ? foreground() : printResult(await startDetached());
+    case "stop":
+      return printResult(await stopServer());
+    case "status": {
+      return emit(statusText(process.env, Date.now(), { all: rest.includes("--all") }));
+    }
+    case "open":
+      return openDashboard(realOpenDeps(), { printOnly: rest.includes("--print") });
+    case "logout": {
+      return emit(logoutCommand(process.env));
+    }
+    case "new":
+      return newCommand(rest, realNewDeps());
+    case "approvals": {
+      return emit(approvalsCommand(rest, process.env));
+    }
+    case "afk": {
+      return emit(afkCommand(rest, process.env));
+    }
+    case "report": {
+      return emit(reportCommand(rest, process.env));
+    }
+    case "stats": {
+      return emit(statsText(process.env, parseDays(rest)));
+    }
+    case "doctor": {
+      const checks = await doctor(realDoctorDeps(REPO_ROOT));
+      console.log(renderChecks(checks));
+      return doctorExitCode(checks);
+    }
+    case undefined:
+    case "help":
+    case "--help":
+    case "-h":
+      console.log(USAGE);
+      return 0;
+    default:
+      console.error(`unknown command: ${command}\n\n${USAGE}`);
+      return 2;
+  }
+}
+
+if (import.meta.main) process.exit(await main(process.argv.slice(2)));

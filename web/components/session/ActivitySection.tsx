@@ -1,0 +1,185 @@
+import { CheckCircle2, Circle, CircleSlash, Loader } from "lucide-react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type ComponentProps } from "react";
+import type { SessionState, SubagentItem, TurnDetails } from "../../../src/core/types";
+import { fetchTurnDetails, type EventItem } from "../../lib/api";
+import { subagentName } from "../../lib/board";
+export const canApplyTurnDetails = (stopped: boolean, requestedSession: string, shownSession: string): boolean => !stopped && requestedSession === shownSession;
+import { sessionHref } from "../../lib/route";
+import { buildTurns, withToolErrors } from "../../lib/turns";
+import { cn } from "../../lib/utils";
+import { cardLine, plainText, relative } from "../../lib/view";
+import { Count } from "../ui/count";
+import { PromptComposer } from "./PromptComposer";
+import { TurnsBlock } from "./TurnsBlock";
+
+/** A titled block inside a section; `id` names it for screen readers (aria-labelledby). */
+export function Block({ id, title, aside, children }: { id: string; title: string; aside?: ReactNode; children: ReactNode }) {
+  return (
+    <section aria-labelledby={id} className="flex flex-col gap-2">
+      <div className="flex items-baseline justify-between gap-4">
+        <h3 id={id} className="text-sm font-semibold">
+          {title}
+        </h3>
+        {aside ? <span className="text-xs text-muted-foreground tabular-nums">{aside}</span> : null}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+const SUBAGENT_STATUS: Record<SubagentItem["status"], string> = { running: "Running", done: "Done", stopped: "Stopped" };
+
+function subagentTiming(a: SubagentItem, now: number): string {
+  if (a.status === "running") return `running ${relative(now - Date.parse(a.startedAt))}`;
+  if (!a.endedAt) return SUBAGENT_STATUS[a.status].toLowerCase();
+  const took = `took ${relative(Date.parse(a.endedAt) - Date.parse(a.startedAt))}`;
+  return a.status === "stopped" ? `stopped · ${took}` : took;
+}
+
+function SubagentIcon({ status }: { status: SubagentItem["status"] }) {
+  if (status === "done") return <CheckCircle2 aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-active-soft-foreground" />;
+  if (status === "stopped") return <CircleSlash aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />;
+  return <Loader aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-active-soft-foreground motion-safe:animate-spin" />;
+}
+
+/** The session's todo list, with how many are done. In Activity, or in the right pane beside it from 1280px. */
+export const TasksBlock = memo(function TasksBlock({ tasks }: { tasks: SessionState["tasks"] }) {
+  const done = tasks.filter((t) => t.done).length;
+  return (
+    <Block id="tasks-title" title="Tasks" aside={`${done} of ${tasks.length} done`}>
+      <ul role="list" className="flex flex-col gap-1 text-sm">
+        {tasks.map((t) => (
+          <li key={t.id} className="flex items-start gap-2">
+            {t.done ? <CheckCircle2 aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-active-soft-foreground" /> : <Circle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
+            <span className="sr-only">{t.done ? "Done:" : "To do:"}</span>
+            <span className={t.done ? "break-words text-muted-foreground line-through" : "break-words"}>{t.subject}</span>
+          </li>
+        ))}
+      </ul>
+    </Block>
+  );
+});
+
+/** Newest first: the most recently started, and for the same start, the most recently added. */
+export const newestSubagentsFirst = (agents: SubagentItem[]): SubagentItem[] => [...agents].reverse().sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+
+/**
+ * The Story's Tasks: subagents this session started, newest first, with how many beside the heading. A name wraps
+ * rather than truncating, and its type and timing sit under it, so a whole name stays readable in the narrow right
+ * pane, where the list (`contained`) stops at a fixed height and scrolls on its own.
+ */
+export function SubagentsBlock({ agents, now, contained = false }: { agents: SubagentItem[]; now: number; contained?: boolean }) {
+  return (
+    <section aria-labelledby="subagents-title" className="flex flex-col gap-2" data-subagents-section>
+      <h3 id="subagents-title" className="flex items-center gap-2 text-sm font-semibold">
+        Subagents
+        <Count n={agents.length} />
+      </h3>
+      <ul role="list" className={cn("flex flex-col gap-3 text-sm", contained && "max-h-80 overflow-y-auto p-0.5")} data-subagent-list>
+        {newestSubagentsFirst(agents).map((a) => (
+          <li key={a.id} className="flex flex-col gap-1" data-subagent={a.id} data-subagent-status={a.status}>
+            <span className="flex min-w-0 items-start gap-2">
+              <SubagentIcon status={a.status} />
+              <span className="sr-only">{SUBAGENT_STATUS[a.status]}:</span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                {a.sessionId ? (
+                  <a href={sessionHref(a.sessionId)} className="font-medium break-words underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring" data-child-session={a.sessionId}>
+                    {subagentName(a)}
+                  </a>
+                ) : (
+                  <span className="font-medium break-words">{subagentName(a)}</span>
+                )}
+                <span className="text-xs text-muted-foreground tabular-nums">{[a.type && a.description ? a.type : undefined, subagentTiming(a, now)].filter(Boolean).join(" · ")}</span>
+              </span>
+            </span>
+            {a.status === "running" && a.activity ? <span className="truncate pl-6 font-mono text-xs text-muted-foreground">{a.activity}</span> : null}
+            {a.lastMessage ? <span className="line-clamp-3 pl-6 text-xs text-muted-foreground">{plainText(a.lastMessage)}</span> : null}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** What the session is doing now: for "your turn" the reply is the Last message block, so it isn't repeated here. */
+const nowLine = (s: SessionState) => (s.status === "waiting_for_input" ? "Waiting for your next message" : cardLine(s));
+
+interface Props {
+  session: SessionState;
+  events: EventItem[];
+  now: number;
+  canLoadMore?: boolean;
+  onMoreEvents?(): void;
+  /** Tasks and Subagents here; false where the right pane shows them beside Activity (from 1280px). */
+  progress?: boolean;
+}
+
+const NO_DETAILS: TurnDetails = { replies: {}, said: {}, errors: {}, agents: {} };
+/** While a turn runs, its transcript is re-read at most this often. */
+export const DETAILS_REFRESH_MS = 1500;
+
+/** How long to wait before the next fetch: none for the first, else whatever is left of DETAILS_REFRESH_MS since the last. */
+export const refetchDelay = (lastFetch: number, now: number) => Math.max(0, lastFetch + DETAILS_REFRESH_MS - now);
+
+/**
+ * The transcript's side of each turn (replies, Claude's text, tool errors, subagent links): refetched when the `key`
+ * changes, at most every DETAILS_REFRESH_MS. A failed fetch keeps what was there.
+ */
+function useTurnDetails(sessionId: string, key: string): TurnDetails {
+  const [details, setDetails] = useState(NO_DETAILS);
+  const shown = useRef(sessionId);
+  const last = useRef(0);
+  useEffect(() => {
+    shown.current = sessionId;
+    last.current = 0;
+    setDetails(NO_DETAILS);
+  }, [sessionId]);
+  useEffect(() => {
+    let stopped = false;
+    const timer = setTimeout(
+      () => {
+        last.current = Date.now();
+        fetchTurnDetails(sessionId)
+          .then((d) => {
+            if (canApplyTurnDetails(stopped, sessionId, shown.current)) setDetails(d);
+          })
+          .catch(() => undefined);
+      },
+      refetchDelay(last.current, Date.now()),
+    );
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [sessionId, key]);
+  return details;
+}
+
+/** Activity: now, the todo list and subagents (unless the right pane has them), and one slab per turn with its steps and reply. */
+export function turnsForSession(sessionId: string, props: ComponentProps<typeof TurnsBlock>) {
+  return <TurnsBlock key={sessionId} {...props} />;
+}
+
+export function ActivitySection({ session: s, events, now, canLoadMore = false, onMoreEvents, progress = true }: Props) {
+  const built = useMemo(() => buildTurns(events, s.status !== "ended"), [events, s.status]);
+  // Refetch when a turn finishes, and as a running turn's events arrive.
+  const finished = built.filter((t) => t.status === "done").length;
+  const details = useTurnDetails(s.sessionId, `${finished}:${built[0]?.status === "running" ? events.length : ""}`);
+  const turns = useMemo(() => withToolErrors(built, details.errors), [built, details.errors]);
+  return (
+    <div className="flex flex-col gap-8" data-activity>
+      <Block id="now-title" title={s.status === "ended" ? "How it ended" : "Now"}>
+        <p className="text-sm break-words">{nowLine(s)}</p>
+      </Block>
+
+      {/* Keyed, so attached files and the loaded skills never carry over to another session. */}
+      {s.status !== "ended" && s.tmuxPane ? <PromptComposer key={s.sessionId} sessionId={s.sessionId} blocked={s.status === "needs_approval"} /> : null}
+
+      {progress && s.tasks.length > 0 ? <TasksBlock tasks={s.tasks} /> : null}
+
+      {progress && s.subagents?.length ? <SubagentsBlock agents={s.subagents} now={now} /> : null}
+
+      {turnsForSession(s.sessionId, { turns, details, liveMessage: s.lastMessage, canLoadMore, onMore: onMoreEvents })}
+    </div>
+  );
+}

@@ -1,0 +1,155 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import type { SpoolRecord } from "../../src/core/types";
+import { createStore, migrate, openDb, type Store } from "../../src/server/db";
+import { createServer, type AppServer } from "../../src/server/http";
+import { ingestOnce } from "../../src/server/ingest";
+import { applyStatusRecord, usageSummary } from "../../src/server/usage";
+import { fixture, rec, session, tmp } from "../helpers";
+
+const UTC = 0;
+const ts = (h: number, m = 0) => `2026-11-28T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00.000Z`;
+
+function freshStore(): Store {
+  const db = openDb(join(tmp(), "switchboard.db"));
+  migrate(db);
+  return createStore(db);
+}
+
+function sample(sessionId: string, cost: number | undefined, at: string, pid = 100, extra: Record<string, unknown> = {}): SpoolRecord {
+  return { v: 1, ts: at, pid, kind: "status", payload: { session_id: sessionId, ...(cost !== undefined ? { cost: { total_cost_usd: cost } } : {}), ...extra } };
+}
+
+describe("applyStatusRecord: spend per process, attributed to session and day", () => {
+  test("/clear without and then with a reset: no double counting, each session keeps its own spend", () => {
+    const store = freshStore();
+    applyStatusRecord(store, sample("A", 1.0, ts(10)), UTC);
+    applyStatusRecord(store, sample("B", 1.2, ts(11)), UTC); // /clear, counter kept going: +0.20 to B
+    applyStatusRecord(store, sample("B", 0.1, ts(12)), UTC); // counter reset: +0.10
+    applyStatusRecord(store, sample("B", 0.3, ts(13)), UTC); // +0.20
+    expect(store.getUsage("A")?.costUsd).toBeCloseTo(1.0, 10);
+    expect(store.getUsage("B")?.costUsd).toBeCloseTo(0.5, 10);
+    expect(store.dailyTotals("2026-11-28")).toEqual([{ day: "2026-11-28", costUsd: expect.closeTo(1.5, 10) }]);
+  });
+
+  test("separate processes have separate counters; a resumed session (new pid) adds to the same session", () => {
+    const store = freshStore();
+    applyStatusRecord(store, sample("S", 0.4, ts(9), 100), UTC);
+    applyStatusRecord(store, sample("T", 0.7, ts(9, 1), 200), UTC);
+    applyStatusRecord(store, sample("S", 0.25, ts(10), 300), UTC); // claude --resume S in a new process
+    expect(store.getUsage("S")?.costUsd).toBeCloseTo(0.65, 10);
+    expect(store.getUsage("T")?.costUsd).toBeCloseTo(0.7, 10);
+  });
+
+  test("a stale sample is ignored entirely; samples without session or pid are skipped", () => {
+    const store = freshStore();
+    applyStatusRecord(store, sample("A", 0.5, ts(10), 100, { context_window: { used_percentage: 40 } }), UTC);
+    expect(applyStatusRecord(store, sample("A", 0.2, ts(9), 100, { context_window: { used_percentage: 10 } }), UTC)).toBeUndefined();
+    expect(store.getUsage("A")).toMatchObject({ costUsd: 0.5, contextPct: 40 });
+    expect(applyStatusRecord(store, { v: 1, ts: ts(11), kind: "status", payload: { session_id: "A", cost: { total_cost_usd: 9 } } }, UTC)).toBeUndefined();
+    expect(applyStatusRecord(store, { v: 1, ts: ts(11), pid: 1, kind: "status", payload: { cost: { total_cost_usd: 9 } } }, UTC)).toBeUndefined();
+  });
+
+  test("context, tokens and model come from the latest sample; missing values keep the previous ones", () => {
+    const store = freshStore();
+    const cw = { context_window: { used_percentage: 7, total_input_tokens: 65055, total_output_tokens: 81, context_window_size: 1000000 }, model: { id: "claude-haiku-5-5", display_name: "Haiku 5.5" } };
+    applyStatusRecord(store, sample("A", 0.01, ts(10), 100, cw), UTC);
+    applyStatusRecord(store, sample("A", 0.02, ts(11), 100, { context_window: { used_percentage: null } }), UTC);
+    expect(store.getUsage("A")).toEqual({ costUsd: 0.02, sampleTs: ts(11), contextPct: 7, inputTokens: 65055, outputTokens: 81, contextWindow: 1000000, model: "Haiku 5.5" });
+  });
+
+  test("spend is attributed to the local day of each sample", () => {
+    const store = freshStore();
+    applyStatusRecord(store, sample("A", 1.0, "2026-11-28T23:00:00.000Z"), UTC);
+    applyStatusRecord(store, sample("A", 1.5, "2026-11-29T01:00:00.000Z"), UTC);
+    expect(store.dailyTotals("2026-11-01")).toEqual([
+      { day: "2026-11-28", costUsd: 1.0 },
+      { day: "2026-11-29", costUsd: 0.5 },
+    ]);
+  });
+
+  test("rate limits: the newest sample wins per window", () => {
+    const store = freshStore();
+    applyStatusRecord(store, sample("A", 0.1, ts(10), 100, { rate_limits: { five_hour: { used_percentage: 20, resets_at: 4102444800 } } }), UTC);
+    applyStatusRecord(store, sample("B", 0.1, ts(9), 200, { rate_limits: { five_hour: { used_percentage: 5, resets_at: 4102444800 } } }), UTC);
+    expect(store.rateLimits()).toEqual([{ window: "five_hour", usedPct: 20, resetsAt: 4102444800, sampleTs: ts(10) }]);
+  });
+});
+
+describe("store: usage merged on read, never stored in the state blob", () => {
+  test("a sample may arrive before SessionStart; the session gets its usage once it exists", () => {
+    const store = freshStore();
+    applyStatusRecord(store, sample("early", 0.3, ts(10)), UTC);
+    expect(store.getSession("early")).toBeUndefined();
+    store.putSession(session({ sessionId: "early" }));
+    expect(store.getSession("early")?.usage?.costUsd).toBeCloseTo(0.3, 10);
+    expect(store.listSessions({ all: true })[0]?.usage?.costUsd).toBeCloseTo(0.3, 10);
+    expect(store.liveSessions()[0]?.usage).toBeDefined();
+  });
+
+  test("putSession strips usage, so the session_usage table stays the only source", () => {
+    const db = openDb(join(tmp(), "switchboard.db"));
+    migrate(db);
+    const store = createStore(db);
+    store.putSession({ ...session({ sessionId: "x" }), usage: { costUsd: 99, sampleTs: ts(1) } });
+    const raw = db.query<{ data: string }, []>("SELECT data FROM sessions").get();
+    expect(raw?.data).not.toContain("usage");
+    expect(store.getSession("x")?.usage).toBeUndefined();
+  });
+});
+
+describe("ingest routing", () => {
+  test("status samples feed usage only: no events rows, no state changes, usageChanged set", () => {
+    const store = freshStore();
+    const spool = tmp("sbspool-");
+    mkdirSync(spool, { recursive: true });
+    const start = rec(fixture("SessionStart"), ts(10), { pid: 100 });
+    const sessionId = (start.payload as { session_id: string }).session_id;
+    appendFileSync(join(spool, "2026-11-28.jsonl"), `${JSON.stringify(start)}\n${JSON.stringify(sample(sessionId, 0.2, ts(10, 1)))}\n`);
+    const result = ingestOnce(store, spool, { gitBranch: () => undefined });
+    expect(result).toMatchObject({ lines: 2, applied: 2, usageChanged: true, changed: [sessionId] });
+    expect(store.eventsFor(sessionId, 10).map((e) => e.event)).toEqual(["SessionStart"]);
+    expect(store.getSession(sessionId)).toMatchObject({ status: "idle", usage: { costUsd: 0.2 } });
+    expect(ingestOnce(store, spool, { gitBranch: () => undefined }).usageChanged).toBe(false);
+  });
+});
+
+describe("usageSummary", () => {
+  test("today's total and zero-filled recent days, oldest first; expired quota windows dropped", () => {
+    const store = freshStore();
+    applyStatusRecord(store, sample("A", 2.0, "2026-11-26T10:00:00.000Z"), UTC);
+    applyStatusRecord(store, sample("A", 2.5, "2026-11-28T10:00:00.000Z", 100, { rate_limits: { five_hour: { used_percentage: 30, resets_at: 1 }, seven_day: { used_percentage: 10, resets_at: 4102444800 } } }), UTC);
+    const summary = usageSummary(store, 3, Date.parse("2026-11-28T12:00:00.000Z"), UTC);
+    expect(summary.today).toBe("2026-11-28");
+    expect(summary.todayUsd).toBeCloseTo(0.5, 10);
+    expect(summary.days).toEqual([
+      { day: "2026-11-26", costUsd: 2.0 },
+      { day: "2026-11-27", costUsd: 0 },
+      { day: "2026-11-28", costUsd: expect.closeTo(0.5, 10) },
+    ]);
+    expect(summary.rateLimits.map((w) => w.window)).toEqual(["seven_day"]);
+  });
+});
+
+describe("GET /api/usage", () => {
+  let server: AppServer;
+  afterEach(() => server?.stop(true));
+
+  test("needs the token, clamps days to 1..90, and is 501 without usage support", async () => {
+    const store = freshStore();
+    const asked: number[] = [];
+    server = createServer({ store, token: "t".repeat(64), port: 0, version: "x", usage: (days) => (asked.push(days), usageSummary(store, days, Date.now())) });
+    const base = `http://127.0.0.1:${server.port}`;
+    const auth = { Authorization: `Bearer ${"t".repeat(64)}` };
+    expect((await fetch(`${base}/api/usage`)).status).toBe(401);
+    const res = await fetch(`${base}/api/usage?days=0`, { headers: auth });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { days: unknown[] }).days).toHaveLength(1);
+    await fetch(`${base}/api/usage?days=500`, { headers: auth });
+    expect(asked).toEqual([1, 90]);
+    server.stop(true);
+    server = createServer({ store, token: "t".repeat(64), port: 0, version: "x" });
+    expect((await fetch(`http://127.0.0.1:${server.port}/api/usage`, { headers: auth })).status).toBe(501);
+  });
+});

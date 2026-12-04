@@ -1,0 +1,15 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "switchboard-local",
+  "owner": {
+    "name": "local"
+  },
+  "description": "Switchboard (local)",
+  "plugins": [
+    {
+      "name": "sb",
+      "source": "./sb",
+      "description": "Records Claude Code session events for the local Switchboard dashboard"
+    }
+  ]
+}

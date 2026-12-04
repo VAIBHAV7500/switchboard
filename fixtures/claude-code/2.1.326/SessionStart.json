@@ -1,0 +1,9 @@
+{
+  "session_id": "352b9e10-c412-4796-a450-41fffbce119b",
+  "transcript_path": "~/.claude/projects/-HOME-Documents-projects-switchboard-spike-sandbox-a/352b9e10-c412-4796-a450-41fffbce119b.jsonl",
+  "cwd": "~/Documents/projects/switchboard/spike/sandbox/a",
+  "hook_event_name": "SessionStart",
+  "source": "startup",
+  "model": "claude-haiku-5-5",
+  "session_title": "sbspike-a"
+}

@@ -1,0 +1,8 @@
+{
+  "session_id": "352b9e10-c412-4796-a450-41fffbce119b",
+  "transcript_path": "~/.claude/projects/-HOME-Documents-projects-switchboard-spike-sandbox-a/352b9e10-c412-4796-a450-41fffbce119b.jsonl",
+  "cwd": "~/Documents/projects/switchboard/spike/sandbox/a",
+  "prompt_id": "aa8a54d9-6c49-4d74-af27-a1d0c5b594f9",
+  "hook_event_name": "SessionEnd",
+  "reason": "prompt_input_exit"
+}
