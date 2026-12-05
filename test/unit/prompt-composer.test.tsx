@@ -210,3 +210,13 @@ describe("sentHint", () => {
     expect(sentHint("idle", "working")).toBeUndefined();
   });
 });
+
+
+test("suggestion is offered only when the composer is available", () => {
+  const html = renderToStaticMarkup(<PromptComposer sessionId="s1" suggestion="done now" />);
+  expect(html).toContain("data-suggestion");
+  expect(html).toContain('aria-label="Use suggestion: done now"');
+  expect(html).toContain('title="done now"');
+  expect(renderToStaticMarkup(<PromptComposer sessionId="s1" suggestion="done now" blocked />)).not.toContain("data-suggestion");
+  expect(renderToStaticMarkup(<PromptComposer sessionId="s1" />)).not.toContain("data-suggestion");
+});

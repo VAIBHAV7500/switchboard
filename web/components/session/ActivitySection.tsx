@@ -1,6 +1,7 @@
 import { ArrowDown, CheckCircle2, Circle, CircleSlash, Loader } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type ComponentProps } from "react";
 import type { SessionState, SessionStatus, SubagentItem, TurnDetails } from "../../../src/core/types";
+import { useSuggestion } from "../../hooks/useSuggestion";
 import { revealInScroller, useStickToBottom } from "../../hooks/useStickToBottom";
 import { fetchTurnDetails, type EventItem } from "../../lib/api";
 import { subagentName } from "../../lib/board";
@@ -170,6 +171,7 @@ export function turnsForSession(sessionId: string, props: ComponentProps<typeof 
 
 /** Activity: progress, turns oldest first, and a sticky footer with the current status and composer. */
 export function ActivitySection({ session: s, events, now, canLoadMore = false, onMoreEvents, progress = true, surface = "card" }: Props) {
+  const suggestion = useSuggestion(s.sessionId, s.status, s.status !== "ended" && !!s.tmuxPane);
   const contentRef = useRef<HTMLDivElement>(null);
   const footerRef = useRef<HTMLDivElement>(null);
   const { pinned, jumpToLatest } = useStickToBottom(contentRef, footerRef, s.sessionId);
@@ -206,7 +208,7 @@ export function ActivitySection({ session: s, events, now, canLoadMore = false, 
           {!pinned ? <Button size="sm" variant="outline" data-jump-latest onClick={jumpToLatest}><ArrowDown aria-hidden="true" />Jump to latest</Button> : null}
         </section>
         {/* Keyed, so attached files and the loaded skills never carry over to another session. */}
-        {s.status !== "ended" && s.tmuxPane ? <PromptComposer key={s.sessionId} sessionId={s.sessionId} sessionStatus={s.status} blocked={s.status === "needs_approval"} onSent={jumpToLatest} /> : null}
+        {s.status !== "ended" && s.tmuxPane ? <PromptComposer key={s.sessionId} sessionId={s.sessionId} sessionStatus={s.status} suggestion={suggestion} blocked={s.status === "needs_approval"} onSent={jumpToLatest} /> : null}
       </div>
     </div>
   );

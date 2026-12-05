@@ -245,3 +245,44 @@ export function modeFromScreen(screen: string): string {
   const footer = screen.trimEnd().split("\n").slice(-6).join("\n");
   return MODE_FOOTERS.find(([re]) => re.test(footer))?.[1] ?? "default";
 }
+
+/** Captures the pane with terminal styling preserved. */
+export const captureStyledCommand = (sock: string, pane: string): string[] => ["-S", sock, "capture-pane", "-p", "-e", "-t", pane];
+
+/** Maximum length of a suggested message. */
+export const SUGGESTION_MAX = 300;
+
+/** Extracts only dim ghost text inside Claude's bordered input box. */
+export function suggestionFromScreen(screen: string): string | undefined {
+  const lines = screen.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "").split("\n").slice(-20);
+  const sgr = /\x1b\[([0-9;]*)m/g;
+  const plain = (line: string) => line.replace(sgr, "");
+  const rule = (line: string) => /^─{10,}$/.test(plain(line).trim());
+  for (let i = lines.length - 2; i > 0; i--) {
+    const line = lines[i]!;
+    if (!/^❯[ \u00a0]/.test(plain(line)) || !rule(lines[i - 1]!) || !rule(lines[i + 1]!)) continue;
+    const prompt = /^(?:\x1b\[[0-9;]*m)*❯[ \u00a0]/.exec(line);
+    if (!prompt) return undefined;
+    const rest = line.slice(prompt[0].length);
+    let dim = false;
+    let text = "";
+    for (let pos = 0; pos < rest.length;) {
+      if (rest[pos] === "\x1b") {
+        const code = /^\x1b\[([0-9;]*)m/.exec(rest.slice(pos));
+        if (!code) return undefined;
+        for (const param of code[1]!.split(";")) {
+          if (param === "2") dim = true;
+          else if (param === "" || param === "0" || param === "22") dim = false;
+        }
+        pos += code[0].length;
+      } else {
+        const char = rest[pos++]!;
+        if (!dim && !/\s/.test(char)) return undefined;
+        if (dim) text += char;
+      }
+    }
+    text = text.replace(/\s+/g, " ").trim();
+    return text && text.length <= SUGGESTION_MAX ? text : undefined;
+  }
+  return undefined;
+}

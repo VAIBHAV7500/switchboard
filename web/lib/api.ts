@@ -339,3 +339,8 @@ export async function testIntegration(kind: ChannelKind, fetchImpl: Fetch = fetc
   return (await postJson<{ integrations: IntegrationStatus[] }>(`/api/integrations/${kind}/test`, undefined, fetchImpl)).integrations;
 }
 
+/** Fetches the terminal's suggested next message, if present. */
+export async function fetchSuggestion(sessionId: string, fetchImpl: Fetch = fetch): Promise<string | undefined> {
+  const result = await getJson<{ suggestion: string | null }>(`/api/sessions/${encodeURIComponent(sessionId)}/suggestion`, fetchImpl);
+  return result.suggestion ?? undefined;
+}

@@ -26,7 +26,7 @@ import { serveUi } from "./ui";
 import { API_HEADERS, json, methodNotAllowed, notFound, readJson, safeDecode } from "./routes/shared";
 export { MAX_BODY_BYTES } from "./routes/shared";
 import { groupsRoute, sessionGroupRoute } from "./routes/groups";
-import { attachmentRoute, closeRoute, inputRoute, sessionTarget, setModeRoute } from "./routes/session-actions";
+import { attachmentRoute, closeRoute, inputRoute, sessionTarget, setModeRoute, suggestionRoute } from "./routes/session-actions";
 export { MODE_REDRAW_MS, PERMISSION_MODES } from "./routes/session-actions";
 
 export interface TerminalDeps {
@@ -358,6 +358,7 @@ const API_ROUTES: readonly ApiRoute[] = [
   ["GET", /^\/api\/sessions$/, (_req, url, ctx) => sessionsRoute(url, ctx.deps.store)],
   ["GET", /^\/api\/metrics$/, (_req, url, ctx) => json(ctx.deps.metrics?.(clampDays(url.searchParams.get("days"))) ?? {})],
   ["GET", /^\/api\/usage$/, (_req, url, ctx) => ctx.deps.usage ? json(ctx.deps.usage(clampDays(url.searchParams.get("days")))) : json({ error: "usage is not available" }, 501)],
+  ["GET", /^\/api\/sessions\/([^/]+)\/suggestion$/, (_req, _url, ctx, match) => withId(match, (id) => suggestionRoute(ctx, id))],
   ["GET", /^\/api\/sessions\/([^/]+)(\/events|\/timeline|\/replies|\/artifacts|\/skills)?$/, (_req, url, ctx, match) => sessionReadRoute(url, ctx.deps.store, match)],
 ];
 
