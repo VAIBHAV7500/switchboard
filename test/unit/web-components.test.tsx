@@ -17,6 +17,7 @@ import { at, REPO, session } from "../helpers";
 
 const NOW = Date.parse(at(59));
 const noop = () => {};
+
 const approval = session({
   sessionId: "aaaaaaaa-1",
   project: "repo-a",
@@ -338,7 +339,7 @@ describe("SessionModal (a card's click)", () => {
     for (const action of ["data-open-terminal", "data-close-terminal", "data-resume"]) expect(plain).not.toContain(action);
   });
 
-  test("Activity, in order of need: now, last message, tasks with progress, subagents, timeline; 'now' doesn't repeat the reply", () => {
+  test("Activity shows progress, turns, then the footer; 'now' doesn't repeat the reply", () => {
     const html = render({
       ...approval,
       status: "waiting_for_input",
@@ -349,14 +350,15 @@ describe("SessionModal (a card's click)", () => {
         { id: "t2", subject: "Ship", done: false },
       ],
     });
-    const order = ['id="now-title"', 'id="tasks-title"', 'id="subagents-title"', 'id="turns-title"'].map((m) => html.indexOf(m));
+    const order = ['id="tasks-title"', 'id="subagents-title"', 'id="turns-title"', 'id="now-title"'].map((m) => html.indexOf(m));
     expect(order.every((i) => i >= 0)).toBe(true);
     expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(html.indexOf("data-activity-footer")).toBeGreaterThan(html.indexOf('id="turns-title"'));
     expect(html).toContain("Waiting for your next message");
     expect(html).toContain("1 of 2 done");
   });
 
-  test("turns are slabs, newest first: prompt, status and tool counts up front, every step's input and output inside", () => {
+  test("turns are slabs, oldest first: prompt, status and tool counts up front, every step's input and output inside", () => {
     const pl = (o: Record<string, unknown>) => ({ prompt_id: "p1", ...o });
     const events = [
       { id: 1, sessionId: "x", ts: at(1), event: "UserPromptSubmit", payload: pl({ prompt: "Fix the build" }) },
@@ -365,9 +367,14 @@ describe("SessionModal (a card's click)", () => {
       { id: 4, sessionId: "x", ts: at(4), event: "PreToolUse", payload: pl({ tool_name: "mcp__github__get_pr", tool_use_id: "t2", tool_input: { number: "7" } }) },
       { id: 5, sessionId: "x", ts: at(5), event: "PostToolUse", payload: pl({ tool_name: "mcp__github__get_pr", tool_use_id: "t2", tool_output: "PR seven" }) },
       { id: 6, sessionId: "x", ts: at(6), event: "Stop", payload: pl({}) },
+      { id: 7, sessionId: "x", ts: at(7), event: "UserPromptSubmit", payload: { prompt_id: "p2", prompt: "Follow up" } },
     ];
     const html = render(session(), "activity", { events, canLoadMoreEvents: true, onMoreEvents: noop });
     expect(html).toContain('data-turn="p1" data-turn-status="done"');
+    expect(html.indexOf("data-more-events")).toBeLessThan(html.indexOf('data-turn="p1"'));
+    expect(html.indexOf('data-turn="p1"')).toBeLessThan(html.indexOf('data-turn="p2"'));
+    expect(html).toMatch(/data-turn="p1"[^>]*><details class="group">/);
+    expect(html).toMatch(/data-turn="p2"[^>]*><details class="group" open="">/);
     expect(html).toContain("Fix the build");
     expect(html).toContain('data-kind-count="shell"');
     expect(html).toContain('data-kind-count="mcp"');
