@@ -5,8 +5,9 @@ import { costDelta, formatCost, liveWindows, localDay, parseRateLimits, recentDa
 describe("costDelta (per-process cumulative counter that may reset)", () => {
   const prev = { lastCost: 1.0, lastTs: "2026-11-28T10:00:00.000Z" };
 
-  test("the first sample of a process is all new spend", () => {
-    expect(costDelta(undefined, 0.42, "2026-11-28T10:00:00.000Z")).toEqual({ delta: 0.42, stale: false });
+  test("the first sample of a process books zero: its cost is a pre-existing lifetime total, not today's spend", () => {
+    expect(costDelta(undefined, 0.42, "2026-11-28T10:00:00.000Z")).toEqual({ delta: 0, stale: false });
+    expect(costDelta(undefined, 747.55, "2026-11-28T10:00:00.000Z")).toEqual({ delta: 0, stale: false });
   });
 
   test("an increase is the difference; no change is zero", () => {
