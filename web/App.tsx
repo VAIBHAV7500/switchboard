@@ -14,6 +14,7 @@ import { SessionModal } from "./components/SessionModal";
 import { SessionPage } from "./components/SessionPage";
 import { SettingsPage } from "./components/SettingsPage";
 import { useNow } from "./hooks/useNow";
+import { useUpdate } from "./hooks/useUpdate";
 import { useSessions } from "./hooks/useSessions";
 import { createGroup, createSession, deleteGroup, fetchTimeline, fetchSession, pickFolder, saveSettings, updateGroup, type EventItem, type GroupInput } from "./lib/api";
 import { CHANNEL_LABELS } from "../src/core/types";
@@ -92,6 +93,7 @@ function useRemoteSession(id: string | undefined, known: boolean): { session?: S
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function App() {
+  const update = useUpdate();
   const [windowDays, setWindowDays] = useState(() => readWindowDays(tabStorage()));
   useEffect(() => writeWindowDays(tabStorage(), windowDays), [windowDays]);
   const state = useSessions(windowDays);
@@ -302,6 +304,7 @@ export function App() {
     theme,
     onToggleTheme,
     inert: !!(modalSession || launch || dialogOpen || groupDialog),
+    updateInfo: update.applying && update.info && update.info.run?.state !== "running" ? { ...update.info, run: { state: "running" as const, from: update.info.current.commit, startedAt: Date.now() } } : update.info,
   };
   const viewFor = (id: string) => ({
     events,
@@ -318,7 +321,7 @@ export function App() {
   return (
     <>
       {route.view === "settings" ? (
-        <SettingsPage {...header} section={route.section} alertPrefs={prefs} onTheme={onTheme} onAlertStatuses={onAlertStatuses} soundPrefs={soundPrefs} onSoundPrefs={setSoundPrefs} onPreviewSound={sounds.play} />
+        <SettingsPage {...header} updateChecking={update.checking} updateError={update.error} onCheckUpdate={() => update.check(true)} onApplyUpdate={update.apply} section={route.section} alertPrefs={prefs} onTheme={onTheme} onAlertStatuses={onAlertStatuses} soundPrefs={soundPrefs} onSoundPrefs={setSoundPrefs} onPreviewSound={sounds.play} />
       ) : pageId ? (
         <SessionPage
           {...header}
@@ -328,6 +331,8 @@ export function App() {
           view={{ ...viewFor(pageId), tab: pageTab, onTab: onPageTab }}
           announcement={announcement}
           updateAvailable={state.updateAvailable}
+          onApplyUpdate={update.apply}
+          updateError={update.error}
         />
       ) : (
         <Dashboard
@@ -340,6 +345,8 @@ export function App() {
           snapshotFailed={state.snapshotFailed}
           onOpen={openSession}
           updateAvailable={state.updateAvailable}
+          onApplyUpdate={update.apply}
+          updateError={update.error}
           onNewSessionIn={(dir, from) => void startSessionIn(dir, from)}
           launchingDir={launchingDir}
           groups={state.groups}

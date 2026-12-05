@@ -16,6 +16,7 @@ import { reportCommand } from "./report";
 import { parseDays, statsText } from "./stats";
 import { statusText } from "./status";
 import { ensureTmux, realTmuxSetupDeps } from "./tmux-setup";
+import { updateCommand } from "./update";
 
 export const REPO_ROOT = join(import.meta.dir, "..", "..");
 
@@ -25,6 +26,7 @@ Usage: sb <command>
 
 Commands:
   install                Install the plugin and check tmux (offers brew install tmux when missing); snapshots settings.json first
+  update [--check]       Update Switchboard from its Git checkout (--check: only check for updates)
   uninstall              Remove the plugin; restore settings.json when only Switchboard's entries changed
   start [--foreground]   Start the local server (detached by default)
   stop                   Stop the local server
@@ -98,6 +100,8 @@ export async function main(argv: string[]): Promise<number> {
   switch (command) {
     case "install":
       return printSteps([ensureTmux(realTmuxSetupDeps()), ...install({ repoRoot: REPO_ROOT })]);
+    case "update":
+      return updateCommand(rest, REPO_ROOT);
     case "uninstall":
       return printSteps(uninstall());
     case "start":

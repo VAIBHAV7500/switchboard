@@ -1,6 +1,7 @@
 import { Plus, Settings } from "lucide-react";
 import type { ReactNode } from "react";
 import type { SessionState, UsageSummary } from "../../src/core/types";
+import type { UpdateInfo } from "../../src/core/update";
 import { BOARD_HREF, SETTINGS_HREF } from "../lib/route";
 import type { Connection } from "../lib/store";
 import type { Theme } from "../lib/theme";
@@ -31,6 +32,7 @@ export interface AppHeaderProps {
   afk?: AfkSettings;
   onToggleAfk?(): void;
   afkError?: string;
+  updateInfo?: UpdateInfo | null;
 }
 
 const CONNECTION_TEXT: Record<Connection, string> = {
@@ -84,6 +86,7 @@ export function AppHeader({ variant, children, ...p }: AppHeaderProps & { varian
                 SwitchBoard
               </a>
             )}
+            {p.updateInfo ? <span className="ml-2 hidden text-sm tabular-nums text-muted-foreground sm:inline" title={p.updateInfo.current.commit}>v{p.updateInfo.current.version}</span> : null}
             <p className="text-sm text-muted-foreground">{summary(groupSessions(p.sessions, p.now))}</p>
           </div>
         </div>

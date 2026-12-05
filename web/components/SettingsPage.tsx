@@ -1,5 +1,6 @@
-import { Bell, Moon, Palette, Plug, ShieldCheck, Sun, type LucideIcon } from "lucide-react";
+import { Bell, Download, Moon, Palette, Plug, ShieldCheck, Sun, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import type { UpdateInfo } from "../../src/core/update";
 import type { SessionStatus } from "../../src/core/types";
 import { fetchSettings, saveSettings, type ServerSettings } from "../lib/api";
 import type { AlertPrefs } from "../lib/notify";
@@ -15,6 +16,7 @@ import { Segmented } from "./ui/segmented";
 import { Card, SettingRow, StatusChips } from "./SettingsParts";
 import { SoundSettings } from "./SoundSettings";
 import { Switch } from "./ui/switch";
+import { UpdateAction } from "./UpdateAction";
 
 export interface SettingsPageProps extends AppHeaderProps {
   /** The section shown beside the menu (from the address). */
@@ -26,6 +28,11 @@ export interface SettingsPageProps extends AppHeaderProps {
   soundPrefs: SoundPrefs;
   onSoundPrefs(next: SoundPrefs): void;
   onPreviewSound(name: SoundName): void;
+  updateInfo?: UpdateInfo | null;
+  updateChecking?: boolean;
+  updateError?: string;
+  onCheckUpdate?: () => Promise<void>;
+  onApplyUpdate?: () => Promise<void>;
   /** Starts with these instead of loading them (tests). */
   initialServer?: ServerSettings;
   load?: () => Promise<ServerSettings>;
@@ -37,7 +44,7 @@ export interface SettingsPageProps extends AppHeaderProps {
 
 type Patch = Parameters<typeof saveSettings>[0];
 /** Where a server request failed: loading, or the card whose control was saving. */
-type FailedAt = "load" | "mac" | "approvals" | "afk";
+type FailedAt = "load" | "mac" | "approvals" | "afk" | "updates";
 interface Failure {
   at: FailedAt;
   retry(): void;
@@ -48,7 +55,7 @@ const THEME_OPTIONS = [
   { value: "light" as const, label: "Light", icon: <Sun aria-hidden="true" /> },
 ];
 
-export const SETTINGS_LABELS: Record<SettingsSection, string> = { appearance: "Appearance", notifications: "Notifications", approvals: "Approvals", integrations: "Integrations" };
+export const SETTINGS_LABELS: Record<SettingsSection, string> = { appearance: "Appearance", notifications: "Notifications", approvals: "Approvals", integrations: "Integrations", updates: "Updates" };
 
 /** Each section's menu entry (its icon, and a summary naming the settings inside) and the line under its heading. */
 const SECTIONS: Record<SettingsSection, { icon: LucideIcon; summary: string; description: string }> = {
@@ -56,6 +63,7 @@ const SECTIONS: Record<SettingsSection, { icon: LucideIcon; summary: string; des
   notifications: { icon: Bell, summary: "Browser alerts, sounds, macOS", description: "Find out when a session needs you." },
   approvals: { icon: ShieldCheck, summary: "Web approvals", description: "Saved for every browser." },
   integrations: { icon: Plug, summary: "AFK mode, Slack, Telegram", description: "Answer requests from Slack or Telegram while you’re away. Saved for every browser." },
+  updates: { icon: Download, summary: "Version and update checks", description: "Keep SwitchBoard up to date." },
 };
 
 const BROWSER_ALERTS_TEXT: Record<AlertPermission, string> = {
@@ -170,7 +178,15 @@ export function Problem({ failure }: { failure?: Failure }) {
 const Loading = () => <p className="text-sm text-muted-foreground">Loading…</p>;
 
 /** Every preference in one place: this browser's (theme, alerts, sounds) and the server's (config.json), grouped by task. */
-export function SettingsPage({ section, theme, onTheme, alertPrefs, onAlertStatuses, soundPrefs, onSoundPrefs, onPreviewSound, initialServer, load = fetchSettings, save = saveSettings, integrationsApi, initialIntegrations, ...header }: SettingsPageProps) {
+function checkedAgo(timestamp: number): string {
+  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
+  if (minutes < 1) return "just now";
+  const value = minutes < 60 ? minutes : minutes < 1440 ? Math.floor(minutes / 60) : Math.floor(minutes / 1440);
+  const unit = minutes < 60 ? "minute" : minutes < 1440 ? "hour" : "day";
+  return `${value} ${unit}${value === 1 ? "" : "s"} ago`;
+}
+
+export function SettingsPage({ section, theme, onTheme, alertPrefs, onAlertStatuses, soundPrefs, onSoundPrefs, onPreviewSound, initialServer, load = fetchSettings, save = saveSettings, integrationsApi, initialIntegrations, updateInfo, updateChecking, updateError, onCheckUpdate, onApplyUpdate, ...header }: SettingsPageProps) {
   const [server, setServer] = useState<ServerSettings | undefined>(initialServer);
   const [failure, setFailure] = useState<Failure>();
   const [attempt, setAttempt] = useState(0);
@@ -298,6 +314,32 @@ export function SettingsPage({ section, theme, onTheme, alertPrefs, onAlertStatu
           <Loading />
         )}
       </Card>
+    ),
+    updates: (
+      <>
+        <Card>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-1 text-sm">
+              <p className="font-medium">{updateInfo ? `Version ${updateInfo.current.version.startsWith("v") ? "" : "v"}${updateInfo.current.version}${updateInfo.current.commit ? ` · ${updateInfo.current.commit.slice(0, 7)}` : ""}` : "Version unavailable"}</p>
+              <p className="text-muted-foreground" role="status">
+                {updateChecking ? "Checking for updates…" : updateError ? updateError : updateInfo?.error ? `Couldn't check: ${updateInfo.error}` : !(server?.updateCheck !== false) ? "Update checks are off" : updateInfo?.status === "available" ? `${updateInfo.behind} new changes` : updateInfo?.status === "up-to-date" ? `Up to date${updateInfo.checkedAt ? `, checked ${checkedAgo(updateInfo.checkedAt)}` : ""}` : updateInfo?.status === "ahead" ? "Your copy has local commits" : updateInfo?.status === "diverged" ? "Your copy has diverged from the remote" : updateInfo?.blocker ?? "No update check yet."}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" disabled={updateChecking || !onCheckUpdate} onClick={() => void onCheckUpdate?.()}>{updateChecking ? "Checking…" : "Check now"}</Button>
+              <UpdateAction info={updateInfo ?? null} onUpdate={() => void onApplyUpdate?.()} />
+            </div>
+          </div>
+        </Card>
+        <Card>
+          <Problem failure={failedHere("updates")} />
+          {server ? (
+            <SettingRow title="Check for updates" description="Once every 6 hours, Switchboard runs one git fetch against your clone's own remote. Nothing else is sent.">
+              {({ controlId, descriptionId }) => <Switch id={controlId} checked={server.updateCheck !== false} onCheckedChange={(on) => void update({ updateCheck: on }, "updates")} aria-describedby={descriptionId} data-setting="updateCheck" />}
+            </SettingRow>
+          ) : failure?.at === "load" ? null : <Loading />}
+        </Card>
+      </>
     ),
     integrations: (
       <IntegrationsSettings
