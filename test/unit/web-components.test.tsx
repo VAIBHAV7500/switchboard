@@ -10,6 +10,7 @@ import { SessionCard } from "../../web/components/SessionCard";
 import { SessionModal } from "../../web/components/SessionModal";
 import { SessionPage } from "../../web/components/SessionPage";
 import { SessionView } from "../../web/components/session/SessionView";
+import { ActivitySection, nowHasMore } from "../../web/components/session/ActivitySection";
 import { SwitchboardMark } from "../../web/components/SwitchboardMark";
 import { ThemeToggle } from "../../web/components/ThemeToggle";
 import { buttonVariants } from "../../web/components/ui/button";
@@ -18,6 +19,30 @@ import { at, REPO, session } from "../helpers";
 const NOW = Date.parse(at(59));
 const noop = () => {};
 
+test("Now offers more only for a different reply in an eligible status", () => {
+  for (const [status, line, reply, expected] of [
+    ["working", "First.", "First. More.", true],
+    ["working", "First.", "First.", false],
+    ["working", "First…", "First and more", true],
+    ["waiting_for_input", "First", "First and more", false],
+    ["needs_approval", "First", "First and more", false],
+    ["idle", "First", "First and more", false],
+    ["ended", "First", "First and more", false],
+    ["working", "First", undefined, false],
+    ["background", "First", "First and more", true],
+    ["error", "First", "First and more", true],
+  ] as const) expect(nowHasMore(status, line, reply)).toBe(expected);
+});
+
+test("Activity links the Now line to the newest reply heading", () => {
+  const events = [{ id: 1, sessionId: "x", ts: at(1), event: "UserPromptSubmit", payload: { prompt_id: "p", prompt: "go" } }];
+  const s = session({ status: "working", tmuxPane: "%3", narration: "More detail. ".repeat(50) });
+  const render = (state: SessionState) => renderToStaticMarkup(<ActivitySection session={state} events={events} now={NOW} />);
+  const html = render(s);
+  expect(html).toMatch(/data-activity-footer[^>]*>.*aria-label="Read more of Claude&#x27;s reply"[^>]*data-now-more/s);
+  expect(html).toMatch(/<h4 tabindex="-1" data-turn-reply-heading=/);
+  expect(render({ ...s, status: "waiting_for_input" })).not.toContain("data-now-more");
+});
 const approval = session({
   sessionId: "aaaaaaaa-1",
   project: "repo-a",
@@ -392,10 +417,18 @@ describe("SessionModal (a card's click)", () => {
 
   test("a running turn shows Claude's latest sentence as its reply so far", () => {
     const events = [{ id: 1, sessionId: "x", ts: at(1), event: "UserPromptSubmit", payload: { prompt_id: "p", prompt: "go" } }];
-    const html = render({ ...session(), status: "working", lastMessage: "Reading the tests now." }, "activity", { events });
+    const html = render({ ...session(), status: "working", narration: "Reading the tests now." }, "activity", { events });
     expect(html).toContain('data-turn-status="running"');
     expect(html).toContain("Claude, so far");
     expect(html).toContain("Reading the tests now.");
+  });
+
+  test("a running turn does not show the previous reply when narration is empty", () => {
+    const events = [{ id: 1, sessionId: "x", ts: at(1), event: "UserPromptSubmit", payload: { prompt_id: "p", prompt: "go" } }];
+    const html = render({ ...session(), status: "working", lastMessage: "Old reply.", narration: undefined }, "activity", { events });
+    expect(html).toContain('data-turn-status="running"');
+    expect(html).not.toContain("Old reply.");
+    expect(html).not.toContain("Claude, so far");
   });
 
   test("Details shows the folder from ~ so it fits, and Copy gives the full path", () => {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { fetchTurnDetails, type EventItem } from "../../web/lib/api";
 import { truncateStrings } from "../../plugin-marketplace/sb/scripts/sb-hook";
-import { buildTurns, callCount, duration, fullReply, kindCounts, stepSummary, toolKind, toolName, turnTimeline, withToolErrors, type Entry, type Step } from "../../web/lib/turns";
+import { buildTurns, callCount, duration, fullReply, kindCounts, stepSummary, toolKind, toolName, turnReply, turnTimeline, withToolErrors, type Entry, type Step } from "../../web/lib/turns";
 
 let nextId = 0;
 const ts = (s: number) => new Date(Date.UTC(2026, 10, 29, 10, 0, s)).toISOString();
@@ -249,6 +249,18 @@ describe("fullReply: the reply Read more shows in full", () => {
     expect(fullReply(undefined, whole)).toBe(whole);
     expect(fullReply(undefined, undefined)).toBeUndefined();
   });
+});
+
+test("turnReply chooses the turn's reply before the newest running turn's live message", () => {
+  const turn = buildTurns([prompt("p", 0, "go")], true)[0]!;
+  const whole = "A detailed reply. ".repeat(500);
+  const cut = truncateStrings(whole) as string;
+  expect(turnReply({ ...turn, reply: "Hook reply" }, { p: "Transcript" }, "Live", true)).toBe("Hook reply");
+  expect(turnReply({ ...turn, reply: cut }, { p: whole }, "Live", true)).toBe(whole);
+  expect(turnReply(turn, {}, "Live", true)).toBe("Live");
+  expect(turnReply(turn, {}, "Live", false)).toBeUndefined();
+  expect(turnReply({ ...turn, status: "done" }, {}, "Live", true)).toBeUndefined();
+  expect(turnReply(turn, {}, undefined, true)).toBeUndefined();
 });
 
 describe("api: fetchTurnDetails", () => {

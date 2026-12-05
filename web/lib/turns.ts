@@ -210,6 +210,11 @@ export function fullReply(hook: string | undefined, transcript: string | undefin
   return hook ?? transcript;
 }
 
+/** The displayed reply, including live text only for the newest running turn. */
+export function turnReply(turn: Turn, replies: Record<string, string>, liveMessage: string | undefined, newest: boolean): string | undefined {
+  return fullReply(turn.reply, replies[turn.id]) ?? (newest && turn.status === "running" ? liveMessage : undefined);
+}
+
 /** Claude's text goes before the call it led into, or at the end; text tied to a call that isn't loaded is left out, and so is the reply. */
 function withSaid(entries: Entry[], said: SaidText[], reply: string | undefined): Entry[] {
   const before = new Map<string, Entry[]>();
