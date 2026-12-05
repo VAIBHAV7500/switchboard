@@ -2,9 +2,11 @@ import type { Approval, ApprovalOutcome, ChannelKind, DetectedArtifact, Group, S
 import type { PickResult } from "../../src/server/folder-picker";
 import type { IntegrationStatus } from "../../src/server/integrations/manager";
 import type { LaunchResult } from "../../src/server/launcher";
+import type { UpdateInfo, UpdateRun } from "../../src/core/update";
 import { DEFAULT_WINDOW_DAYS } from "./board-window";
 
 export type { IntegrationStatus, LaunchResult };
+export type { UpdateInfo, UpdateRun };
 
 export interface EventItem {
   id: number;
@@ -287,6 +289,8 @@ export function setMode(sessionId: string, mode: string, fetchImpl: Fetch = fetc
 
 /** Server-side preferences (config.json); `macNotificationsForcedOff` means SWITCHBOARD_NOTIFY=off overrides the switch. */
 export interface ServerSettings {
+  /** Older servers do not send updateCheck; absent means on. */
+  updateCheck?: boolean;
   notifyOn: SessionStatus[];
   macNotifications: boolean;
   webApprovals: boolean;
@@ -298,6 +302,16 @@ export interface ServerSettings {
   /** The statuses AFK mode messages you about; Needs approval covers the requests themselves. */
   afkNotifyOn: SessionStatus[];
   macNotificationsForcedOff: boolean;
+}
+
+/** Read the cached update state, or explicitly check the upstream branch. */
+export function fetchUpdate(refresh = false, fetchImpl: Fetch = fetch): Promise<UpdateInfo> {
+  return getJson(`/api/update${refresh ? "?refresh=1" : ""}`, fetchImpl);
+}
+
+/** Start an update; conflicts and unavailable updates retain the server's reason and status. */
+export function startUpdate(fetchImpl: Fetch = fetch): Promise<{ run: UpdateRun }> {
+  return postJson("/api/update", undefined, fetchImpl);
 }
 
 export async function fetchSettings(fetchImpl: Fetch = fetch): Promise<ServerSettings> {

@@ -21,7 +21,12 @@ If your shell then says `sb: command not found`, Bun's bin folder isn't on your 
 echo 'export PATH="$HOME/.bun/bin:$PATH"' >> ~/.zshrc
 source ~/.zshrc
 ```
-After updating sb: run `sb install` again (Claude Code runs the plugin from its own cached copy), then `sb stop && sb start`, then reload the dashboard tab. `sb doctor` tells you when any of that is out of date.
+Run `sb update` to update the clone, refresh Claude's plugin cache, and restart the server if it was running. Run `sb update --check` to check without updating. Reload the dashboard tab after an update. If you update manually, run `sb install` and restart the server; `sb doctor` identifies stale files.
+
+A foreground server must be stopped and restarted manually; the dashboard blocks its one-click update until it is stopped.
+
+### Update checks
+Automatic checks are on by default: the server sends one git fetch to your clone's own remote every 6 h, nothing else. Turn them off in Settings or set `updateCheck` to `false` in `~/.switchboard/config.json`; you can still check manually.
 
 ## Daily use
 | Command | What it does |
@@ -35,6 +40,7 @@ After updating sb: run `sb install` again (Claude Code runs the plugin from its 
 | `sb report [--baseline A..B] [--compare C..D]` | The success metrics, one window against another |
 | `sb logout` | Signs out every dashboard and replaces the access token |
 | `sb doctor` | Checks plugin, statusline, spool, server and coverage |
+| `sb update [--check]` | Updates the clone, or checks for updates without applying them |
 | `sb stop`, `sb uninstall` | Stops the server; removes Switchboard |
 
 Commands write errors to stderr and exit non-zero.
@@ -205,6 +211,7 @@ Everything stays on this machine; Switchboard makes no network requests (except 
 |---|---|
 | The dashboard says you're signed out | Run `sb open` (sign-ins expire after 7 idle days; `sb logout` also signs you out) |
 | "Switchboard was updated. Reload…" banner, or a garbled terminal after an update | Reload the tab: it is still running the previous dashboard |
+| Update is blocked | Commit or discard tracked changes, and use a branch with an upstream; `sb update --check` reports the reason |
 | The header stays on "Connecting…" / "Reconnecting…" for half a minute (Firefox-based browsers such as Zen) | Reload or close older dashboard tabs. Firefox delays new WebSockets to an address after failed ones (up to a minute); the current dashboard only reconnects once the server answers, so it adds no failures, but tabs still running an older one do |
 | No footer line in sessions, or approvals missing | `sb install`, then start a new session; `sb doctor` shows what is stale |
 | Sessions started from the Dock or an IDE don't appear | Hooks run `bun` from PATH. Make sure the app's PATH includes Bun |
@@ -235,6 +242,7 @@ Everything stays on this machine; Switchboard makes no network requests (except 
 | `GET /api/sessions/:id` · `/events?limit=` | one `SessionState` (`src/core/types.ts`) · its recent hook events (≤500) |
 | `GET /api/groups` · `POST /api/groups` · `POST /api/groups/:id` · `POST /api/groups/:id/delete` | list, create, update and delete groups |
 | `GET /api/settings` · `POST /api/settings` | read and update settings |
+| `GET /api/update[?refresh=1]` · `POST /api/update` | update status and manual check · start an update |
 | `POST /api/sessions/:id/close` · `/input` · `/attachments` · `/mode` · `/group` | close a session, send a message, save an attachment, change its mode or group. Input and mode answer 409 while a prompt is shown or the pane is in copy mode |
 | `GET /api/sessions/:id/replies` · `/skills` | transcript replies and available skills |
 | `GET /api/usage?days=` | `{today, todayUsd, days, rateLimits}` (1–90 days, local dates) |

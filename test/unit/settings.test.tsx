@@ -16,6 +16,7 @@ const configPath = () => join(tmp(), "config.json");
 describe("server settings in config.json", () => {
   test("defaults when the file is missing: the usual statuses, macOS notifications on, web approvals off", () => {
     expect(readSettings(configPath(), {})).toEqual({
+      updateCheck: true,
       notifyOn: ["needs_approval", "waiting_for_input", "error"],
       macNotifications: true,
       webApprovals: false,
@@ -182,6 +183,7 @@ describe("<SettingsPage>", () => {
       notifications: ["browserAlerts", "macNotifications", "alerts.error", "notifyOn.error", "sounds", "sound.idle", "soundPreview.idle"],
       approvals: ["webApprovals"],
       integrations: [],
+      updates: ["updateCheck"],
     };
     for (const section of SETTINGS_SECTIONS) {
       const html = at(section);

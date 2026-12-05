@@ -112,6 +112,7 @@ export function setWebApprovals(path: string, on: boolean): void {
 
 /** The preferences the dashboard's Settings page can change (the rest of config.json is not a preference). */
 export interface Settings {
+  updateCheck: boolean;
   notifyOn: SessionStatus[];
   macNotifications: boolean;
   webApprovals: boolean;
@@ -129,6 +130,7 @@ const isChannel = (value: unknown): value is ChannelKind => CHANNEL_KINDS.includ
 export function readSettings(path: string, env: Env = process.env): Settings & { macNotificationsForcedOff: boolean } {
   const stored = readStored(path);
   return {
+    updateCheck: stored.updateCheck !== false,
     notifyOn: parseNotifyOn(stored.notifyOn),
     macNotifications: stored.macNotifications !== false,
     webApprovals: stored.webApprovals === true,
@@ -167,7 +169,7 @@ export function updateSettings(path: string, patch: unknown, env: Env = process.
   if (!isRecord(patch)) return "settings must be an object";
   const next: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(patch)) {
-    if (key === "macNotifications" || key === "webApprovals" || key === "afk") {
+    if (key === "macNotifications" || key === "webApprovals" || key === "afk" || key === "updateCheck") {
       if (typeof value !== "boolean") return `${key} must be true or false`;
       next[key] = value;
     } else if (key === "afkChannel") {

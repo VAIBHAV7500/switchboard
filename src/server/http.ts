@@ -68,6 +68,13 @@ export interface HttpDeps {
   integrations?: IntegrationsDeps;
   /** Where files attached to a message are saved ($SWITCHBOARD_HOME/uploads); without it attaching answers 501. */
   uploadsDir?: string;
+  /** Update status and the detached update runner; absent when updates are unavailable. */
+  update?: {
+    info(): unknown;
+    check(): Promise<unknown>;
+    start(): { ok: true; run: unknown } | { ok: false; error: string };
+    now?: () => number;
+  };
 }
 
 type Outcome = { ok: true } | { ok: false; status: number; error: string };
@@ -118,6 +125,8 @@ export interface Ctx {
   /** Open WebSockets, re-checked by `revalidateSockets`. */
   sockets: Set<ServerWebSocket<WsData>>;
   modeChanges: Set<string>;
+  updateCheckedAt?: number;
+  updateCheck?: Promise<unknown>;
 }
 
 /** Each server's context, for the sweep's re-checks (token rotation, revoked sign-ins). */
@@ -266,6 +275,24 @@ function approvalsRoute(req: Request, url: URL, ctx: Ctx): Response | Promise<Re
   return req.method === "POST" ? decideRoute(req, ctx, id, dir) : methodNotAllowed();
 }
 
+/** Update checks are cached and explicitly refreshed at most once per 30 seconds. */
+async function updateRoute(req: Request, url: URL, ctx: Ctx): Promise<Response> {
+  const update = ctx.deps.update;
+  if (!update) return json({ error: "updates are not available" }, 501);
+  if (req.method === "POST") {
+    const result = update.start();
+    return result.ok ? json({ run: result.run }, 202) : json({ error: result.error }, 409);
+  }
+  if (req.method !== "GET") return methodNotAllowed();
+  if (url.searchParams.get("refresh") !== "1") return json(update.info());
+  const now = (update.now ?? Date.now)();
+  if (!ctx.updateCheck && (ctx.updateCheckedAt === undefined || now - ctx.updateCheckedAt >= 30_000)) {
+    ctx.updateCheckedAt = now;
+    ctx.updateCheck = update.check().finally(() => { ctx.updateCheck = undefined; });
+  }
+  return json(ctx.updateCheck ? await ctx.updateCheck : update.info());
+}
+
 /** GET /api/settings; POST /api/settings with a partial update. */
 async function settingsRoute(req: Request, ctx: Ctx): Promise<Response> {
   const settings = ctx.deps.settings;
@@ -343,6 +370,7 @@ type ApiRoute = readonly [method: string, path: RegExp, handler: ApiHandler];
 
 // Wildcard methods retain each endpoint's existing method handling, including its 404/405 distinctions.
 const API_ROUTES: readonly ApiRoute[] = [
+  ["*", /^\/api\/update$/, (req, url, ctx) => updateRoute(req, url, ctx)],
   ["*", /^\/api\/settings$/, (req, _url, ctx) => settingsRoute(req, ctx)],
   ["*", /^\/api\/pick-folder$/, (req, _url, ctx) => pickFolderRoute(req, ctx)],
   ["*", /^\/api\/integrations(?:\/.*)?$/, (req, url, ctx) => integrationsRoute(req, url, ctx)],

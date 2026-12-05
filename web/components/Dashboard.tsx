@@ -10,6 +10,7 @@ import { Board, CollapseAllButton, StageHeader, useCollapsedLanes, usePinnedLane
 import { BoardFilter } from "./BoardFilter";
 import { BoardScope } from "./BoardScope";
 import { UpdateBanner } from "./UpdateBanner";
+import { UpdateAvailableBanner } from "./UpdateAvailableBanner";
 import { Button } from "./ui/button";
 
 export interface DashboardProps extends AppHeaderProps {
@@ -24,6 +25,8 @@ export interface DashboardProps extends AppHeaderProps {
   /** The server serves a newer dashboard than this tab runs. */
   updateAvailable?: boolean;
   onReload?(): void;
+  onApplyUpdate?(): void;
+  updateError?: string;
   /** A modal or dialog is open over the board: take the board out of the keyboard and screen-reader order. */
   inert?: boolean;
   /** A lane's + starts a session in that folder; the folder of one starting now. */
@@ -98,6 +101,7 @@ export function Dashboard(p: DashboardProps) {
   return (
     <div className="min-h-screen">
       <UpdateBanner show={!!p.updateAvailable} onReload={p.onReload ?? (() => window.location.reload())} />
+      <UpdateAvailableBanner info={p.updateInfo ?? null} error={p.updateError} onUpdate={() => p.onApplyUpdate?.()} />
       {/*
         Sticky from 1024px only, where it carries the column headings; below that the board stacks and each stage
         labels itself, so a tall wrapped header would only cover the cards.
