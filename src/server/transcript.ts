@@ -156,7 +156,7 @@ function blocksOf(rec: Record<string, unknown>, type: string): unknown[] {
 }
 
 /** A tool result's text: a plain string, or its text blocks joined. */
-function resultText(content: unknown): string {
+export function resultText(content: unknown): string {
   if (typeof content === "string") return content.trim();
   if (!Array.isArray(content)) return "";
   return content
@@ -209,42 +209,55 @@ export function subagentCalls(transcriptPath: string): Record<string, string> {
   return calls;
 }
 
+/** Mutable state for the shared per-record details reducer. */
+export interface DetailsState {
+  details: TurnDetails;
+  promptId?: string;
+  waiting: SaidText[];
+}
+
+/** Start collecting transcript details. */
+export function createDetailsState(): DetailsState {
+  return { details: { replies: {}, said: {}, errors: {}, agents: {} }, waiting: [] };
+}
+
+/** Apply one parsed transcript record to the turn details. */
+export function applyDetailsRecord(state: DetailsState, rec: Record<string, unknown>): void {
+  if (rec.isSidechain === true) return;
+  if (rec.type === "user") {
+    const id = str(rec, ["promptId"]);
+    if (id && id !== state.promptId) state.waiting = [];
+    state.promptId = id ?? state.promptId;
+    addErrors(state.details.errors, rec);
+    return;
+  }
+  if (rec.type !== "assistant" || !state.promptId) return;
+  const text = fullText(rec);
+  if (text) {
+    const said: SaidText = { text: clip(text, REPLY_MAX) };
+    state.details.replies[state.promptId] = said.text;
+    (state.details.said[state.promptId] ??= []).push(said);
+    state.waiting.push(said);
+  }
+  const call = blocksOf(rec, "tool_use").map((b) => str(b, ["id"])).find(Boolean);
+  if (!call) return;
+  for (const s of state.waiting) s.before = call;
+  state.waiting = [];
+}
+
 /**
- * What the transcript adds to each turn: Claude's last reply and everything it wrote (each text tied to the tool call
- * it led into), keyed by prompt id; tool errors by tool_use id; and the Agent call behind each subagent. User records
- * (prompts and tool results) carry `promptId`; the assistant records after one belong to that turn. Subagent
- * (sidechain) lines are skipped.
+ * Read the transcript tail for what it adds to each turn: Claude's last reply and everything it wrote (each text tied
+ * to the tool call it led into), keyed by prompt id; tool errors by tool_use id; and the Agent call behind each
+ * subagent. User records (prompts and tool results) carry `promptId`; the assistant records after one belong to that
+ * turn. Subagent (sidechain) lines are skipped.
  */
 export function turnDetails(path: string, max = REPLIES_READ_MAX): TurnDetails {
-  const details: TurnDetails = { replies: {}, said: {}, errors: {}, agents: {} };
-  if (!existsSync(path)) return details;
-  let promptId: string | undefined;
-  let waiting: SaidText[] = [];
+  const state = createDetailsState();
+  if (!existsSync(path)) return state.details;
   for (const line of readLines(path, undefined, max).text.split("\n")) {
     const rec = parseRecord(line);
-    if (!rec || rec.isSidechain === true) continue;
-    if (rec.type === "user") {
-      const id = str(rec, ["promptId"]);
-      if (id && id !== promptId) waiting = [];
-      promptId = id ?? promptId;
-      addErrors(details.errors, rec);
-      continue;
-    }
-    if (rec.type !== "assistant" || !promptId) continue;
-    const text = fullText(rec);
-    if (text) {
-      const said: SaidText = { text: clip(text, REPLY_MAX) };
-      details.replies[promptId] = said.text;
-      (details.said[promptId] ??= []).push(said);
-      waiting.push(said);
-    }
-    const call = blocksOf(rec, "tool_use")
-      .map((b) => str(b, ["id"]))
-      .find(Boolean);
-    if (!call) continue;
-    for (const s of waiting) s.before = call;
-    waiting = [];
+    if (rec) applyDetailsRecord(state, rec);
   }
-  details.agents = subagentCalls(path);
-  return details;
+  state.details.agents = subagentCalls(path);
+  return state.details;
 }

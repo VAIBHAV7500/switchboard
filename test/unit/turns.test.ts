@@ -12,6 +12,10 @@ const post = (pid: string, s: number, tool: string, id: string, extra: Record<st
 const stop = (pid: string, s: number) => ev("Stop", s, { prompt_id: pid });
 
 describe("buildTurns", () => {
+  test("maps prompt origin flags and report sender", () => {
+    const events = [ev("UserPromptSubmit", 0, { prompt_id: "a", prompt: "/help", command: true }), ev("UserPromptSubmit", 1, { prompt_id: "b", prompt: "notice", notification: true }), ev("UserPromptSubmit", 2, { prompt_id: "c", prompt: "report", report: true, report_from: "Researcher" }), prompt("d", 3, "hello")];
+    expect(buildTurns(events, false).map((t) => [t.origin, t.reportFrom])).toEqual([[undefined, undefined], ["report", "Researcher"], ["notification", undefined], ["command", undefined]]);
+  });
   test("no events: no turns", () => {
     expect(buildTurns([], true)).toEqual([]);
   });
@@ -134,6 +138,12 @@ describe("buildTurns", () => {
     expect([newest!.status, newest!.steps[0]!.status]).toEqual(["running", "running"]);
     expect([older!.status, older!.steps[0]!.status]).toEqual(["interrupted", "unfinished"]);
     expect(buildTurns(events, false)[0]!.status).toBe("interrupted");
+  });
+
+  test("a notification without Stop is done once a newer turn starts, but runs while newest in a live session", () => {
+    const notice = ev("UserPromptSubmit", 0, { prompt_id: "notice", prompt: "Background task finished", notification: true });
+    expect(buildTurns([notice], true)[0]).toMatchObject({ origin: "notification", status: "running" });
+    expect(buildTurns([notice, prompt("next", 1, "go")], true)[1]).toMatchObject({ origin: "notification", status: "done" });
   });
 
   test("permission requests and notifications are notes between the steps, not counted as tool calls", () => {
@@ -270,4 +280,25 @@ describe("tool helpers", () => {
     expect(duration("2026-11-29T10:00:00.000Z", "2026-11-29T10:03:04.000Z")).toBe("3 min 4 s");
     expect(duration("2026-11-29T10:00:00.000Z", "2026-11-29T10:02:00.000Z")).toBe("2 min");
   });
+});
+
+test("commands, notes and blocked transcript failures form completed turns", () => {
+  const events = [
+    ev("UserPromptSubmit", 0, { prompt_id: "cmd", prompt: "/model", command: true }),
+    ev("LocalCommandOutput", 1, { prompt_id: "cmd", output: "Changed" }),
+    ev("UserPromptSubmit", 2, { prompt_id: "pending", prompt: "/effort", command: true }),
+    prompt("next", 3, "go"),
+    ev("Recap", 4, { prompt_id: "next", message: "A recap" }),
+    ev("Note", 5, { prompt_id: "next", message: "Interrupted" }),
+    pre("next", 6, "Bash", {}, "blocked"),
+    ev("PostToolUseFailure", 7, { prompt_id: "next", tool_use_id: "blocked", blocked: true, error: "Denied" }),
+  ];
+  const [next, pending, cmd] = buildTurns(events, true);
+  expect(cmd).toMatchObject({ status: "done", reply: "Changed", endedAt: ts(1) });
+  expect(pending!.status).toBe("done");
+  expect(next!.steps.map((s) => [s.status, s.summary, s.error])).toEqual([
+    ["note", "While you were away: A recap", undefined],
+    ["note", "Interrupted", undefined],
+    ["blocked", "", "Denied"],
+  ]);
 });

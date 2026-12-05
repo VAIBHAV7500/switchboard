@@ -115,6 +115,11 @@ export async function fetchEvents(sessionId: string, limit = 50, fetchImpl: Fetc
   return (await getJson<{ events: EventItem[] }>(path, fetchImpl)).events;
 }
 
+/** Load complete turns from the session's transcript when available. */
+export async function fetchTimeline(sessionId: string, turns: number, fetchImpl: Fetch = fetch): Promise<{ events: EventItem[]; hasOlder: boolean }> {
+  return getJson(`/api/sessions/${encodeURIComponent(sessionId)}/timeline?turns=${turns}`, fetchImpl);
+}
+
 /** What the session's transcript adds to its turns: replies, Claude's text between tool calls, tool errors, subagent links. */
 export async function fetchTurnDetails(sessionId: string, fetchImpl: Fetch = fetch): Promise<TurnDetails> {
   const path = `/api/sessions/${encodeURIComponent(sessionId)}/replies`;
@@ -333,3 +338,4 @@ export async function disconnectIntegration(kind: ChannelKind, fetchImpl: Fetch 
 export async function testIntegration(kind: ChannelKind, fetchImpl: Fetch = fetch): Promise<IntegrationStatus[]> {
   return (await postJson<{ integrations: IntegrationStatus[] }>(`/api/integrations/${kind}/test`, undefined, fetchImpl)).integrations;
 }
+

@@ -6,6 +6,7 @@
  * their credential and are closed when it is revoked, expires or the token is rotated.
  */
 import type { Server, ServerWebSocket } from "bun";
+import { existsSync } from "node:fs";
 import { InvalidConfigError } from "../core/config";
 import { parseWindowDays, windowMs } from "../core/window";
 import { isRecord } from "../core/json";
@@ -20,7 +21,7 @@ import { attachArgs, checkSocket, clampSize, isPaneId, nativeGrid, paneLocation,
 import { detectArtifacts } from "./detect-artifacts";
 import { PickerBusyError, type FolderPicker } from "./folder-picker";
 import { sessionSkills } from "./skills";
-import { turnDetails } from "./transcript";
+import { lastTurns, transcriptTimeline } from "./timeline";
 import { serveUi } from "./ui";
 import { API_HEADERS, json, methodNotAllowed, notFound, readJson, safeDecode } from "./routes/shared";
 export { MAX_BODY_BYTES } from "./routes/shared";
@@ -357,7 +358,7 @@ const API_ROUTES: readonly ApiRoute[] = [
   ["GET", /^\/api\/sessions$/, (_req, url, ctx) => sessionsRoute(url, ctx.deps.store)],
   ["GET", /^\/api\/metrics$/, (_req, url, ctx) => json(ctx.deps.metrics?.(clampDays(url.searchParams.get("days"))) ?? {})],
   ["GET", /^\/api\/usage$/, (_req, url, ctx) => ctx.deps.usage ? json(ctx.deps.usage(clampDays(url.searchParams.get("days")))) : json({ error: "usage is not available" }, 501)],
-  ["GET", /^\/api\/sessions\/([^/]+)(\/events|\/replies|\/artifacts|\/skills)?$/, (_req, url, ctx, match) => sessionReadRoute(url, ctx.deps.store, match)],
+  ["GET", /^\/api\/sessions\/([^/]+)(\/events|\/timeline|\/replies|\/artifacts|\/skills)?$/, (_req, url, ctx, match) => sessionReadRoute(url, ctx.deps.store, match)],
 ];
 
 function withId(match: RegExpMatchArray, handler: (id: string) => Response | Promise<Response>): Response | Promise<Response> {
@@ -382,7 +383,18 @@ function sessionReadRoute(url: URL, store: Store, pathMatch: RegExpMatchArray): 
   if (!match?.[2]) return json({ session });
   // The path came from the session's own hooks; only a transcript (.jsonl) is ever read.
   const transcript = session.transcriptPath?.endsWith(".jsonl") ? session.transcriptPath : undefined;
-  if (match[2] === "/replies") return json(transcript ? turnDetails(transcript) : { replies: {}, said: {}, errors: {}, agents: {} });
+  if (match[2] === "/replies") return json(transcript ? transcriptTimeline(transcript).details : { replies: {}, said: {}, errors: {}, agents: {} });
+  if (match[2] === "/timeline") {
+    if (!transcript || !existsSync(transcript)) return json({ events: store.eventsFor(id, clampLimit(url.searchParams.get("limit") ?? "500")), hasOlder: false, source: "hooks" });
+    const raw = Number(url.searchParams.get("turns") ?? 20);
+    const count = Number.isFinite(raw) ? Math.min(1000, Math.max(1, Math.floor(raw))) : 20;
+    const win = lastTurns(transcriptTimeline(transcript).events, count);
+    const ids = new Set(win.promptIds);
+    const extra = store.hookExtrasSince(id, win.events[0]?.ts ?? "", 5000).filter((e) =>
+      isRecord(e.payload) && typeof e.payload.prompt_id === "string" && ids.has(e.payload.prompt_id));
+    const events = [...win.events, ...extra].sort((a, b) => a.ts.localeCompare(b.ts)).map((e, i) => ({ ...e, id: i + 1, sessionId: id }));
+    return json({ events, hasOlder: win.hasOlder, source: "transcript" });
+  }
   if (match[2] === "/artifacts") return json({ artifacts: transcript ? detectArtifacts(transcript) : [] });
   if (match[2] === "/skills") return json({ skills: sessionSkills(transcript, session.cwd) });
   return json({ events: store.eventsFor(id, clampLimit(url.searchParams.get("limit"))) });

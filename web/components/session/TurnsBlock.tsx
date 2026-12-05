@@ -1,6 +1,7 @@
 import { Ban, Bot, CheckCircle2, ChevronRight, CircleDashed, FileText, Globe, Info, Loader, MessageSquareText, Plug, SquareTerminal, Wrench, XCircle, type LucideIcon } from "lucide-react";
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { SaidText, TurnDetails } from "../../../src/core/types";
+import { promptParts, promptTitle } from "../../lib/prompt";
 import { toolView } from "../../lib/tool-view";
 import { callCount, duration, fullReply, KIND_LABELS, kindCounts, turnTimeline, type Entry, type Step, type StepKind, type Turn } from "../../lib/turns";
 import { cn } from "../../lib/utils";
@@ -238,7 +239,7 @@ function TurnReply({ turn, reply, open }: { turn: Turn; reply: string; open: boo
   const toggle = replyToggleLabel(open, expanded, overflowing);
   return (
     <section className={cn("flex flex-col gap-1 px-4 pb-4", open && "border-t pt-4")} data-turn-reply-section>
-      <h4 className="text-xs font-medium text-muted-foreground">{turn.status === "running" ? "Claude, so far" : "Claude replied"}</h4>
+      <h4 className="text-xs font-medium text-muted-foreground">{turn.origin === "command" ? "Output" : turn.status === "running" ? "Claude, so far" : "Claude replied"}</h4>
       <div ref={ref} id={id} data-turn-reply className={cn(clamped && "max-h-24 overflow-hidden [mask-image:linear-gradient(to_bottom,black_60%,transparent)]")}>
         <Markdown text={reply} />
       </div>
@@ -279,13 +280,14 @@ const TurnSlab = memo(function TurnSlab({ turn, reply, defaultOpen, ...rest }: {
   const [initialOpen] = useState(!!defaultOpen);
   const [open, setOpen] = useState(initialOpen);
   const { steps } = rest;
+  const title = turn.origin === "report" ? (turn.reportFrom ? `Report from ${turn.reportFrom}` : "Subagent report") : turn.prompt ? promptTitle(turn.prompt) : "Prompt not loaded";
   return (
     <li data-turn={turn.id} data-turn-status={turn.status} className="rounded-lg border bg-card">
       <details className="group" open={initialOpen} onToggle={(e) => setOpen(e.currentTarget.open)}>
         <summary className="grid cursor-pointer list-none grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 rounded-lg p-4 hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
           <ChevronRight aria-hidden="true" className="mt-0.5 size-4 text-muted-foreground motion-safe:transition-transform group-open:rotate-90" />
-          <span className="line-clamp-2 text-sm font-medium break-words" title={turn.prompt}>
-            {turn.prompt ?? "Prompt not loaded"}
+          <span className="line-clamp-2 text-sm font-medium break-words" title={title}>
+            {title}
           </span>
           <time dateTime={turn.startedAt} className="font-mono text-xs text-muted-foreground tabular-nums">
             {clock(turn.startedAt)}
@@ -298,8 +300,20 @@ const TurnSlab = memo(function TurnSlab({ turn, reply, defaultOpen, ...rest }: {
         <div className="flex flex-col gap-4 border-t p-4">
           {turn.prompt ? (
             <section className="flex flex-col gap-1">
-              <h4 className="text-xs font-medium text-muted-foreground">You asked</h4>
-              <Markdown text={turn.prompt} />
+              <h4 className="text-xs font-medium text-muted-foreground">{turn.origin === "report" ? "Subagent reported" : "You asked"}</h4>
+              {turn.origin === "report" ? (
+                <details data-report>
+                  <summary className="cursor-pointer text-sm text-muted-foreground">Report · {turn.prompt.split("\n").length} lines</summary>
+                  <div className="max-h-96 overflow-y-auto"><Markdown text={turn.prompt} /></div>
+                </details>
+              ) : promptParts(turn.prompt).map((part, index) => part.type === "text" ? (
+                <Markdown key={index} text={part.text} />
+              ) : (
+                <details key={index} data-pasted>
+                  <summary className="cursor-pointer text-sm text-muted-foreground">Pasted text · {part.lines} lines</summary>
+                  <pre className="max-h-80 overflow-y-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap break-words">{part.text}</pre>
+                </details>
+              ))}
             </section>
           ) : null}
           <section className="flex flex-col gap-1">
