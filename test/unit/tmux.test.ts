@@ -156,7 +156,7 @@ describe("environment and sizes", () => {
   });
 
   test("the runner reports a missing tmux binary as a failed command instead of throwing", () => {
-    expect(tmuxRunner({ PATH: "/nonexistent" })(["-V"])).toEqual({ code: 127, stdout: "", stderr: "tmux was not found on PATH" });
+    expect(tmuxRunner({ PATH: "/nonexistent" })(["-V"])).toEqual({ code: 127, stdout: "", stderr: "tmux is not installed or not on PATH; install it with `brew install tmux` (or run `sb install`)" });
   });
 
   test("a tmux that doesn't answer is killed after the timeout instead of blocking the server", () => {

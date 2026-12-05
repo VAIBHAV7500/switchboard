@@ -80,7 +80,7 @@ export function tmuxRunner(env: Env = process.env, timeoutMs = TMUX_TIMEOUT_MS):
     try {
       r = Bun.spawnSync(["tmux", ...args], { stdout: "pipe", stderr: "pipe", ...(input !== undefined ? { stdin: Buffer.from(input) } : {}), env: childEnv, timeout: timeoutMs, killSignal: "SIGKILL" });
     } catch {
-      return { code: 127, stdout: "", stderr: "tmux was not found on PATH" };
+      return { code: 127, stdout: "", stderr: "tmux is not installed or not on PATH; install it with `brew install tmux` (or run `sb install`)" };
     }
     if (r.exitedDueToTimeout) return { code: 124, stdout: "", stderr: `tmux did not answer within ${timeoutMs} ms` };
     return { code: r.exitCode ?? 1, stdout: r.stdout?.toString() ?? "", stderr: r.stderr?.toString() ?? "" };

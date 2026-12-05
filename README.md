@@ -6,13 +6,13 @@ One place to see every coding-agent session on this machine (Claude Code today):
 - macOS (built and tested on macOS only; off macOS, `sb open --print` prints the sign-in URL)
 - [Bun](https://bun.sh) ≥ 1.4
 - Claude Code ≥ 2.1.326 (the version the hook contract was verified against)
-- tmux ≥ 3.3 (for the browser terminal, `sb new`)
+- tmux ≥ 3.3 (for the browser terminal, `sb new`; `sb install` offers to install it with Homebrew)
 
 ## Install
 ```bash
 bun install
 bun link        # links `sb` into Bun's bin folder (~/.bun/bin)
-sb install      # installs the Switchboard plugin (via `claude plugin`) and the Switchboard statusline; snapshots ~/.claude/settings.json first
+sb install      # installs the Switchboard plugin and statusline, snapshots ~/.claude/settings.json, and checks tmux (offers to install it with Homebrew)
 sb start        # starts the local server in the background (http://127.0.0.1:7430)
 sb open         # opens the dashboard in your browser, signed in
 ```
