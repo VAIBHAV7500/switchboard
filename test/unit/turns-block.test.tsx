@@ -23,6 +23,15 @@ test("turns appear oldest first, with only the newest initially open and Show ol
 });
 
 describe("turn output is visible without opening the turn", () => {
+  test("slash-command output is labeled Output for completed and running turns", () => {
+    for (const status of ["done", "running"] as const) {
+      const html = render([turn({ origin: "command", status })], { t1: "Command result" });
+      expect(html).toContain(">Output</h4>");
+      expect(html).toContain("Command result");
+      expect(html).not.toContain("Claude replied");
+      expect(html).not.toContain("Claude, so far");
+    }
+  });
   test("the reply renders outside the collapsed accordion, clamped", () => {
     const html = render([turn({ id: "new" }), turn()], { t1: "All **fixed**." });
     expect(afterAccordion(html)).toContain("data-turn-reply");
@@ -268,3 +277,15 @@ describe("refetchDelay: the transcript is re-read at most every DETAILS_REFRESH_
   });
 });
 
+test("a pasted prompt is summarized and its full text is available in a disclosure", () => {
+  const html = render([turn({ prompt: "Please inspect <pasted_content>one\ntwo\nthree</pasted_content> thanks <system-reminder>private reminder content</system-reminder>" })]);
+  expect(html).toContain("Please inspect [Pasted text +3 lines] thanks");
+  expect(inOrder(html.slice(html.indexOf("You asked")), "You asked", "Please inspect", 'data-pasted="true"', "Pasted text · 3 lines", "one\ntwo\nthree", "thanks")).toBe(true);
+  expect(html).not.toContain("private reminder content");
+});
+
+test("a subagent report has a named title and a scrollable Markdown disclosure", () => {
+  const html = render([turn({ origin: "report", reportFrom: "Researcher", prompt: "## Findings\nAll **done**." })]);
+  expect(inOrder(html, "Report from Researcher", "Subagent reported", 'data-report="true"', "Report · 2 lines", 'class="max-h-96 overflow-y-auto"', "<h2>Findings</h2>", "<strong>done</strong>")).toBe(true);
+  expect(render([turn({ origin: "report", prompt: "Report" })])).toContain("Subagent report");
+});
