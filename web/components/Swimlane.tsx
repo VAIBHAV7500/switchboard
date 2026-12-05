@@ -208,7 +208,7 @@ export function Swimlane({ epic, now, windowDays = DEFAULT_WINDOW_DAYS, collapse
             onClick={() => onTogglePin(epic.key)}
             data-pin-lane={epic.key}
           >
-            <Pin aria-hidden="true" fill={epic.pinned ? "currentColor" : undefined} className={epic.pinned ? "text-foreground" : "text-muted-foreground"} />
+            <Pin aria-hidden="true" fill={epic.pinned ? "currentColor" : "none"} className={epic.pinned ? "text-foreground" : "text-muted-foreground"} />
           </Button>
         ) : null}
         {epic.waiting > 0 ? <Badge variant="attention-soft">{epic.waiting} need you</Badge> : null}

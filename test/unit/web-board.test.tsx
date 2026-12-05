@@ -38,9 +38,12 @@ describe("Swimlane (an Epic)", () => {
     expect(unpinned).toContain('aria-label="Pin repo-k" aria-pressed="false"');
     expect(unpinned).toContain('data-pin-lane="/w/repo-k"');
     expect(unpinned.indexOf('data-new-session-in')).toBeLessThan(unpinned.indexOf('data-pin-lane'));
+    // Unpinned is an outline: an SVG with no fill attribute paints solid black, the same as the pinned fill in light mode.
+    const pinIcon = /data-pin-lane="\/w\/repo-k"[^>]*>\s*<svg[^>]*\sfill="([^"]*)"/;
+    expect(unpinned.match(pinIcon)?.[1]).toBe("none");
     const pinned = render(true);
     expect(pinned).toContain('aria-label="Pin repo-k" aria-pressed="true"');
-    expect(pinned).toMatch(/<svg[^>]*fill="currentColor"/);
+    expect(pinned.match(pinIcon)?.[1]).toBe("currentColor");
   });
 
   test("an empty group names the selected seven-day window", () => {
