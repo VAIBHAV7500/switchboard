@@ -27,6 +27,7 @@ interface Props {
   /** The session's status: the note that a sent message is waiting goes once it changes. */
   sessionStatus?: SessionStatus;
   blocked?: boolean;
+  suggestion?: string;
   onSent?: () => void;
   /** Injected in tests. */
   send?: typeof sendInput;
@@ -98,7 +99,7 @@ function useAttachments(sessionId: string, upload: typeof uploadAttachment) {
  * dropped or picked; images reach Claude as its own [Image #N] attachments, other files as `@` mentions. Typing / at
  * the start lists the session's skills and commands, as Claude Code's own menu does.
  */
-export function PromptComposer({ sessionId, sessionStatus, blocked = false, onSent, send = sendInput, upload = uploadAttachment, loadSkills = fetchSkills }: Props) {
+export function PromptComposer({ sessionId, sessionStatus, blocked = false, suggestion, onSent, send = sendInput, upload = uploadAttachment, loadSkills = fetchSkills }: Props) {
   const [text, setText] = useState("");
   const input = useRef<HTMLTextAreaElement>(null);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
@@ -231,6 +232,16 @@ export function PromptComposer({ sessionId, sessionStatus, blocked = false, onSe
         Message the agent
       </label>
       {files.items.length ? <AttachmentList items={files.items} onRemove={(key) => { if (!sending) files.remove(key); }} /> : null}
+      {suggestion && !text && !sending && !blocked ? (
+        <div className="flex min-w-0 items-center gap-2" data-suggestion>
+          <span className="shrink-0 text-xs text-muted-foreground">Suggested</span>
+          <Button type="button" variant="outline" size="sm" className="min-w-0 max-w-full justify-start" title={suggestion} aria-label={`Use suggestion: ${suggestion}`} onClick={() => {
+            edit(suggestion);
+            input.current?.focus();
+            requestAnimationFrame(() => input.current?.setSelectionRange(suggestion.length, suggestion.length));
+          }}><span className="truncate">{suggestion}</span></Button>
+        </div>
+      ) : null}
       <div className="flex items-end gap-2">
         <div className="relative min-w-0 flex-1">
           <textarea

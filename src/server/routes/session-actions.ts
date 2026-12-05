@@ -3,7 +3,7 @@ import type { SessionState } from "../../core/types";
 import { attachmentName, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, saveAttachment, savedAttachment } from "../attachments";
 import type { Store } from "../db";
 import { ended } from "../liveness";
-import { captureCommand, checkSocket, cleanInput, cycleModeCommand, isPaneId, killSessionCommand, MAX_INPUT_CHARS, modeFromScreen, ownedSessions, promptInputCommands, type InputAttachment } from "../tmux";
+import { captureCommand, captureStyledCommand, suggestionFromScreen, checkSocket, cleanInput, cycleModeCommand, isPaneId, killSessionCommand, MAX_INPUT_CHARS, modeFromScreen, ownedSessions, promptInputCommands, type InputAttachment } from "../tmux";
 import type { Ctx, TermTarget } from "../http";
 import { json, notFound, readCapped, readJson } from "./shared";
 
@@ -175,3 +175,18 @@ export function sessionTarget(store: Store, id: string): TermTarget | Response {
   return { sock: s.tmuxSocket, pane: s.tmuxPane, label: id };
 }
 
+
+/** Reads Claude's suggested next message when the session is waiting. */
+export function suggestionRoute(ctx: Ctx, id: string): Response {
+  const t = ctx.deps.terminal;
+  if (!t) return json({ error: "the terminal is not available" }, 501);
+  const target = sessionTarget(ctx.deps.store, id);
+  if (target instanceof Response) return target;
+  if (ctx.deps.store.getSession(id)?.status !== "waiting_for_input") return json({ suggestion: null });
+  if (!isPaneId(target.pane)) return json({ error: "invalid tmux pane" }, 400);
+  const sock = checkSocket(target.sock, t.uid);
+  if (!sock.ok) return json({ error: `tmux socket rejected (${sock.reason})` }, 409);
+  const result = t.run(captureStyledCommand(target.sock, target.pane));
+  if (result.code !== 0) return json({ error: "tmux could not read the pane" }, 502);
+  return json({ suggestion: suggestionFromScreen(result.stdout) ?? null });
+}
