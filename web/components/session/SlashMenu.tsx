@@ -17,7 +17,7 @@ interface Props {
 export const optionId = (listId: string, index: number) => `${listId}-${index}`;
 
 /**
- * The / menu under the message box: the session's skills and commands for what's typed so far. Focus stays in the
+ * The / menu above the message box: the session's skills and commands for what's typed so far. Focus stays in the
  * box (which points at the active option), so the list is driven by its keys, or picked from with the mouse.
  */
 export function SlashMenu({ id, state, matches, active, onChoose, onHover }: Props) {
@@ -29,7 +29,7 @@ export function SlashMenu({ id, state, matches, active, onChoose, onHover }: Pro
       id={id}
       role="listbox"
       aria-label="Commands"
-      className="absolute start-0 end-0 top-full z-30 mt-1 flex max-h-72 flex-col gap-0.5 overflow-y-auto overscroll-contain rounded-lg border bg-card p-1 shadow-lg"
+      className="absolute start-0 end-0 bottom-full z-30 mb-1 flex max-h-72 flex-col gap-0.5 overflow-y-auto overscroll-contain rounded-lg border bg-card p-1 shadow-lg"
       data-slash-menu
     >
       {state.kind === "ready" ? (

@@ -27,6 +27,7 @@ interface Props {
   /** The session's status: the note that a sent message is waiting goes once it changes. */
   sessionStatus?: SessionStatus;
   blocked?: boolean;
+  onSent?: () => void;
   /** Injected in tests. */
   send?: typeof sendInput;
   upload?: typeof uploadAttachment;
@@ -97,7 +98,7 @@ function useAttachments(sessionId: string, upload: typeof uploadAttachment) {
  * dropped or picked; images reach Claude as its own [Image #N] attachments, other files as `@` mentions. Typing / at
  * the start lists the session's skills and commands, as Claude Code's own menu does.
  */
-export function PromptComposer({ sessionId, sessionStatus, blocked = false, send = sendInput, upload = uploadAttachment, loadSkills = fetchSkills }: Props) {
+export function PromptComposer({ sessionId, sessionStatus, blocked = false, onSent, send = sendInput, upload = uploadAttachment, loadSkills = fetchSkills }: Props) {
   const [text, setText] = useState("");
   const input = useRef<HTMLTextAreaElement>(null);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
@@ -140,7 +141,9 @@ export function PromptComposer({ sessionId, sessionStatus, blocked = false, send
       setStatus({ kind: "sent", sessionStatus: sentWhile });
     } catch (err) {
       setStatus({ kind: "error", message: errorText(err) });
+      return;
     }
+    onSent?.();
   }
 
   const choose = (skill: SkillItem) => edit(`/${skill.name} `);
@@ -224,7 +227,7 @@ export function PromptComposer({ sessionId, sessionStatus, blocked = false, send
       className={cn("flex flex-col gap-2 rounded-md", dragging && "outline-2 outline-offset-4 outline-ring outline-dashed")}
       data-prompt-composer
     >
-      <label htmlFor={`${hintId}-input`} className="text-sm font-semibold">
+      <label htmlFor={`${hintId}-input`} className="sr-only">
         Message the agent
       </label>
       {files.items.length ? <AttachmentList items={files.items} onRemove={(key) => { if (!sending) files.remove(key); }} /> : null}

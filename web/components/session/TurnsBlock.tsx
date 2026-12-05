@@ -275,12 +275,13 @@ export function TurnSteps({ steps, filtered, said, agents, reply }: StepsProps) 
   return entries.length ? <EntryList entries={entries} /> : <p className="text-sm text-muted-foreground">No tools used.</p>;
 }
 
-const TurnSlab = memo(function TurnSlab({ turn, reply, ...rest }: { turn: Turn; reply?: string } & Omit<StepsProps, "reply">) {
-  const [open, setOpen] = useState(false);
+const TurnSlab = memo(function TurnSlab({ turn, reply, defaultOpen, ...rest }: { turn: Turn; reply?: string; defaultOpen?: boolean } & Omit<StepsProps, "reply">) {
+  const [initialOpen] = useState(!!defaultOpen);
+  const [open, setOpen] = useState(initialOpen);
   const { steps } = rest;
   return (
     <li data-turn={turn.id} data-turn-status={turn.status} className="rounded-lg border bg-card">
-      <details className="group" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <details className="group" open={initialOpen} onToggle={(e) => setOpen(e.currentTarget.open)}>
         <summary className="grid cursor-pointer list-none grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 rounded-lg p-4 hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
           <ChevronRight aria-hidden="true" className="mt-0.5 size-4 text-muted-foreground motion-safe:transition-transform group-open:rotate-90" />
           <span className="line-clamp-2 text-sm font-medium break-words" title={turn.prompt}>
@@ -324,7 +325,7 @@ interface Props {
   onMore?(): void;
 }
 
-/** One slab per prompt, newest first: what was asked, Claude's text and every tool call with its input and output, and the reply. */
+/** One slab per prompt, oldest first as Claude Code shows them; the newest starts open. */
 export const TurnsBlock = memo(function TurnsBlock({ turns, details, liveMessage, canLoadMore, onMore }: Props) {
   const [filter, setFilter] = useState<Filter>("all");
   const kinds = kindCounts(turns.flatMap((t) => t.steps)).map(([k]) => k);
@@ -347,16 +348,22 @@ export const TurnsBlock = memo(function TurnsBlock({ turns, details, liveMessage
           </div>
         ) : null}
       </div>
+      {canLoadMore && onMore ? (
+        <Button size="sm" variant="ghost" className="self-start" onClick={onMore} data-more-events>
+          Show older
+        </Button>
+      ) : null}
       {turns.length === 0 ? (
         <p className="text-sm text-muted-foreground">No turns loaded yet.</p>
       ) : shown.length === 0 ? (
         <p className="text-sm text-muted-foreground">No {KIND_LABELS[filter as StepKind]} steps in the loaded turns.</p>
       ) : (
         <ol className="flex flex-col gap-2">
-          {shown.map((t) => (
+          {[...shown].reverse().map((t) => (
             <TurnSlab
               key={t.id}
               turn={t}
+              defaultOpen={t === turns[0]}
               steps={t.steps.filter(match)}
               filtered={filter !== "all"}
               said={details.said[t.id]}
@@ -366,11 +373,6 @@ export const TurnsBlock = memo(function TurnsBlock({ turns, details, liveMessage
           ))}
         </ol>
       )}
-      {canLoadMore && onMore ? (
-        <Button size="sm" variant="ghost" className="self-start" onClick={onMore} data-more-events>
-          Show older
-        </Button>
-      ) : null}
     </section>
   );
 });
