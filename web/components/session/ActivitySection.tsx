@@ -1,12 +1,12 @@
 import { ArrowDown, CheckCircle2, Circle, CircleSlash, Loader } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type ComponentProps } from "react";
-import type { SessionState, SubagentItem, TurnDetails } from "../../../src/core/types";
-import { useStickToBottom } from "../../hooks/useStickToBottom";
+import type { SessionState, SessionStatus, SubagentItem, TurnDetails } from "../../../src/core/types";
+import { revealInScroller, useStickToBottom } from "../../hooks/useStickToBottom";
 import { fetchTurnDetails, type EventItem } from "../../lib/api";
 import { subagentName } from "../../lib/board";
 export const canApplyTurnDetails = (stopped: boolean, requestedSession: string, shownSession: string): boolean => !stopped && requestedSession === shownSession;
 import { sessionHref } from "../../lib/route";
-import { buildTurns, withToolErrors } from "../../lib/turns";
+import { buildTurns, turnReply, withToolErrors } from "../../lib/turns";
 import { cn } from "../../lib/utils";
 import { cardLine, plainText, relative } from "../../lib/view";
 import { Count } from "../ui/count";
@@ -106,6 +106,11 @@ export function SubagentsBlock({ agents, now, contained = false }: { agents: Sub
 /** What the session is doing now: for "your turn" the reply is the Last message block, so it isn't repeated here. */
 const nowLine = (s: SessionState) => (s.status === "waiting_for_input" ? "Waiting for your next message" : cardLine(s));
 
+/** Whether the Now line leaves out some of the reply. */
+export function nowHasMore(status: SessionStatus, now: string, reply: string | undefined): boolean {
+  return (status === "working" || status === "background" || status === "error") && !!reply?.trim() && plainText(reply).replace(/\s+/g, " ").trim() !== now.replace(/…$/, "").trim();
+}
+
 interface Props {
   session: SessionState;
   events: EventItem[];
@@ -173,17 +178,31 @@ export function ActivitySection({ session: s, events, now, canLoadMore = false, 
   const finished = built.filter((t) => t.status === "done").length;
   const details = useTurnDetails(s.sessionId, `${finished}:${built[0]?.status === "running" ? events.length : ""}`);
   const turns = useMemo(() => withToolErrors(built, details.errors), [built, details.errors]);
+  const newest = turns[0];
+  const reply = newest ? turnReply(newest, details.replies, s.narration, true) : undefined;
+  const line = nowLine(s);
+  const readReply = () => {
+    if (!newest) return;
+    const el = contentRef.current?.querySelector<HTMLElement>(`[data-turn="${CSS.escape(newest.id)}"] [data-turn-reply-heading]`);
+    if (!el) {
+      jumpToLatest();
+      return;
+    }
+    revealInScroller(el);
+    el.focus({ preventScroll: true });
+  };
   return (
     <div ref={contentRef} className="flex flex-col gap-8" data-activity>
       {progress && s.tasks.length > 0 ? <TasksBlock tasks={s.tasks} /> : null}
 
       {progress && s.subagents?.length ? <SubagentsBlock agents={s.subagents} now={now} /> : null}
 
-      {turnsForSession(s.sessionId, { turns, details, liveMessage: s.lastMessage, canLoadMore, onMore: onMoreEvents })}
+      {turnsForSession(s.sessionId, { turns, details, liveMessage: s.narration, canLoadMore, onMore: onMoreEvents })}
       <div ref={footerRef} className={cn("sticky bottom-0 z-10 -mx-6 flex flex-col gap-3 border-t px-6 pt-3 pb-4", surface === "card" ? "bg-card" : "bg-background")} data-activity-footer>
         <section aria-labelledby="now-title" className="flex flex-wrap items-baseline gap-2 text-sm">
           <h3 id="now-title" className="shrink-0 font-semibold">{s.status === "ended" ? "How it ended" : "Now"}</h3>
-          <p className="min-w-0 flex-1 break-words text-muted-foreground">{nowLine(s)}</p>
+          <p className="min-w-0 flex-1 break-words text-muted-foreground">{line}</p>
+          {nowHasMore(s.status, line, reply) ? <Button size="sm" variant="ghost" aria-label="Read more of Claude's reply" data-now-more onClick={readReply}>Read more</Button> : null}
           {!pinned ? <Button size="sm" variant="outline" data-jump-latest onClick={jumpToLatest}><ArrowDown aria-hidden="true" />Jump to latest</Button> : null}
         </section>
         {/* Keyed, so attached files and the loaded skills never carry over to another session. */}

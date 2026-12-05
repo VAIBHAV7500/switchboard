@@ -21,6 +21,21 @@ export function scrollerOf(el: HTMLElement | null): HTMLElement | undefined {
   return undefined;
 }
 
+/** Scroll position that places the target near the top of its scroller. */
+export function scrollTopToReveal(scrollerTop: number, scrollerRectTop: number, targetRectTop: number, margin = 16): number {
+  return Math.max(0, scrollerTop + (targetRectTop - scrollerRectTop) - margin);
+}
+
+/** Reveal an element without moving ancestors outside its nearest scroller. */
+export function revealInScroller(el: HTMLElement): void {
+  const scroller = scrollerOf(el);
+  if (scroller) {
+    scroller.scrollTop = scrollTopToReveal(scroller.scrollTop, scroller.getBoundingClientRect().top, el.getBoundingClientRect().top);
+  } else {
+    el.scrollIntoView({ block: "start" });
+  }
+}
+
 /** Follow new content while the reader stays at the bottom. */
 export function useStickToBottom(contentRef: RefObject<HTMLElement | null>, footerRef: RefObject<HTMLElement | null>, resetKey: string): { pinned: boolean; jumpToLatest(): void } {
   const pinnedRef = useRef(true);

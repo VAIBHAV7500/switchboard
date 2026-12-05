@@ -1,7 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { atBottom, onGrowth, PIN_THRESHOLD, scrollerOf, USER_RESIZE_MS } from "../../web/hooks/useStickToBottom";
+import { atBottom, onGrowth, PIN_THRESHOLD, scrollerOf, scrollTopToReveal, USER_RESIZE_MS } from "../../web/hooks/useStickToBottom";
 
 describe("stick to bottom", () => {
+  test("calculates the scroll position to reveal a target", () => {
+    expect(scrollTopToReveal(100, 200, 350)).toBe(234);
+    expect(scrollTopToReveal(100, 200, 150)).toBe(34);
+    expect(scrollTopToReveal(20, 200, 150)).toBe(0);
+    expect(scrollTopToReveal(100, 200, 350, 24)).toBe(226);
+  });
+
   test("pins within the threshold, including fractional positions and short content", () => {
     const scroll = (distance: number) => ({ scrollHeight: 1000, clientHeight: 400, scrollTop: 600 - distance });
     expect(atBottom(scroll(0))).toBe(true);

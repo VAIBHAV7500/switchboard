@@ -3,7 +3,7 @@ import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject
 import type { SaidText, TurnDetails } from "../../../src/core/types";
 import { promptParts, promptTitle } from "../../lib/prompt";
 import { toolView } from "../../lib/tool-view";
-import { callCount, duration, fullReply, KIND_LABELS, kindCounts, turnTimeline, type Entry, type Step, type StepKind, type Turn } from "../../lib/turns";
+import { callCount, duration, turnReply, KIND_LABELS, kindCounts, turnTimeline, type Entry, type Step, type StepKind, type Turn } from "../../lib/turns";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Markdown } from "../ui/markdown";
@@ -239,7 +239,7 @@ function TurnReply({ turn, reply, open }: { turn: Turn; reply: string; open: boo
   const toggle = replyToggleLabel(open, expanded, overflowing);
   return (
     <section className={cn("flex flex-col gap-1 px-4 pb-4", open && "border-t pt-4")} data-turn-reply-section>
-      <h4 className="text-xs font-medium text-muted-foreground">{turn.origin === "command" ? "Output" : turn.status === "running" ? "Claude, so far" : "Claude replied"}</h4>
+      <h4 tabIndex={-1} data-turn-reply-heading className="scroll-mt-4 self-start rounded-sm text-xs font-medium text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{turn.origin === "command" ? "Output" : turn.status === "running" ? "Claude, so far" : "Claude replied"}</h4>
       <div ref={ref} id={id} data-turn-reply className={cn(clamped && "max-h-24 overflow-hidden [mask-image:linear-gradient(to_bottom,black_60%,transparent)]")}>
         <Markdown text={reply} />
       </div>
@@ -382,7 +382,7 @@ export const TurnsBlock = memo(function TurnsBlock({ turns, details, liveMessage
               filtered={filter !== "all"}
               said={details.said[t.id]}
               agents={details.agents}
-              reply={fullReply(t.reply, details.replies[t.id]) ?? (t === turns[0] && t.status === "running" ? liveMessage : undefined)}
+              reply={turnReply(t, details.replies, liveMessage, t === turns[0])}
             />
           ))}
         </ol>
