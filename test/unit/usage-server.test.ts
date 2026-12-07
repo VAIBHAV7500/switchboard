@@ -5,7 +5,7 @@ import type { SpoolRecord } from "../../src/core/types";
 import { createStore, migrate, openDb, type Store } from "../../src/server/db";
 import { createServer, type AppServer } from "../../src/server/http";
 import { ingestOnce } from "../../src/server/ingest";
-import { sweep } from "../../src/server/liveness";
+import { pruneCounters } from "../../src/server/liveness";
 import { applyStatusRecord, usageSummary } from "../../src/server/usage";
 import { fixture, rec, session, tmp } from "../helpers";
 
@@ -101,19 +101,44 @@ describe("applyStatusRecord: spend per process, attributed to session and day", 
     expect(store.dailyTotals("2026-11-28")).toEqual([{ day: "2026-11-28", costUsd: expect.closeTo(21.5, 10) }]);
   });
 
-  test("a reused pid starts a fresh counter once the sweep has dropped the dead process's counter", () => {
+  test("a reused pid starts a fresh counter once cleanup has dropped the dead process's counter", () => {
     const store = freshStore();
     applyStatusRecord(store, sample("A", 0, ts(10), 100), UTC);
     applyStatusRecord(store, sample("A", 5.0, ts(11), 100), UTC);
     applyStatusRecord(store, sample("A", 5.0, ts(11, 30), 200), UTC);
     applyStatusRecord(store, sample("A", 9.0, ts(11, 40), 200), UTC);
-    sweep(store, { alive: (pid) => pid === 200, startTime: () => undefined }, ts(12));
+    const deadSince = new Map<number, string>();
+    const p = { alive: (pid: number) => pid === 200, startTime: () => undefined };
+    pruneCounters(store, p, deadSince, ts(11, 45));
+    expect(store.getCounter(100)).toBeDefined();
+    applyStatusRecord(store, sample("A", 9.2, ts(11, 50), 200), UTC);
+    pruneCounters(store, p, deadSince, ts(12));
     expect(store.getCounter(100)).toBeUndefined();
-    applyStatusRecord(store, sample("A", 9.0, ts(13), 100), UTC);
-    expect(store.getUsage("A")?.costUsd).toBeCloseTo(9, 10);
+    applyStatusRecord(store, sample("A", 9.2, ts(13), 100), UTC);
+    expect(store.getUsage("A")?.costUsd).toBeCloseTo(9.2, 10);
     applyStatusRecord(store, sample("A", 9.5, ts(14), 100), UTC);
     expect(store.getUsage("A")?.costUsd).toBeCloseTo(9.5, 10);
     expect(store.dailyTotals("2026-11-28")).toEqual([{ day: "2026-11-28", costUsd: expect.closeTo(9.5, 10) }]);
+  });
+
+  test("a dead process's last sample still in the spool is booked, not lost", () => {
+    const store = freshStore();
+    applyStatusRecord(store, sample("A", 0, ts(10), 100), UTC);
+    applyStatusRecord(store, sample("A", 3.0, ts(11), 100), UTC);
+    applyStatusRecord(store, sample("B", 0, ts(12), 200), UTC);
+    applyStatusRecord(store, sample("B", 0.1, ts(12, 1), 200), UTC);
+    pruneCounters(store, { alive: (pid) => pid === 200, startTime: () => undefined }, new Map(), ts(12, 2));
+    expect(store.getCounter(100)).toBeDefined();
+    applyStatusRecord(store, sample("A", 3.4, ts(11, 59), 100), UTC);
+    expect(store.getUsage("A")?.costUsd).toBeCloseTo(3.4, 10);
+  });
+
+  test("a status record with a malformed ts is skipped", () => {
+    const store = freshStore();
+    expect(applyStatusRecord(store, sample("A", 1, "x"), UTC)).toBeUndefined();
+    expect(applyStatusRecord(store, sample("A", 1, "2026-11-28 10:00"), UTC)).toBeUndefined();
+    expect(store.getUsage("A")).toBeUndefined();
+    expect(store.getCounter(100)).toBeUndefined();
   });
 
   test("a reused pid whose counter survived (server down during reuse) books nothing for a different session", () => {

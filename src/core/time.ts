@@ -7,3 +7,9 @@ export function relative(ms: number): string {
   return `${Math.floor(s / 86400)}d`;
 }
 
+
+/** Whether a timestamp is a canonical ISO string. */
+export function isIsoTimestamp(ts: string): boolean {
+  const ms = Date.parse(ts);
+  return Number.isFinite(ms) && new Date(ms).toISOString() === ts;
+}

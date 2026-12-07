@@ -1,8 +1,8 @@
 /**
  * SessionEnd is not guaranteed (crash, kill, closed terminal), so live sessions are swept:
  * a dead claude pid → ended("process_exited"); a pid whose start time changed → ended("pid_reused").
- * Dead processes' cost counters are dropped so a reused pid starts fresh, after a grace counted from the
- * newest ingested sample (a stalled ingest never drops one early).
+ * A dead pid's cost counter is dropped once ingest applies a sample written after it was seen dead,
+ * so none of its samples are still waiting and a reused pid starts fresh.
  */
 import { stopRunning } from "../core/subagents";
 import type { SessionState } from "../core/types";
@@ -13,7 +13,6 @@ export interface ProcessProbe {
   startTime(pid: number): string | undefined;
 }
 
-export const COUNTER_GRACE_MS = 60_000;
 export const STALE_MS = 24 * 60 * 60 * 1000;
 
 export const realProbe: ProcessProbe = {
@@ -57,12 +56,26 @@ export function sweep(store: Store, probe: ProcessProbe, nowIso: string): string
     store.putSession(next);
     changed.push(session.sessionId);
   }
-  const latest = store.latestCounterTs();
-  if (latest) {
-    const cutoff = new Date(Date.parse(latest) - COUNTER_GRACE_MS).toISOString();
-    for (const pid of store.idleCounterPids(cutoff)) {
-      if (pid <= 1 || !probe.alive(pid)) store.deleteCounter(pid);
+  return changed;
+}
+
+export function pruneCounters(store: Store, probe: ProcessProbe, deadSince: Map<number, string>, nowIso: string): void {
+  const latest = store.latestCounterTs(nowIso);
+  for (const pid of store.counterPids()) {
+    if (pid <= 1) {
+      store.deleteCounter(pid);
+      deadSince.delete(pid);
+      continue;
+    }
+    if (probe.alive(pid)) {
+      deadSince.delete(pid);
+      continue;
+    }
+    const since = deadSince.get(pid) ?? nowIso;
+    deadSince.set(pid, since);
+    if (latest !== undefined && latest > since) {
+      store.deleteCounter(pid);
+      deadSince.delete(pid);
     }
   }
-  return changed;
 }

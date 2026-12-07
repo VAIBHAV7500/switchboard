@@ -5,6 +5,7 @@
  * session state machine.
  */
 import { isRecord } from "../core/json";
+import { isIsoTimestamp } from "../core/time";
 import type { SessionUsage, SpoolRecord, StatusSample, UsageSummary } from "../core/types";
 import { costDelta, liveWindows, localDay, parseRateLimits, recentDays } from "../core/usage";
 import type { Store } from "./db";
@@ -33,6 +34,8 @@ function nextUsage(prev: SessionUsage | undefined, sample: StatusSample, spent: 
 
 /** Applies one statusline sample. Returns the session it touched, or undefined if it was skipped (no session/pid, or stale). */
 export function applyStatusRecord(store: Store, rec: SpoolRecord, offsetMinutes?: number): { sessionId: string } | undefined {
+  // Ordering and counter cleanup compare timestamps as strings.
+  if (!isIsoTimestamp(rec.ts)) return undefined;
   const sample = (isRecord(rec.payload) ? rec.payload : {}) as StatusSample;
   const sessionId = typeof sample.session_id === "string" && sample.session_id ? sample.session_id : undefined;
   if (!sessionId || rec.pid === undefined) return undefined;
