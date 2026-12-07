@@ -6,7 +6,7 @@ import { LaunchPanel } from "../../web/components/LaunchPanel";
 import { NewSessionDialog } from "../../web/components/NewSessionDialog";
 import { SessionModal } from "../../web/components/SessionModal";
 import type { ResumeState } from "../../web/components/session/SessionView";
-import { BASE_FONT, closeReason, fitRows, isLeaveKey, isNewlineKey, mirrorFontSize, NEWLINE_SEQUENCE, parseSizeMessage, TerminalFooter } from "../../web/components/TerminalView";
+import { closeReason, isLeaveKey, isNewlineKey, NEWLINE_SEQUENCE, TerminalFooter } from "../../web/components/TerminalView";
 import { createSession, pickFolder, RequestFailed, resumeSession, SignedOutError, terminalUrl } from "../../web/lib/api";
 import { findLaunched, terminalAvailability, validateNewSession } from "../../web/lib/view";
 import { at, session } from "../helpers";
@@ -34,16 +34,7 @@ describe("terminalAvailability", () => {
   });
 });
 
-describe("fitRows", () => {
-  test("the rows that fit the terminal's section: its height less 16px of padding, whole rows only, at least 2", () => {
-    expect(fitRows(432 + 16, 18)).toBe(24);
-    expect(fitRows(700, 17)).toBe(40);
-    expect(fitRows(30, 18)).toBe(2);
-    expect(fitRows(0, 18)).toBe(2);
-    expect(fitRows(500, 0)).toBe(2);
-    expect(fitRows(Number.NaN, 18)).toBe(2);
-  });
-});
+
 
 describe("validateNewSession", () => {
   test("the name is optional (empty or blank is fine; a given one needs a letter or digit); the folder is required, absolute or ~/", () => {
@@ -113,22 +104,6 @@ describe("terminal and launch API", () => {
     expect(closeReason(1011, "")).toBe("closed (1011)");
   });
 
-  test("mirror font fits the native columns into the panel width; never above the base size, never below 7", () => {
-    expect(mirrorFontSize(60, 1000, 7.8)).toBe(BASE_FONT);
-    expect(mirrorFontSize(200, 1000, 7.8)).toBe(8);
-    expect(mirrorFontSize(400, 1000, 7.8)).toBe(7);
-    expect(mirrorFontSize(80, 0, 7.8)).toBe(BASE_FONT);
-    expect(mirrorFontSize(80, 1000, 0)).toBe(BASE_FONT);
-  });
-
-  test("size control frames are parsed strictly", () => {
-    expect(parseSizeMessage('{"type":"size","cols":60,"rows":45,"mirror":true}')).toEqual({ cols: 60, rows: 45, mirror: true });
-    expect(parseSizeMessage('{"type":"size","cols":120,"rows":30,"mirror":false}')).toEqual({ cols: 120, rows: 30, mirror: false });
-    for (const bad of ["", "nope", "null", '{"type":"resize","cols":1,"rows":1,"mirror":true}', '{"type":"size","cols":0,"rows":5,"mirror":true}', '{"type":"size","cols":"60","rows":45,"mirror":true}', '{"type":"size","cols":60,"rows":45}']) {
-      expect(parseSizeMessage(bad)).toBeUndefined();
-    }
-  });
-
   test("Ctrl+] leaves the terminal; AltGr (Ctrl+Alt), Cmd and other keys don't", () => {
     const key = (over: Partial<Parameters<typeof isLeaveKey>[0]> = {}) => ({ type: "keydown", ctrlKey: true, altKey: false, metaKey: false, code: "BracketRight", key: "]", ...over });
     expect(isLeaveKey(key())).toBe(true);
@@ -176,11 +151,11 @@ describe("terminal and launch API", () => {
 });
 
 describe("SessionModal terminal section", () => {
-  test("a live tmux session offers Open terminal and says the native terminal isn't moved", () => {
+  test("a live tmux session offers Open terminal and explains terminal sizing", () => {
     const html = panel(tmuxLive);
     expect(html).toContain('data-terminal-section="open"');
     expect(html).toContain("Open terminal");
-    expect(html).toContain("isn&#x27;t moved or resized");
+    expect(html).toContain("the last-used terminal sets the window size");
     expect(html).toContain('data-modal-size="lg"');
     expect(html).not.toContain("data-terminal=");
   });
@@ -189,7 +164,6 @@ describe("SessionModal terminal section", () => {
     const html = panel(tmuxLive, { terminalOpen: true });
     expect(html).toContain('role="region"');
     expect(html).toContain('aria-label="Terminal for repo-a"');
-    expect(html).toContain('data-terminal-mode="fit"');
     expect(html).toContain("data-terminal");
     expect(html).toContain("leaves the terminal");
     expect(html).toContain('role="status"');

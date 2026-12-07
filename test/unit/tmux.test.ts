@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { argLiteral, attachArgs, checkSocket, clampSize, formatLiteral, isPaneId, killSessionCommand, nativeGrid, ownedSessions, paneLocation, promptInputCommands, serverArgs, terminalEnv, tmuxRunner, webSessionName, type TmuxRun } from "../../src/server/tmux";
+import { argLiteral, attachArgs, checkSocket, clampSize, formatLiteral, isPaneId, killSessionCommand, ownedSessions, paneLocation, promptInputCommands, serverArgs, terminalEnv, tmuxRunner, webSessionName, type TmuxRun } from "../../src/server/tmux";
 import { tmp } from "../helpers";
 
 const dir = tmp("sbtmux-");
@@ -110,32 +110,11 @@ describe("ownedSessions: what closing a session kills", () => {
   });
 });
 
-describe("nativeGrid", () => {
-  const clients = (stdout: string, code = 0): TmuxRun => () => ({ code, stdout, stderr: "" });
-  const line = (flags: string, win: string, w: number, h: number, status = "on") => `${flags}\t${win}\t${w}\t${h}\t${status}`;
-
-  test("the grid of a native client on this window: window size plus its status line", () => {
-    expect(nativeGrid(clients(`${line("attached,focused,UTF-8", "@2", 60, 44)}\n`), "/s", "@2")).toEqual({ cols: 60, rows: 45 });
-    expect(nativeGrid(clients(line("attached", "@2", 60, 44, "off")), "/s", "@2")).toEqual({ cols: 60, rows: 44 });
-    expect(nativeGrid(clients(line("attached", "@2", 60, 44, "2")), "/s", "@2")).toEqual({ cols: 60, rows: 46 });
-  });
-
-  test("browser clients (ignore-size), other windows, failures and garbage don't count", () => {
-    const browserOnly = line("attached,focused,ignore-size,active-pane,UTF-8", "@2", 130, 26);
-    expect(nativeGrid(clients(browserOnly), "/s", "@2")).toBeUndefined();
-    expect(nativeGrid(clients(line("attached", "@7", 60, 44)), "/s", "@2")).toBeUndefined();
-    expect(nativeGrid(clients(`${browserOnly}\n${line("attached", "@2", 200, 49)}`), "/s", "@2")).toEqual({ cols: 200, rows: 50 });
-    expect(nativeGrid(clients(line("attached", "@2", 60, 44), 1), "/s", "@2")).toBeUndefined();
-    expect(nativeGrid(clients("attached\t@2\tx\ty\ton"), "/s", "@2")).toBeUndefined();
-    expect(nativeGrid(clients(""), "/s", "@2")).toBeUndefined();
-  });
-});
-
 describe("attachArgs", () => {
-  test("a grouped session with ignore-size,active-pane that destroys itself when detached", () => {
+  test("a grouped session with active-pane that destroys itself when detached", () => {
     expect(attachArgs({ sock: "/tmp/s", session: "work", windowId: "@2", pane: "%3", web: "sbweb-1" })).toEqual([
       "-S", "/tmp/s",
-      "new-session", "-t", "=work", "-s", "sbweb-1", "-f", "ignore-size,active-pane",
+      "new-session", "-t", "=work", "-s", "sbweb-1", "-f", "active-pane",
       ";", "set-option", "-t", "sbweb-1", "destroy-unattached", "on",
       ";", "select-window", "-t", "sbweb-1:@2",
       ";", "select-pane", "-t", "%3",
