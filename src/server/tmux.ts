@@ -80,7 +80,7 @@ export function tmuxRunner(env: Env = process.env, timeoutMs = TMUX_TIMEOUT_MS):
     try {
       r = Bun.spawnSync(["tmux", ...args], { stdout: "pipe", stderr: "pipe", ...(input !== undefined ? { stdin: Buffer.from(input) } : {}), env: childEnv, timeout: timeoutMs, killSignal: "SIGKILL" });
     } catch {
-      return { code: 127, stdout: "", stderr: "tmux was not found on PATH" };
+      return { code: 127, stdout: "", stderr: "tmux is not installed or not on PATH; install it with `brew install tmux` (or run `sb install`)" };
     }
     if (r.exitedDueToTimeout) return { code: 124, stdout: "", stderr: `tmux did not answer within ${timeoutMs} ms` };
     return { code: r.exitCode ?? 1, stdout: r.stdout?.toString() ?? "", stderr: r.stderr?.toString() ?? "" };
@@ -137,49 +137,20 @@ export interface AttachTarget extends PaneLocation {
 }
 
 /**
- * A grouped session per browser connection: `ignore-size` keeps the native window size,
- * `active-pane` keeps the native client's active pane, `destroy-unattached` removes it on detach.
- * `attach -t %N` is never used: it moves the native client's view.
+ * Each browser connection gets a grouped session without ignore-size, so tmux's window-size
+ * option decides sizing (by default, latest lets the last-used terminal set the window size).
+ * The browser fills its area while used, and the native terminal takes over when typed in.
+ * active-pane preserves the native client's active pane; destroy-unattached cleans up on detach.
+ * `attach -t %N` is never used because it moves the native client's view.
  */
 export function attachArgs(t: AttachTarget): string[] {
   return [
     "-S", t.sock, // a global option, not a command argument: tmux never unescapes it
-    "new-session", "-t", argLiteral(`=${t.session}`), "-s", t.web, "-f", "ignore-size,active-pane",
+    "new-session", "-t", argLiteral(`=${t.session}`), "-s", t.web, "-f", "active-pane",
     ";", "set-option", "-t", t.web, "destroy-unattached", "on",
     ";", "select-window", "-t", `${t.web}:${t.windowId}`,
     ";", "select-pane", "-t", t.pane,
   ];
-}
-
-export interface GridSize {
-  cols: number;
-  rows: number;
-}
-
-/** Rows taken by tmux's status line(s): the `status` option is off, on, or 2..5. */
-function statusRows(status: string | undefined): number {
-  if (status === "off") return 0;
-  const n = Number(status);
-  return Number.isInteger(n) && n >= 2 && n <= 5 ? n : 1;
-}
-
-/**
- * The grid a native (non-browser) client viewing this window has, if any: window size plus status
- * rows. Browser clients attach with ignore-size, so the window keeps the native client's size, and a
- * browser client of any other size gets panned and its spare area filled with dots. Mirroring this
- * exact grid avoids both.
- */
-export function nativeGrid(run: TmuxRun, sock: string, windowId: string): GridSize | undefined {
-  const r = run(["-S", sock, "list-clients", "-F", "#{client_flags}\t#{window_id}\t#{window_width}\t#{window_height}\t#{status}"]);
-  if (r.code !== 0) return undefined;
-  for (const line of r.stdout.split("\n")) {
-    const [flags = "", win, width, height, status] = line.split("\t");
-    if (win !== windowId || flags.split(",").includes("ignore-size")) continue;
-    const cols = Number(width);
-    const rows = Number(height) + statusRows(status);
-    if (Number.isInteger(cols) && cols > 0 && Number.isInteger(rows) && rows > 0) return { cols: clampSize(cols, 80), rows: clampSize(rows, 24) };
-  }
-  return undefined;
 }
 
 /** Terminal columns/rows from untrusted input: integers clamped to 2..1000, otherwise the fallback. */
@@ -244,4 +215,45 @@ const MODE_FOOTERS: [RegExp, string][] = [
 export function modeFromScreen(screen: string): string {
   const footer = screen.trimEnd().split("\n").slice(-6).join("\n");
   return MODE_FOOTERS.find(([re]) => re.test(footer))?.[1] ?? "default";
+}
+
+/** Captures the pane with terminal styling preserved. */
+export const captureStyledCommand = (sock: string, pane: string): string[] => ["-S", sock, "capture-pane", "-p", "-e", "-t", pane];
+
+/** Maximum length of a suggested message. */
+export const SUGGESTION_MAX = 300;
+
+/** Extracts only dim ghost text inside Claude's bordered input box. */
+export function suggestionFromScreen(screen: string): string | undefined {
+  const lines = screen.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "").split("\n").slice(-20);
+  const sgr = /\x1b\[([0-9;]*)m/g;
+  const plain = (line: string) => line.replace(sgr, "");
+  const rule = (line: string) => /^─{10,}$/.test(plain(line).trim());
+  for (let i = lines.length - 2; i > 0; i--) {
+    const line = lines[i]!;
+    if (!/^❯[ \u00a0]/.test(plain(line)) || !rule(lines[i - 1]!) || !rule(lines[i + 1]!)) continue;
+    const prompt = /^(?:\x1b\[[0-9;]*m)*❯[ \u00a0]/.exec(line);
+    if (!prompt) return undefined;
+    const rest = line.slice(prompt[0].length);
+    let dim = false;
+    let text = "";
+    for (let pos = 0; pos < rest.length;) {
+      if (rest[pos] === "\x1b") {
+        const code = /^\x1b\[([0-9;]*)m/.exec(rest.slice(pos));
+        if (!code) return undefined;
+        for (const param of code[1]!.split(";")) {
+          if (param === "2") dim = true;
+          else if (param === "" || param === "0" || param === "22") dim = false;
+        }
+        pos += code[0].length;
+      } else {
+        const char = rest[pos++]!;
+        if (!dim && !/\s/.test(char)) return undefined;
+        if (dim) text += char;
+      }
+    }
+    text = text.replace(/\s+/g, " ").trim();
+    return text && text.length <= SUGGESTION_MAX ? text : undefined;
+  }
+  return undefined;
 }

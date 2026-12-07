@@ -192,15 +192,16 @@ async function typeFromBrowser(cdp: Cdp, s: { sessionId: string; pane: string },
   await Bun.sleep(800);
   const before = nativeView();
   const width = (text: string | undefined) => text?.match(/(\d+)x\d+/)?.[1];
-  // Absolute, not just "unchanged": with the native client attached, the window takes its width (ignore-size on the browser).
-  record("a native tmux client attaches alongside the browser and sizes the window", !!nativeClient && width(nativeClient) === width(before), `${nativeClient ?? "none"}; window ${before}`);
-  // The browser then mirrors the native grid: the whole window (header and earlier reply) shows, with no tmux fill dots.
-  const mirrored = await waitForValue<boolean>(cdp, `document.querySelector('[data-terminal]')?.dataset.terminalMode === 'mirror'`, 5000);
-  await Bun.sleep(500);
+  record("a native tmux client attaches alongside the browser", !!nativeClient, nativeClient ?? "none");
+  await focus(cdp, "[data-terminal] textarea");
+  await press(cdp, { key: "Backspace", code: "Backspace", keyCode: 8 });
+  const browserClient = await until(() => tmux("list-clients", "-F", "#{client_session} #{client_width}x#{client_height}").stdout.split("\n").find((l) => l.startsWith("sbweb-")), 5000);
+  const browserWidth = width(browserClient);
+  const sized = await until(() => width(nativeView()) === browserWidth, 5000);
   const shown = await terminalText(cdp);
   const whole = shown.includes("Claude Code") && /⏺\s*42/.test(shown) && !shown.includes("·".repeat(8));
-  await screenshot(cdp, join(runDir, "2b-mirrored.png"));
-  record("the browser mirrors the native window: all of it visible, no fill dots", !!mirrored && whole, `mode=${mirrored ? "mirror" : "fit"}, header+reply visible=${shown.includes("Claude Code") && /⏺\s*42/.test(shown)}, dots=${shown.includes("·".repeat(8))}`);
+  await screenshot(cdp, join(runDir, "2b-browser-sized.png"));
+  record("typing in the browser sizes the window to its width and shows the header and reply without fill dots", !!browserWidth && !!sized && whole, `browser width=${browserWidth}, window=${nativeView()}, visible=${whole}`);
 
   await submitInTerminal(cdp, LONG_PROMPT);
   const long = await until(() => spool(spoolDir).find((l) => event(l) === "UserPromptSubmit" && l.payload.prompt === LONG_PROMPT), 20_000);
@@ -220,7 +221,7 @@ async function typeFromBrowser(cdp: Cdp, s: { sessionId: string; pane: string },
   await Bun.sleep(6000);
   const status = await evaluate<string>(cdp, `document.querySelector('[data-session-id="${s.sessionId}"]')?.dataset.status ?? 'none'`);
   console.log(`  (info) dashboard status 6 s after the interrupt: ${status}`);
-  record("the native client's window size and active pane never changed", nativeView() === before, `before ${before}, after ${nativeView()}`);
+  record("the native client's active pane never changed", nativeView().split("active=")[1] === before.split("active=")[1], `before ${before}, after ${nativeView()}`);
 
   await focus(cdp, "[data-terminal] textarea");
   await press(cdp, CTRL_RIGHT_BRACKET);

@@ -112,6 +112,25 @@ describe("store", () => {
     expect(events[0]?.payload).toEqual({ n: 3 });
   });
 
+  test("hookExtrasSince filters before limiting and orders matching hooks", () => {
+    const { store } = fresh();
+    store.insertEvent("a", at(1), "PermissionRequest", {});
+    store.insertEvent("a", at(2), "Stop", {});
+    store.insertEvent("a", at(2), "PreToolUse", {});
+    store.insertEvent("a", at(2), "PostToolUse", { agent_id: 1 });
+    store.insertEvent("b", at(2), "Notification", {});
+    store.insertEvent("a", at(3), "PermissionDenied", {});
+    store.insertEvent("a", at(3), "PreToolUse", { agent_id: "sub" });
+    store.insertEvent("a", at(4), "PostToolUse", { agent_id: "sub" });
+    store.insertEvent("a", at(5), "PostToolUseFailure", { agent_id: "sub" });
+    store.insertEvent("a", at(6), "Notification", {});
+    store.insertEvent("a", at(7), "SubagentStop", {});
+    expect(store.hookExtrasSince("a", at(2), 10).map((e) => e.event)).toEqual([
+      "PermissionDenied", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Notification", "SubagentStop",
+    ]);
+    expect(store.hookExtrasSince("a", at(2), 2).map((e) => e.event)).toEqual(["PermissionDenied", "PreToolUse"]);
+  });
+
   test("offsets default to 0 and upsert", () => {
     const { store } = fresh();
     expect(store.getOffset("f")).toBe(0);

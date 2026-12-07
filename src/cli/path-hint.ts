@@ -1,5 +1,4 @@
-/** postinstall: `bun link` puts `sb` in Bun's global bin folder; say how to add it to PATH when it's missing. Never fails the install. */
-import { homedir } from "node:os";
+/** Hints for adding Bun's global bin folder to PATH after `bun link`. */
 import { basename, isAbsolute, join } from "node:path";
 import type { Env } from "../core/env";
 
@@ -32,16 +31,4 @@ export function pathHint(opts: { binDir: string; path: string; shell?: string; h
     return `${intro}\nAdd it to ${rc}, then reload your shell:\n\n  echo 'export PATH="${shellDir}:$PATH"' >> ${rc}\n  source ${rc}`;
   }
   return `${intro}\nAdd ${display} to PATH in your shell's startup file, then open a new terminal.`;
-}
-
-if (import.meta.main) {
-  try {
-    const home = homedir();
-    const binDir = resolveBinDir(process.env, home, (cmd) => {
-      const result = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "ignore" });
-      return { code: result.exitCode, stdout: result.stdout.toString() };
-    });
-    const hint = pathHint({ binDir, path: process.env.PATH ?? "", shell: process.env.SHELL, home });
-    if (hint) console.log(`\n${hint}\n`);
-  } catch {}
 }

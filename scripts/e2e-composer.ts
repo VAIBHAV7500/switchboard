@@ -162,7 +162,7 @@ async function main(): Promise<number> {
     await evaluate(cdp, `${BOX}.focus(), true`);
     await typeText(cdp, "What colour is the image, and what are the two code words? Answer in under 15 words.");
     await press(cdp, "Enter");
-    const sent = await waitForValue<string>(cdp, `(() => { const f = ${COMPOSER}; return f.textContent.includes('Sent to the session.') && [f.querySelectorAll('[data-attachment]').length, f.querySelector('textarea').value].join('|'); })()`, 8000);
+    const sent = await waitForValue<string>(cdp, `(() => { const f = ${COMPOSER}; const v = [f.querySelectorAll('[data-attachment]').length, f.querySelector('textarea').value].join('|'); return v === '0|' && v; })()`, 8000);
     record("Enter sends, and the box and its files are cleared", sent?.value === "0|", sent?.value ?? "not sent");
     const replied = await until(() => /quince/i.test(screen().slice(screen().lastIndexOf("⏺"))), 120_000);
     const s = screen();

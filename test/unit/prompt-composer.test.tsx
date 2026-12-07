@@ -4,7 +4,7 @@ import { fetchSkills, RequestFailed, sendInput, SignedOutError, uploadAttachment
 import { formatBytes, matchSkills, slashQuery } from "../../web/lib/composer";
 import { ActivitySection } from "../../web/components/session/ActivitySection";
 import { AttachmentList } from "../../web/components/session/AttachmentList";
-import { PromptComposer } from "../../web/components/session/PromptComposer";
+import { PromptComposer, sentHint } from "../../web/components/session/PromptComposer";
 import { SlashMenu } from "../../web/components/session/SlashMenu";
 import { session } from "../helpers";
 
@@ -197,4 +197,26 @@ describe("AttachmentList", () => {
     expect(html).toContain("Not attached: over 20.0 MB");
     for (const name of ["shot.png", "notes.txt", "huge.mov"]) expect(html).toContain(`aria-label="Remove ${name}"`);
   });
+});
+
+
+describe("sentHint", () => {
+  test("shows while the session status is unchanged", () => {
+    for (const status of [undefined, "waiting_for_input", "working"] as const) expect(sentHint(status, status)).toBe("Sent. Waiting for Claude to start.");
+  });
+  test("hides when the session status changes", () => {
+    expect(sentHint("waiting_for_input", "working")).toBeUndefined();
+    expect(sentHint("working", "waiting_for_input")).toBeUndefined();
+    expect(sentHint("idle", "working")).toBeUndefined();
+  });
+});
+
+
+test("suggestion is offered only when the composer is available", () => {
+  const html = renderToStaticMarkup(<PromptComposer sessionId="s1" suggestion="done now" />);
+  expect(html).toContain("data-suggestion");
+  expect(html).toContain('aria-label="Use suggestion: done now"');
+  expect(html).toContain('title="done now"');
+  expect(renderToStaticMarkup(<PromptComposer sessionId="s1" suggestion="done now" blocked />)).not.toContain("data-suggestion");
+  expect(renderToStaticMarkup(<PromptComposer sessionId="s1" />)).not.toContain("data-suggestion");
 });

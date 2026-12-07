@@ -9,6 +9,7 @@ import { shortId } from "../lib/view";
 import { AppHeader, type AppHeaderProps } from "./AppHeader";
 import { SessionView, type SessionViewProps } from "./session/SessionView";
 import { UpdateBanner } from "./UpdateBanner";
+import { UpdateAvailableBanner } from "./UpdateAvailableBanner";
 import { buttonVariants } from "./ui/button";
 
 interface Props extends AppHeaderProps {
@@ -20,6 +21,8 @@ interface Props extends AppHeaderProps {
   announcement: string;
   updateAvailable?: boolean;
   onReload?(): void;
+  onApplyUpdate?(): void;
+  updateError?: string;
 }
 
 const crumb = "rounded-sm hover:text-foreground hover:underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
@@ -69,7 +72,7 @@ function NotFound({ id }: { id: string }) {
  * A session's own page (`#/sessions/<id>`): the terminal and timeline get the window, and from 1280px the right pane
  * (Artifacts, progress, Usage, Details) sits beside them, as in the modal. From 1024px each section scrolls on its own.
  */
-export function SessionPage({ sessionId, session: s, missing, view, announcement, updateAvailable, onReload, ...header }: Props) {
+export function SessionPage({ sessionId, session: s, missing, view, announcement, updateAvailable, onReload, onApplyUpdate, updateError, ...header }: Props) {
   const wide = useMediaQuery(WIDE_QUERY);
   const inert = header.inert || undefined;
   const ready = !!s;
@@ -80,6 +83,7 @@ export function SessionPage({ sessionId, session: s, missing, view, announcement
   return (
     <div className="flex min-h-screen flex-col lg:h-dvh lg:min-h-0">
       <UpdateBanner show={!!updateAvailable} onReload={onReload ?? (() => window.location.reload())} />
+      <UpdateAvailableBanner info={header.updateInfo ?? null} error={updateError} onUpdate={() => onApplyUpdate?.()} />
       <AppHeader variant="page" {...header} />
       <main inert={inert} className="mx-auto flex w-full max-w-[96rem] flex-1 flex-col gap-4 px-4 py-4 lg:min-h-0" data-session-page={sessionId}>
         <Breadcrumb session={s} />

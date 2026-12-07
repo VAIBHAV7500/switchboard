@@ -3,15 +3,19 @@
  * Switchboard server: backfills and tails the spool into SQLite, sweeps process liveness,
  * and serves the loopback API. Run directly, via `sb start`, or `sb start --foreground`.
  */
+import { spawn } from "node:child_process";
 import { mkdirSync, watch } from "node:fs";
 import { join } from "node:path";
 import { VERSION, loadOrCreateConfig, readSettings, updateSettings } from "../core/config";
 import type { Env } from "../core/env";
+import { createUpdater, type UpdateInfo } from "../core/update";
+import { definedEnv } from "../cli/install";
+import { runningPid } from "../cli/daemon";
 import { appPaths, type AppPaths } from "../core/paths";
 import type { SessionState } from "../core/types";
 import { createStore, migrate, openDb, type Store } from "./db";
 import { cleanupDecisions, reconcileApprovals, removeHeartbeat, touchHeartbeat } from "./approvals";
-import { createServer, publishApprovals, publishSessions, publishSettings, publishUsage, revalidateSockets, setServerToken, TOPIC } from "./http";
+import { createServer, type HttpDeps, publishApprovals, publishSessions, publishSettings, publishUsage, revalidateSockets, setServerToken, TOPIC } from "./http";
 import { MAX_WINDOW_DAYS, windowMs } from "../core/window";
 import { computeMetrics } from "./metrics";
 import { createMacNotifier, notifyDecision } from "./notifier";
@@ -40,6 +44,58 @@ const POLL_MS = 1000;
 const SWEEP_MS = 5000;
 const DEBOUNCE_MS = 100;
 const HOUSEKEEPING_MS = 60 * 60 * 1000;
+const FOREGROUND_UPDATE_BLOCKER = "The foreground server cannot restart itself; stop it and run sb update manually";
+
+/** Start an update check after startup and then periodically, reading the preference each time. */
+export function scheduleUpdateChecks(enabled: () => boolean, check: () => Promise<unknown>): () => void {
+  let interval: ReturnType<typeof setInterval> | undefined;
+  const tick = () => { if (enabled()) void check().catch((error) => console.error(`sb: update check failed: ${error}`)); };
+  const initial = setTimeout(() => {
+    tick();
+    interval = setInterval(tick, 6 * 60 * 60 * 1000);
+    interval.unref();
+  }, 20_000);
+  initial.unref();
+  return () => { clearTimeout(initial); if (interval) clearInterval(interval); };
+}
+
+/** Bridge the update service to the dashboard and launch the CLI as a detached process. */
+export function createUpdateHttp(updater: { info(): UpdateInfo; check(): Promise<UpdateInfo> }, enabled: () => boolean, home: string, env: Env, options: { now?: () => number; spawn?: typeof spawn; managed?: () => boolean } = {}): NonNullable<HttpDeps["update"]> {
+  let pendingRun: { state: "running"; from: string; startedAt: number } | undefined;
+  const view = (refreshed = false) => {
+    const info = updater.info();
+    const isEnabled = enabled();
+    const actualRun = info.run && pendingRun && info.run.startedAt >= pendingRun.startedAt;
+    const blocker = info.blocker ?? (options.managed && !options.managed() ? FOREGROUND_UPDATE_BLOCKER : undefined);
+    return { ...info, blocker, enabled: isEnabled, ...(isEnabled || refreshed ? {} : { status: "unknown" as const }), ...(pendingRun && !actualRun ? { run: pendingRun } : {}) };
+  };
+  return {
+    info: () => view(),
+    check: async () => { await updater.check(); return view(true); },
+    now: options.now,
+    start: () => {
+      const info = updater.info();
+      if (pendingRun || info.run?.state === "running") return { ok: false, error: "an update is already running" };
+      if (info.blocker) return { ok: false, error: info.blocker };
+      if (options.managed && !options.managed()) return { ok: false, error: FOREGROUND_UPDATE_BLOCKER };
+      if (info.status !== "available") return { ok: false, error: "no update is available" };
+      const run = { state: "running" as const, from: info.current.commit, startedAt: (options.now ?? Date.now)() };
+      pendingRun = run;
+      try {
+        const child = (options.spawn ?? spawn)(process.execPath, ["--no-env-file", "--config=/dev/null", join(import.meta.dir, "..", "cli", "sb.ts"), "update"], {
+          cwd: home, detached: true, stdio: "ignore", env: definedEnv(env),
+        });
+        child.once("error", () => { pendingRun = undefined; });
+        child.once("exit", () => { pendingRun = undefined; });
+        child.unref();
+        return { ok: true, run };
+      } catch (error) {
+        pendingRun = undefined;
+        return { ok: false, error: `could not start update: ${String(error)}` };
+      }
+    },
+  };
+}
 
 export interface RunningServer {
   port: number;
@@ -135,9 +191,11 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
     lastSettings = key;
     publishSettings(server, view);
   };
+  const updater = createUpdater({ runFile: paths.updateRun });
   const notifierOpts = { enabled: config.macNotifications };
   const server = createServer({
     store,
+    update: createUpdateHttp(updater, () => runtimeSettings().updateCheck, paths.home, env, { managed: () => runningPid(env) === process.pid }),
     token: config.token,
     port: config.port,
     version: VERSION,
@@ -285,6 +343,7 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
   const poll = setInterval(tick, POLL_MS);
   const liveness = setInterval(sweepTick, SWEEP_MS);
   const tidy = setInterval(housekeeping, HOUSEKEEPING_MS);
+  const stopUpdateChecks = scheduleUpdateChecks(() => runtimeSettings().updateCheck, () => updater.check());
   console.log(`sb ${VERSION} listening on http://127.0.0.1:${server.port} (home ${paths.home})`);
 
   return {
@@ -299,6 +358,7 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
       clearInterval(poll);
       clearInterval(liveness);
       clearInterval(tidy);
+      stopUpdateChecks();
       removeHeartbeat(paths.approvalsDir);
       server.stop(true);
       db.close();

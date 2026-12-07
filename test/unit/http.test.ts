@@ -261,3 +261,23 @@ describe("folder picker", () => {
     expect(((await res.json()) as { error: string }).error).toBe("The folder picker is only available on macOS. Type the path instead.");
   });
 });
+
+test("timeline merges only window permission and subagent hooks, and falls back without a transcript", async () => {
+  const fallback = await (await fetch(`${base()}/api/sessions/live-1/timeline`, { headers: auth })).json() as { source: string; events: unknown[] };
+  expect(fallback.source).toBe("hooks");
+  expect(fallback.events).toHaveLength(2);
+  const path = join(tmp(), "session.jsonl");
+  const row = (id: string, timestamp: string) => JSON.stringify({ type: "user", promptId: id, timestamp, message: { content: id } }) + "\n";
+  writeFileSync(path, row("a", "2026-01-01T00:00:00Z") + row("b", "2026-01-01T00:00:10Z"));
+  store.putSession(session({ sessionId: "live-1", transcriptPath: path }));
+  store.insertEvent("live-1", "2026-01-01T00:00:11Z", "PermissionRequest", { prompt_id: "b" });
+  store.insertEvent("live-1", "2026-01-01T00:00:12Z", "PreToolUse", { prompt_id: "b" });
+  store.insertEvent("live-1", "2026-01-01T00:00:13Z", "PreToolUse", { prompt_id: "b", agent_id: "sub" });
+  store.insertEvent("live-1", "2026-01-01T00:00:14Z", "Notification", { prompt_id: "a" });
+  const get = async (turns: string) => await (await fetch(`${base()}/api/sessions/live-1/timeline?turns=${turns}`, { headers: auth })).json() as { source: string; hasOlder: boolean; events: Array<{ id: number; event: string; sessionId: string }> };
+  const result = await get("0");
+  expect(result.source).toBe("transcript");
+  expect(result.hasOlder).toBe(true);
+  expect(result.events.map((e) => [e.id, e.event, e.sessionId])).toEqual([[1, "UserPromptSubmit", "live-1"], [2, "PermissionRequest", "live-1"], [3, "PreToolUse", "live-1"]]);
+  expect((await get("2000")).hasOlder).toBe(false);
+});

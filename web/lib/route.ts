@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 export const SESSION_TABS = ["activity", "terminal", "usage", "artifacts", "details"] as const;
 export type SessionTab = (typeof SESSION_TABS)[number];
 
-export const SETTINGS_SECTIONS = ["appearance", "notifications", "approvals", "integrations"] as const;
+export const SETTINGS_SECTIONS = ["appearance", "notifications", "approvals", "integrations", "updates"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export type Route = { view: "board" } | { view: "settings"; section: SettingsSection } | { view: "session"; id: string; tab: SessionTab };

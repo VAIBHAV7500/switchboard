@@ -1,14 +1,17 @@
-import { CheckCircle2, Circle, CircleSlash, Loader } from "lucide-react";
+import { ArrowDown, CheckCircle2, Circle, CircleSlash, Loader } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type ComponentProps } from "react";
-import type { SessionState, SubagentItem, TurnDetails } from "../../../src/core/types";
+import type { SessionState, SessionStatus, SubagentItem, TurnDetails } from "../../../src/core/types";
+import { useSuggestion } from "../../hooks/useSuggestion";
+import { revealInScroller, useStickToBottom } from "../../hooks/useStickToBottom";
 import { fetchTurnDetails, type EventItem } from "../../lib/api";
 import { subagentName } from "../../lib/board";
 export const canApplyTurnDetails = (stopped: boolean, requestedSession: string, shownSession: string): boolean => !stopped && requestedSession === shownSession;
 import { sessionHref } from "../../lib/route";
-import { buildTurns, withToolErrors } from "../../lib/turns";
+import { buildTurns, turnReply, withToolErrors } from "../../lib/turns";
 import { cn } from "../../lib/utils";
 import { cardLine, plainText, relative } from "../../lib/view";
 import { Count } from "../ui/count";
+import { Button } from "../ui/button";
 import { PromptComposer } from "./PromptComposer";
 import { TurnsBlock } from "./TurnsBlock";
 
@@ -104,6 +107,11 @@ export function SubagentsBlock({ agents, now, contained = false }: { agents: Sub
 /** What the session is doing now: for "your turn" the reply is the Last message block, so it isn't repeated here. */
 const nowLine = (s: SessionState) => (s.status === "waiting_for_input" ? "Waiting for your next message" : cardLine(s));
 
+/** Whether the Now line leaves out some of the reply. */
+export function nowHasMore(status: SessionStatus, now: string, reply: string | undefined): boolean {
+  return (status === "working" || status === "background" || status === "error") && !!reply?.trim() && plainText(reply).replace(/\s+/g, " ").trim() !== now.replace(/…$/, "").trim();
+}
+
 interface Props {
   session: SessionState;
   events: EventItem[];
@@ -112,6 +120,7 @@ interface Props {
   onMoreEvents?(): void;
   /** Tasks and Subagents here; false where the right pane shows them beside Activity (from 1280px). */
   progress?: boolean;
+  surface?: "card" | "background";
 }
 
 const NO_DETAILS: TurnDetails = { replies: {}, said: {}, errors: {}, agents: {} };
@@ -155,31 +164,52 @@ function useTurnDetails(sessionId: string, key: string): TurnDetails {
   return details;
 }
 
-/** Activity: now, the todo list and subagents (unless the right pane has them), and one slab per turn with its steps and reply. */
+/** Keeps turn state scoped to its session. */
 export function turnsForSession(sessionId: string, props: ComponentProps<typeof TurnsBlock>) {
   return <TurnsBlock key={sessionId} {...props} />;
 }
 
-export function ActivitySection({ session: s, events, now, canLoadMore = false, onMoreEvents, progress = true }: Props) {
+/** Activity: progress, turns oldest first, and a sticky footer with the current status and composer. */
+export function ActivitySection({ session: s, events, now, canLoadMore = false, onMoreEvents, progress = true, surface = "card" }: Props) {
+  const suggestion = useSuggestion(s.sessionId, s.status, s.status !== "ended" && !!s.tmuxPane);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const footerRef = useRef<HTMLDivElement>(null);
+  const { pinned, jumpToLatest } = useStickToBottom(contentRef, footerRef, s.sessionId);
   const built = useMemo(() => buildTurns(events, s.status !== "ended"), [events, s.status]);
   // Refetch when a turn finishes, and as a running turn's events arrive.
   const finished = built.filter((t) => t.status === "done").length;
   const details = useTurnDetails(s.sessionId, `${finished}:${built[0]?.status === "running" ? events.length : ""}`);
   const turns = useMemo(() => withToolErrors(built, details.errors), [built, details.errors]);
+  const newest = turns[0];
+  const reply = newest ? turnReply(newest, details.replies, s.narration, true) : undefined;
+  const line = nowLine(s);
+  const readReply = () => {
+    if (!newest) return;
+    const el = contentRef.current?.querySelector<HTMLElement>(`[data-turn="${CSS.escape(newest.id)}"] [data-turn-reply-heading]`);
+    if (!el) {
+      jumpToLatest();
+      return;
+    }
+    revealInScroller(el);
+    el.focus({ preventScroll: true });
+  };
   return (
-    <div className="flex flex-col gap-8" data-activity>
-      <Block id="now-title" title={s.status === "ended" ? "How it ended" : "Now"}>
-        <p className="text-sm break-words">{nowLine(s)}</p>
-      </Block>
-
-      {/* Keyed, so attached files and the loaded skills never carry over to another session. */}
-      {s.status !== "ended" && s.tmuxPane ? <PromptComposer key={s.sessionId} sessionId={s.sessionId} blocked={s.status === "needs_approval"} /> : null}
-
+    <div ref={contentRef} className="flex flex-col gap-8" data-activity>
       {progress && s.tasks.length > 0 ? <TasksBlock tasks={s.tasks} /> : null}
 
       {progress && s.subagents?.length ? <SubagentsBlock agents={s.subagents} now={now} /> : null}
 
-      {turnsForSession(s.sessionId, { turns, details, liveMessage: s.lastMessage, canLoadMore, onMore: onMoreEvents })}
+      {turnsForSession(s.sessionId, { turns, details, liveMessage: s.narration, canLoadMore, onMore: onMoreEvents })}
+      <div ref={footerRef} className={cn("sticky bottom-0 z-10 -mx-6 flex flex-col gap-3 border-t px-6 pt-3 pb-4", surface === "card" ? "bg-card" : "bg-background")} data-activity-footer>
+        <section aria-labelledby="now-title" className="flex flex-wrap items-baseline gap-2 text-sm">
+          <h3 id="now-title" className="shrink-0 font-semibold">{s.status === "ended" ? "How it ended" : "Now"}</h3>
+          <p className="min-w-0 flex-1 break-words text-muted-foreground">{line}</p>
+          {nowHasMore(s.status, line, reply) ? <Button size="sm" variant="ghost" aria-label="Read more of Claude's reply" data-now-more onClick={readReply}>Read more</Button> : null}
+          {!pinned ? <Button size="sm" variant="outline" data-jump-latest onClick={jumpToLatest}><ArrowDown aria-hidden="true" />Jump to latest</Button> : null}
+        </section>
+        {/* Keyed, so attached files and the loaded skills never carry over to another session. */}
+        {s.status !== "ended" && s.tmuxPane ? <PromptComposer key={s.sessionId} sessionId={s.sessionId} sessionStatus={s.status} suggestion={suggestion} blocked={s.status === "needs_approval"} onSent={jumpToLatest} /> : null}
+      </div>
     </div>
   );
 }

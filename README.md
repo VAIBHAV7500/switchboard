@@ -6,13 +6,13 @@ One place to see every coding-agent session on this machine (Claude Code today):
 - macOS (built and tested on macOS only; off macOS, `sb open --print` prints the sign-in URL)
 - [Bun](https://bun.sh) ≥ 1.4
 - Claude Code ≥ 2.1.326 (the version the hook contract was verified against)
-- tmux ≥ 3.3 (for the browser terminal, `sb new`)
+- tmux ≥ 3.3 (for the browser terminal, `sb new`; `sb install` offers to install it with Homebrew)
 
 ## Install
 ```bash
 bun install
 bun link        # links `sb` into Bun's bin folder (~/.bun/bin)
-sb install      # installs the Switchboard plugin (via `claude plugin`) and the Switchboard statusline; snapshots ~/.claude/settings.json first
+sb install      # installs the Switchboard plugin and statusline, snapshots ~/.claude/settings.json, and checks tmux (offers to install it with Homebrew)
 sb start        # starts the local server in the background (http://127.0.0.1:7430)
 sb open         # opens the dashboard in your browser, signed in
 ```
@@ -21,7 +21,12 @@ If your shell then says `sb: command not found`, Bun's bin folder isn't on your 
 echo 'export PATH="$HOME/.bun/bin:$PATH"' >> ~/.zshrc
 source ~/.zshrc
 ```
-After updating sb: run `sb install` again (Claude Code runs the plugin from its own cached copy), then `sb stop && sb start`, then reload the dashboard tab. `sb doctor` tells you when any of that is out of date.
+Run `sb update` to update the clone, refresh Claude's plugin cache, and restart the server if it was running. Run `sb update --check` to check without updating. Reload the dashboard tab after an update. If you update manually, run `sb install` and restart the server; `sb doctor` identifies stale files.
+
+A foreground server must be stopped and restarted manually; the dashboard blocks its one-click update until it is stopped.
+
+### Update checks
+Automatic checks are on by default: the server sends one git fetch to your clone's own remote every 6 h, nothing else. Turn them off in Settings or set `updateCheck` to `false` in `~/.switchboard/config.json`; you can still check manually.
 
 ## Daily use
 | Command | What it does |
@@ -35,6 +40,7 @@ After updating sb: run `sb install` again (Claude Code runs the plugin from its 
 | `sb report [--baseline A..B] [--compare C..D]` | The success metrics, one window against another |
 | `sb logout` | Signs out every dashboard and replaces the access token |
 | `sb doctor` | Checks plugin, statusline, spool, server and coverage |
+| `sb update [--check]` | Updates the clone, or checks for updates without applying them |
 | `sb stop`, `sb uninstall` | Stops the server; removes Switchboard |
 
 Commands write errors to stderr and exit non-zero.
@@ -47,7 +53,7 @@ Commands write errors to stderr and exit non-zero.
   - A **Last 24 hours / 3 days / 7 days** select above the filters picks the window and shows its session count and estimated cost.
   - Sessions **Running in background** stay in Working: Claude finished its turn, but background jobs or subagents it started still run, and it will carry on by itself. The card lists each job with how long it has run; sessions move to Your turn when the work finishes.
   - One swimlane per git repository, with its worktrees and branches together. Folders outside git get a lane each.
-  - Lanes collapse, and your browser remembers which. Lanes stay in a fixed order (live ones first, then by name), so a busy board doesn't reshuffle.
+  - Lanes collapse, and your browser remembers which. Lanes with work or a wait for you come first, then idle lanes, then finished lanes, by name within each. Lanes whose sessions have all ended fold into a collapsed **Finished** section at the bottom and return when a session starts there. Finished lanes show normally while filtering or when no lane is open. The pin beside a lane’s name keeps it open and first, even after its sessions end; your browser remembers pins.
   - When a session changes stage, its card slides to the new column. It doesn't animate if your system asks for reduced motion.
 - **Each card is one session:**
   - its status and how long it has waited, its name or latest prompt, its branch (and worktree folder), and what it's doing or waiting on;
@@ -59,8 +65,9 @@ Commands write errors to stderr and exit non-zero.
   - Always in view: its status, what it was asked, where it runs, the one action that fits (**Open terminal** or **Resume in tmux**) and, while one waits, the permission request.
   - Five sections: **Activity** (what it's doing, tasks, subagents, and one slab per turn: what you asked, Claude's reply, and when opened, every tool call with its input and output in its tool's own form (a command under Claude's description of it, then what it printed; a file read as numbered lines; Grep's matches highlighted and Glob's files listed under the folder they share; a fetched page's answer; search results as links; a subagent's prompt and report; questions with the answer picked; MCP and other tools as fields rather than JSON; a file edit as a diff of the lines it changed, numbered in the file), Claude's text between the calls, each subagent's calls inside the Agent call that started it, and why a blocked call didn't run; every code block, command, output and file excerpt has **Copy**, and a `mermaid` block is drawn as its diagram, with **Show code** to read its source and **Full screen** to see it large (fit to the screen, zoom up to 6×, Esc to leave); mermaid loads only when a diagram is shown), **Terminal**, **Usage** (cost, context used, tokens), **Artifacts** (PRs, Slack, Jira and other links, plans and documents found in the session, each copyable) and **Details** (folders, tmux, process, IDs to copy).
   - The modal shows them as tabs. 1280px wide or more (modal or page), Activity, Terminal, Artifacts and Details are tabs and a sidebar beside them keeps Artifacts and Usage one glance away; click the sidebar's **Artifacts** heading to open the full list in its tab. The terminal fills the space it's given.
+  - Activity reads turns from Claude Code’s transcript, including slash commands and their output, recaps and background-task notices. Pasted text appears as `[Pasted text +N lines]` and can be opened. **Show older** loads 20 more turns. Turns appear oldest to newest like Claude Code’s terminal, with the newest turn open. The Now line and message box stay at the bottom while you scroll; **Read more** beside Now takes you to Claude's full reply in the turn. Activity follows new work while you're at the bottom; use **Jump to latest** to return.
   - Esc closes the modal (Ctrl+] first, from inside the terminal). The page's **Board** link, or Back, returns to the board. The modal grows in; with reduced motion it only fades.
-  - **Message the agent** (Activity, while the session runs in tmux): Enter sends, Shift+Enter starts a new line.
+  - **Message the agent** (in Activity's sticky footer, while the session runs in tmux): Enter sends, Shift+Enter starts a new line. Sending returns Activity to the latest turn. When Claude Code suggests your next message (grey text in the terminal), **Suggested** appears above the box; click it to fill the box for editing or sending.
     - **Files:** paste, drop or **Attach** them (up to 10 per message, 20 MB each). An image reaches Claude as its own `[Image #N]`, the way Ctrl+V in Claude's terminal does; any other file as an `@` mention, which Claude reads with the message. They're saved under `~/.switchboard/uploads` (readable only by you) and removed after a week.
     - **/** at the start lists the session's skills and commands, as Claude Code's own menu does: those Claude lists in the session's transcript (yours, the project's, plugins' and Claude's bundled ones), skills only you can run (`disable-model-invocation`), and the built-ins that work from a typed line (`/clear`, `/compact`, `/context`, `/model`, `/effort`, `/add-dir`, `/rename`, `/fast`). ↑ ↓ choose, Tab or Enter completes the name so arguments can follow, Enter on a full name sends it, Esc closes the menu.
 - **Alerts:**
@@ -116,7 +123,7 @@ Away from your desk, AFK mode messages you on Slack or Telegram whenever a sessi
 ### Terminal in the dashboard
 Any session running in tmux can be opened as a live terminal in its Terminal section (in the modal, or full height on its page). Type into it from the browser and from your own terminal at the same time.
 - **Open terminal** attaches to that session's tmux pane.
-  - Your own terminal isn't resized and its active pane doesn't change: each browser tab gets its own grouped tmux session (`sbweb-…`, `ignore-size,active-pane`).
+  - Each browser tab gets its own grouped tmux session (`sbweb-…`), so your own terminal's active pane doesn't change. The window takes the size of whichever terminal you used last (tmux's `window-size latest`), so the browser fills its area while you use it and your own terminal snaps back when you type there.
   - Closing the panel or the tab removes it.
 - **Keys:** while the terminal has focus, every key goes to Claude, including Esc (interrupt) and Tab. **Ctrl+]** moves focus out of the terminal; Esc then closes the panel.
 - **New session** (header) or `sb new` starts `claude` in tmux on your default tmux server, so `tmux ls` and `tmux attach -t '=sb-<name>'` work as usual.
@@ -204,6 +211,7 @@ Everything stays on this machine; Switchboard makes no network requests (except 
 |---|---|
 | The dashboard says you're signed out | Run `sb open` (sign-ins expire after 7 idle days; `sb logout` also signs you out) |
 | "Switchboard was updated. Reload…" banner, or a garbled terminal after an update | Reload the tab: it is still running the previous dashboard |
+| Update is blocked | Commit or discard tracked changes, and use a branch with an upstream; `sb update --check` reports the reason |
 | The header stays on "Connecting…" / "Reconnecting…" for half a minute (Firefox-based browsers such as Zen) | Reload or close older dashboard tabs. Firefox delays new WebSockets to an address after failed ones (up to a minute); the current dashboard only reconnects once the server answers, so it adds no failures, but tabs still running an older one do |
 | No footer line in sessions, or approvals missing | `sb install`, then start a new session; `sb doctor` shows what is stale |
 | Sessions started from the Dock or an IDE don't appear | Hooks run `bun` from PATH. Make sure the app's PATH includes Bun |
@@ -234,6 +242,7 @@ Everything stays on this machine; Switchboard makes no network requests (except 
 | `GET /api/sessions/:id` · `/events?limit=` | one `SessionState` (`src/core/types.ts`) · its recent hook events (≤500) |
 | `GET /api/groups` · `POST /api/groups` · `POST /api/groups/:id` · `POST /api/groups/:id/delete` | list, create, update and delete groups |
 | `GET /api/settings` · `POST /api/settings` | read and update settings |
+| `GET /api/update[?refresh=1]` · `POST /api/update` | update status and manual check · start an update |
 | `POST /api/sessions/:id/close` · `/input` · `/attachments` · `/mode` · `/group` | close a session, send a message, save an attachment, change its mode or group. Input and mode answer 409 while a prompt is shown or the pane is in copy mode |
 | `GET /api/sessions/:id/replies` · `/skills` | transcript replies and available skills |
 | `GET /api/usage?days=` | `{today, todayUsd, days, rateLimits}` (1–90 days, local dates) |

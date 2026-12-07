@@ -1,7 +1,7 @@
 /**
  * Browser terminal against a real tmux server (private sockets, plain bash, no Claude):
- * keystrokes round-trip, the native client's window size and active pane are untouched,
- * resize reaches the browser client only, and the grouped sbweb-* session is removed on close.
+ * keystrokes round-trip, the last-used client sizes the window, the native active pane is preserved,
+ * and the grouped sbweb-* session is removed on close.
  * Launching: folder names are never expanded as tmux formats; a command that fails at once stays
  * visible (remain-on-exit failed) and its dead session is replaced by the next launch of that name.
  * Run with: bun run test:integration
@@ -47,15 +47,11 @@ const webSessions = () => inner("list-sessions", "-F", "#{session_name}").stdout
 /** "WxH" of the first client whose "<session> WxH" line matches. */
 const clientSize = (match: (line: string) => boolean) =>
   inner("list-clients", "-F", "#{client_session} #{client_width}x#{client_height}").stdout.split("\n").find(match)?.split(" ")[1];
-const parseSize = (wh: string | undefined) => {
-  const [cols, rows] = (wh ?? "0x0").split("x").map(Number);
-  return { cols, rows };
-};
 
 interface Term {
   ws: WebSocket;
   output: () => string;
-  /** Control frames from the server, e.g. {type: "size", cols, rows, mirror}. */
+  /** Text frames from the server. */
   controls: string[];
   closed: Promise<{ code: number; reason: string }>;
 }
@@ -111,33 +107,23 @@ describe.skipIf(!RUN)("browser terminal on real tmux", () => {
     expect(nativeView()).toMatch(/active=%1$/);
   });
 
-  test("keystrokes round-trip, the native view is untouched, resize reaches only the browser client, close cleans up", async () => {
+  test("browser resize sizes the window, preserves the native active pane, and close restores the native size", async () => {
     const before = nativeView();
     const term = await connect(100, 30);
     expect(await until(() => webSessions().length === 1, 3000)).toBe(true);
-    expect(nativeView()).toBe(before);
-
     term.ws.send(new TextEncoder().encode("echo sb-$((6*7))\r"));
     expect(await until(() => term.output().includes("sb-42"), 5000)).toBe(true);
     expect(inner("capture-pane", "-p", "-t", "%0").stdout).toContain("sb-42");
     expect(inner("capture-pane", "-p", "-t", "%1").stdout).not.toContain("sb-42");
-
-    // With the native client attached, the browser mirrors its grid exactly: no panning, no fill dots.
-    const native = clientSize((l) => !l.startsWith("sbweb-"));
-    expect(term.controls[0]).toBe(JSON.stringify({ type: "size", ...parseSize(native), mirror: true }));
-    expect(clientSize((l) => l.startsWith("sbweb-"))).toBe(native);
-    expect(term.output()).not.toContain("·".repeat(8));
     term.ws.send(JSON.stringify({ type: "resize", cols: 90, rows: 25 }));
-    await Bun.sleep(300);
-    expect(clientSize((l) => l.startsWith("sbweb-"))).toBe(native);
-    term.ws.send("not json");
-    term.ws.send(JSON.stringify({ type: "resize", cols: "x", rows: -5 }));
-    expect(nativeView()).toBe(before);
-
+    expect(await until(() => clientSize((l) => l.startsWith("sbweb-")) === "90x25", 3000)).toBe(true);
+    expect(await until(() => nativeView().startsWith("90x24 "), 3000)).toBe(true);
+    expect(nativeView()).toMatch(/active=%1$/);
+    expect(term.controls).toEqual([]);
     term.ws.close();
     expect(await until(() => webSessions().length === 0, 3000)).toBe(true);
+    expect(await until(() => nativeView() === before, 3000)).toBe(true);
     expect(terminals.size).toBe(0);
-    expect(nativeView()).toBe(before);
   });
 
   test("closing all handles (server shutdown) detaches every browser client", async () => {
@@ -158,17 +144,7 @@ describe.skipIf(!RUN)("browser terminal on real tmux", () => {
     expect((await fetch(url, { headers: { Authorization: `Bearer ${signInSecret}` } })).status).toBe(403);
   });
 
-  test("when the native client leaves, the browser's own size drives the window again", async () => {
-    const term = await connect(100, 30);
-    expect(await until(() => term.controls.length === 1, 3000)).toBe(true);
-    outer("kill-server");
-    expect(await until(() => !clientSize((l) => !l.startsWith("sbweb-")), 3000)).toBe(true);
-    term.ws.send(JSON.stringify({ type: "resize", cols: 90, rows: 25 }));
-    expect(await until(() => clientSize((l) => l.startsWith("sbweb-")) === "90x25", 3000)).toBe(true);
-    expect(term.controls.at(-1)).toBe(JSON.stringify({ type: "size", cols: 90, rows: 25, mirror: false }));
-    term.ws.close();
-    expect(await until(() => webSessions().length === 0, 3000)).toBe(true);
-  });
+
 });
 
 describe.skipIf(!RUN)("closing a session on real tmux", () => {

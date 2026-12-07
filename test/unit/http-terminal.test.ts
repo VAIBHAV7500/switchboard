@@ -31,8 +31,6 @@ let launches: LaunchRequest[];
 let launchImpl: (req: LaunchRequest) => LaunchResult;
 let runCalls: string[][];
 let openFails: boolean;
-/** What `tmux list-clients` reports (flags, window, width, height, status per line). */
-let clients: string;
 
 const fakeOpen: OpenTerminal = (opts) => {
   if (openFails) throw new Error("spawn failed");
@@ -42,7 +40,6 @@ const fakeOpen: OpenTerminal = (opts) => {
 };
 const fakeRun: TmuxRun = (args) => {
   runCalls.push(args);
-  if (args.includes("list-clients")) return { code: 0, stdout: clients, stderr: "" };
   return args.includes("%3") ? { code: 0, stdout: "work\t@2\n", stderr: "" } : { code: 1, stdout: "", stderr: "can't find pane" };
 };
 const launched = (over: Partial<LaunchResult> = {}): LaunchResult => ({ session: "sb-demo", pane: "%3", socket: sockPath, pid: 4242, dir: "/work/repo", ...over });
@@ -106,7 +103,6 @@ beforeEach(() => {
   launchImpl = () => launched();
   runCalls = [];
   openFails = false;
-  clients = "";
   store.putSession(session({ sessionId: "live", status: "working", tmuxSocket: sockPath, tmuxPane: "%3" }));
   store.putSession(session({ sessionId: "gone-pane", status: "working", tmuxSocket: sockPath, tmuxPane: "%99" }));
   store.putSession(session({ sessionId: "plain", status: "working" }));
@@ -207,7 +203,8 @@ describe("terminal websocket: bridging", () => {
     const t = await until(() => terms[0]);
     expect(t?.opts.argv.slice(0, 8)).toEqual(["tmux", "-S", sockPath, "new-session", "-t", "=work", "-s", t?.opts.argv[7] ?? ""]);
     expect(t?.opts.argv[7]).toMatch(/^sbweb-/);
-    expect(t?.opts.argv).toContain("ignore-size,active-pane");
+    expect(t?.opts.argv).toContain("active-pane");
+    expect(t?.opts.argv).not.toContain("ignore-size");
     expect([t?.opts.cols, t?.opts.rows]).toEqual([120, 1000]);
     expect(terminals.size).toBe(1);
 
@@ -224,37 +221,17 @@ describe("terminal websocket: bridging", () => {
     expect(t!.resizes).toEqual([[90, 25], [90, 2]]);
   });
 
-  test("while a native client views the window the browser mirrors its grid; when it leaves, the browser's size applies again", async () => {
-    clients = "attached,focused,UTF-8\t@2\t60\t44\ton\n";
-    const { ws, texts } = await openWs(termPath("live", "?cols=130&rows=26"));
+  test("defaults to 80x24 and sends no control frames or client polls", async () => {
+    const { ws, texts } = await openWs(termPath("live"));
     const t = await until(() => terms[0]);
-    expect([t?.opts.cols, t?.opts.rows]).toEqual([60, 45]);
-    expect(await until(() => texts[0])).toBe(JSON.stringify({ type: "size", cols: 60, rows: 45, mirror: true }));
-
-    ws.send(JSON.stringify({ type: "resize", cols: 120, rows: 30 }));
-    const checks = () => runCalls.filter((c) => c.includes("list-clients")).length;
-    const before = checks();
-    expect(await until(() => checks() > before)).toBe(true);
-    expect(t!.resizes).toEqual([]);
-
-    clients = "attached,focused,ignore-size,active-pane,UTF-8\t@2\t60\t44\ton\n";
-    ws.send(JSON.stringify({ type: "resize", cols: 120, rows: 30 }));
-    expect(await until(() => t!.resizes.length === 1)).toBe(true);
-    expect(t!.resizes[0]).toEqual([120, 30]);
-    expect(await until(() => texts[1])).toBe(JSON.stringify({ type: "size", cols: 120, rows: 30, mirror: false }));
-  });
-
-  test("the window size is re-checked periodically, so a native client attaching later switches the browser to mirroring", async () => {
-    server.stop(true);
-    start({ terminal: { run: fakeRun, open: fakeOpen, env: {}, sizeSyncMs: 20 } });
-    const { texts } = await openWs(termPath("live", "?cols=100&rows=30"));
-    const t = await until(() => terms[0]);
-    expect([t?.opts.cols, t?.opts.rows]).toEqual([100, 30]);
-    await Bun.sleep(60);
+    expect([t?.opts.cols, t?.opts.rows]).toEqual([80, 24]);
+    ws.send("garbage");
+    ws.send(JSON.stringify({ type: "other", cols: 20, rows: 20 }));
+    await Bun.sleep(100);
+    expect(t?.resizes).toEqual([]);
     expect(texts).toEqual([]);
-    clients = "attached\t@2\t80\t24\ton\n";
-    expect(await until(() => texts[0])).toBe(JSON.stringify({ type: "size", cols: 80, rows: 25, mirror: true }));
-    expect(t!.resizes).toEqual([[80, 25]]);
+    expect(runCalls.some((call) => call.includes("list-clients"))).toBe(false);
+    ws.close();
   });
 
   test("closing the browser detaches tmux; tmux exiting closes the browser with 1000", async () => {

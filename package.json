@@ -12,7 +12,7 @@
     "sb": "src/cli/sb.ts"
   },
   "scripts": {
-    "postinstall": "bun src/cli/path-hint.ts",
+    "postinstall": "bun src/cli/postinstall.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test test/unit spike/test",
     "test:integration": "SWITCHBOARD_INTEGRATION=1 bun test test/integration",

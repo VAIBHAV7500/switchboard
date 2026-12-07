@@ -14,8 +14,9 @@ import { SessionModal } from "./components/SessionModal";
 import { SessionPage } from "./components/SessionPage";
 import { SettingsPage } from "./components/SettingsPage";
 import { useNow } from "./hooks/useNow";
+import { useUpdate } from "./hooks/useUpdate";
 import { useSessions } from "./hooks/useSessions";
-import { createGroup, createSession, deleteGroup, fetchEvents, fetchSession, pickFolder, saveSettings, updateGroup, type EventItem, type GroupInput } from "./lib/api";
+import { createGroup, createSession, deleteGroup, fetchTimeline, fetchSession, pickFolder, saveSettings, updateGroup, type EventItem, type GroupInput } from "./lib/api";
 import { CHANNEL_LABELS } from "../src/core/types";
 import { shouldNotify, showNotification, type AlertPrefs } from "./lib/notify";
 import { sessionHref, useRoute, type SessionTab } from "./lib/route";
@@ -26,9 +27,8 @@ import { findLaunched, pendingApprovalFor, STATUS_META } from "./lib/view";
 
 const EVENTS_REFRESH_MS = 5000;
 /** The timeline loads this many events, then "Show older" adds a page at a time, up to the server's limit. */
-export const EVENTS_PAGE = 50;
-export const EVENTS_STEP = 100;
-export const EVENTS_MAX = 500;
+export const TURNS_PAGE = 20;
+export const TURNS_STEP = 20;
 /** Notify and play a sound on fresh transitions into watched statuses; announce sessions that newly need you. */
 function useTransitionEffects(sessions: ReturnType<typeof useSessions>["sessions"], snapshotLoaded: boolean, prefs: AlertPrefs, soundPrefs: SoundPrefs, announce: (text: string) => void) {
   const prev = useRef(new Map<string, SessionStatus>());
@@ -56,13 +56,13 @@ function useTransitionEffects(sessions: ReturnType<typeof useSessions>["sessions
 }
 
 /** The viewed session's newest events, refreshed every few seconds; a new session starts empty, a bigger limit doesn't. */
-function useEvents(sessionId: string | undefined, limit: number): EventItem[] {
-  const [events, setEvents] = useState<EventItem[]>([]);
-  useEffect(() => setEvents([]), [sessionId]);
+function useEvents(sessionId: string | undefined, limit: number): { events: EventItem[]; hasOlder: boolean } {
+  const [timeline, setTimeline] = useState<{ events: EventItem[]; hasOlder: boolean }>({ events: [], hasOlder: false });
+  useEffect(() => setTimeline({ events: [], hasOlder: false }), [sessionId]);
   useEffect(() => {
     if (!sessionId) return;
     let stopped = false;
-    const load = () => fetchEvents(sessionId, limit).then((e) => !stopped && setEvents(e)).catch(() => undefined);
+    const load = () => fetchTimeline(sessionId, limit).then((e) => !stopped && setTimeline(e)).catch(() => undefined);
     void load();
     const timer = setInterval(load, EVENTS_REFRESH_MS);
     return () => {
@@ -70,7 +70,7 @@ function useEvents(sessionId: string | undefined, limit: number): EventItem[] {
       clearInterval(timer);
     };
   }, [sessionId, limit]);
-  return events;
+  return timeline;
 }
 
 /** A page's session when the live state doesn't have it (it left the board): fetched once per id. */
@@ -93,6 +93,7 @@ function useRemoteSession(id: string | undefined, known: boolean): { session?: S
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function App() {
+  const update = useUpdate();
   const [windowDays, setWindowDays] = useState(() => readWindowDays(tabStorage()));
   useEffect(() => writeWindowDays(tabStorage(), windowDays), [windowDays]);
   const state = useSessions(windowDays);
@@ -110,8 +111,8 @@ export function App() {
   // The group dialog: the group being edited (none: a new one), sessions ticked from the start, and where focus goes back to.
   const [groupDialog, setGroupDialog] = useState<{ groupId?: string; sessionIds?: string[]; returnTo: string }>();
   const [announcement, setAnnouncement] = useState("");
-  const [eventsLimit, setEventsLimit] = useState(EVENTS_PAGE);
-  const onMoreEvents = useCallback(() => setEventsLimit((n) => Math.min(EVENTS_MAX, n + EVENTS_STEP)), []);
+  const [eventsLimit, setEventsLimit] = useState(TURNS_PAGE);
+  const onMoreEvents = useCallback(() => setEventsLimit((n) => Math.min(1000, n + TURNS_STEP)), []);
   const sessions = useMemo(() => Object.values(state.sessions), [state.sessions]);
   // Sessions an agent started show inside their parent (as subagents), not as their own cards.
   const nested = useMemo(() => nestChildren(sessions), [sessions]);
@@ -122,8 +123,8 @@ export function App() {
   const remote = useRemoteSession(pageId, !!livePage);
   const pageSession = livePage ?? remote.session;
   const viewedId = pageId ?? selected;
-  const events = useEvents(viewedId, eventsLimit);
-  useEffect(() => setEventsLimit(EVENTS_PAGE), [viewedId]);
+  const { events, hasOlder } = useEvents(viewedId, eventsLimit);
+  useEffect(() => setEventsLimit(TURNS_PAGE), [viewedId]);
 
   // The address decides the page's tab; switching tabs rewrites the address without adding history.
   useEffect(() => {
@@ -303,6 +304,7 @@ export function App() {
     theme,
     onToggleTheme,
     inert: !!(modalSession || launch || dialogOpen || groupDialog),
+    updateInfo: update.applying && update.info && update.info.run?.state !== "running" ? { ...update.info, run: { state: "running" as const, from: update.info.current.commit, startedAt: Date.now() } } : update.info,
   };
   const viewFor = (id: string) => ({
     events,
@@ -313,13 +315,13 @@ export function App() {
     resume,
     onResume: () => void onResume(),
     approval: pendingApprovalFor(Object.values(state.approvals), id),
-    canLoadMoreEvents: events.length >= eventsLimit && eventsLimit < EVENTS_MAX,
+    canLoadMoreEvents: hasOlder && eventsLimit < 1000,
     onMoreEvents,
   });
   return (
     <>
       {route.view === "settings" ? (
-        <SettingsPage {...header} section={route.section} alertPrefs={prefs} onTheme={onTheme} onAlertStatuses={onAlertStatuses} soundPrefs={soundPrefs} onSoundPrefs={setSoundPrefs} onPreviewSound={sounds.play} />
+        <SettingsPage {...header} updateChecking={update.checking} updateError={update.error} onCheckUpdate={() => update.check(true)} onApplyUpdate={update.apply} section={route.section} alertPrefs={prefs} onTheme={onTheme} onAlertStatuses={onAlertStatuses} soundPrefs={soundPrefs} onSoundPrefs={setSoundPrefs} onPreviewSound={sounds.play} />
       ) : pageId ? (
         <SessionPage
           {...header}
@@ -329,6 +331,8 @@ export function App() {
           view={{ ...viewFor(pageId), tab: pageTab, onTab: onPageTab }}
           announcement={announcement}
           updateAvailable={state.updateAvailable}
+          onApplyUpdate={update.apply}
+          updateError={update.error}
         />
       ) : (
         <Dashboard
@@ -341,6 +345,8 @@ export function App() {
           snapshotFailed={state.snapshotFailed}
           onOpen={openSession}
           updateAvailable={state.updateAvailable}
+          onApplyUpdate={update.apply}
+          updateError={update.error}
           onNewSessionIn={(dir, from) => void startSessionIn(dir, from)}
           launchingDir={launchingDir}
           groups={state.groups}

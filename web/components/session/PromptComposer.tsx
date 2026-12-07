@@ -1,3 +1,4 @@
+import type { SessionStatus } from "../../../src/core/types";
 import { Paperclip, SendHorizontal } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { fetchSkills, MAX_ATTACHMENT_BYTES, sendInput, uploadAttachment, type SkillItem } from "../../lib/api";
@@ -8,8 +9,9 @@ import { ErrorText } from "../ui/error-text";
 import { AttachmentList, type PendingFile } from "./AttachmentList";
 import { optionId, SlashMenu, type SkillsState } from "./SlashMenu";
 
-type Status = { kind: "idle" } | { kind: "sending" } | { kind: "sent" } | { kind: "error"; message: string };
+type Status = { kind: "idle" } | { kind: "sending" } | { kind: "sent"; sessionStatus?: SessionStatus } | { kind: "error"; message: string };
 
+export const sentHint = (sentWhile: SessionStatus | undefined, now: SessionStatus | undefined): string | undefined => sentWhile === now ? "Sent. Waiting for Claude to start." : undefined;
 export const sendFailedText = (message: string, blocked: boolean): string => `Not sent (${message}). Your message is still here. ${blocked ? "Answer the prompt first." : "Press Enter to try again."}`;
 export const composerInputProps = (sending: boolean) => ({ readOnly: sending, "aria-disabled": sending });
 export const attachButtonProps = (sending: boolean, pick: () => void) => ({ "aria-disabled": sending, onClick: () => { if (!sending) pick(); } });
@@ -22,7 +24,11 @@ const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes("Files");
 
 interface Props {
   sessionId: string;
+  /** The session's status: the note that a sent message is waiting goes once it changes. */
+  sessionStatus?: SessionStatus;
   blocked?: boolean;
+  suggestion?: string;
+  onSent?: () => void;
   /** Injected in tests. */
   send?: typeof sendInput;
   upload?: typeof uploadAttachment;
@@ -93,7 +99,7 @@ function useAttachments(sessionId: string, upload: typeof uploadAttachment) {
  * dropped or picked; images reach Claude as its own [Image #N] attachments, other files as `@` mentions. Typing / at
  * the start lists the session's skills and commands, as Claude Code's own menu does.
  */
-export function PromptComposer({ sessionId, blocked = false, send = sendInput, upload = uploadAttachment, loadSkills = fetchSkills }: Props) {
+export function PromptComposer({ sessionId, sessionStatus, blocked = false, suggestion, onSent, send = sendInput, upload = uploadAttachment, loadSkills = fetchSkills }: Props) {
   const [text, setText] = useState("");
   const input = useRef<HTMLTextAreaElement>(null);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
@@ -114,6 +120,9 @@ export function PromptComposer({ sessionId, blocked = false, send = sendInput, u
   const canSend = (text.trim() !== "" || files.ready.length > 0) && !files.uploading && !files.failed && !sending && !blocked;
 
   useEffect(() => setActive(0), [query]);
+  useEffect(() => {
+    if (status.kind === "sent" && status.sessionStatus !== sessionStatus) setStatus({ kind: "idle" });
+  }, [status, sessionStatus]);
 
   function edit(value: string) {
     setText(value);
@@ -123,16 +132,19 @@ export function PromptComposer({ sessionId, blocked = false, send = sendInput, u
   async function submit(e?: FormEvent) {
     e?.preventDefault();
     if (!canSend) return;
+    const sentWhile = sessionStatus;
     input.current?.focus();
     setStatus({ kind: "sending" });
     try {
       await send(sessionId, text, files.ready.map((a) => a.path));
       setText((current) => remainingDraft(current, text));
       files.clear();
-      setStatus({ kind: "sent" });
+      setStatus({ kind: "sent", sessionStatus: sentWhile });
     } catch (err) {
       setStatus({ kind: "error", message: errorText(err) });
+      return;
     }
+    onSent?.();
   }
 
   const choose = (skill: SkillItem) => edit(`/${skill.name} `);
@@ -190,7 +202,7 @@ export function PromptComposer({ sessionId, blocked = false, send = sendInput, u
     if (listOpen) return `${matches.length === 1 ? "1 command" : `${matches.length} commands`}: ↑ ↓ to choose, Tab or Enter to complete, Esc to close.`;
     if (files.uploading) return "Attaching…";
     if (files.failed) return "Remove the files that weren’t attached to send the message.";
-    if (status.kind === "sent") return "Sent to the session.";
+    if (status.kind === "sent" && sentHint(status.sessionStatus, sessionStatus)) return sentHint(status.sessionStatus, sessionStatus);
     return "Enter to send, Shift+Enter for a new line. Type / for commands; paste, drop or attach files.";
   }
 
@@ -216,10 +228,20 @@ export function PromptComposer({ sessionId, blocked = false, send = sendInput, u
       className={cn("flex flex-col gap-2 rounded-md", dragging && "outline-2 outline-offset-4 outline-ring outline-dashed")}
       data-prompt-composer
     >
-      <label htmlFor={`${hintId}-input`} className="text-sm font-semibold">
+      <label htmlFor={`${hintId}-input`} className="sr-only">
         Message the agent
       </label>
       {files.items.length ? <AttachmentList items={files.items} onRemove={(key) => { if (!sending) files.remove(key); }} /> : null}
+      {suggestion && !text && !sending && !blocked ? (
+        <div className="flex min-w-0 items-center gap-2" data-suggestion>
+          <span className="shrink-0 text-xs text-muted-foreground">Suggested</span>
+          <Button type="button" variant="outline" size="sm" className="min-w-0 max-w-full justify-start" title={suggestion} aria-label={`Use suggestion: ${suggestion}`} onClick={() => {
+            edit(suggestion);
+            input.current?.focus();
+            requestAnimationFrame(() => input.current?.setSelectionRange(suggestion.length, suggestion.length));
+          }}><span className="truncate">{suggestion}</span></Button>
+        </div>
+      ) : null}
       <div className="flex items-end gap-2">
         <div className="relative min-w-0 flex-1">
           <textarea

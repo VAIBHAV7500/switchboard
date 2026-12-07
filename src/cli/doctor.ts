@@ -65,9 +65,9 @@ function checkClaude(deps: DoctorDeps): DoctorCheck {
   return warn("claude", `${version}; fixtures are from ${fixture}. Re-run 'bun spike/run.ts all' to re-check the hook contract`);
 }
 
-function checkBinary(name: string, purpose: string): DoctorCheck {
+function checkBinary(name: string, purpose: string, hint = ""): DoctorCheck {
   const path = Bun.which(name);
-  return path ? ok(name, path) : warn(name, `not found (needed for ${purpose})`);
+  return path ? ok(name, path) : warn(name, `not found (needed for ${purpose})${hint}`);
 }
 
 /** Where the data lives. */
@@ -190,7 +190,7 @@ export async function doctor(deps: DoctorDeps): Promise<DoctorCheck[]> {
   return [
     ok("bun", Bun.version),
     checkClaude(deps),
-    checkBinary("tmux", "browser terminal and sb new"),
+    checkBinary("tmux", "browser terminal and sb new", "; run `brew install tmux` or `sb install`"),
     checkDataFolder(deps.env),
     checkPlugin(status),
     checkStatusLine(deps.env, deps.repoRoot, paths),
