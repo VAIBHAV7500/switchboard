@@ -6,10 +6,11 @@ import { boardTotals, buildBoard } from "../lib/board";
 import { DEFAULT_WINDOW_DAYS, windowOf } from "../lib/board-window";
 import { EMPTY_FILTER, filterOptions, isFiltering, matchesFilter, readFilter, writeFilter } from "../lib/filter";
 import { AppHeader, type AppHeaderProps } from "./AppHeader";
-import { Board, CollapseAllButton, StageHeader, useCollapsedLanes } from "./Board";
+import { Board, CollapseAllButton, StageHeader, useCollapsedLanes, usePinnedLanes } from "./Board";
 import { BoardFilter } from "./BoardFilter";
 import { BoardScope } from "./BoardScope";
 import { UpdateBanner } from "./UpdateBanner";
+import { UpdateAvailableBanner } from "./UpdateAvailableBanner";
 import { Button } from "./ui/button";
 
 export interface DashboardProps extends AppHeaderProps {
@@ -24,6 +25,8 @@ export interface DashboardProps extends AppHeaderProps {
   /** The server serves a newer dashboard than this tab runs. */
   updateAvailable?: boolean;
   onReload?(): void;
+  onApplyUpdate?(): void;
+  updateError?: string;
   /** A modal or dialog is open over the board: take the board out of the keyboard and screen-reader order. */
   inert?: boolean;
   /** A lane's + starts a session in that folder; the folder of one starting now. */
@@ -78,16 +81,17 @@ function SignedOut() {
 export function Dashboard(p: DashboardProps) {
   const [filter, setFilter] = useState(() => readFilter(tabStorage()));
   const lanes = useCollapsedLanes();
+  const pins = usePinnedLanes();
   useEffect(() => writeFilter(tabStorage(), filter), [filter]);
   const groups = p.groups ?? [];
   const windowDays = p.windowDays ?? DEFAULT_WINDOW_DAYS;
-  const all = buildBoard(p.sessions, p.now, groups, { windowDays });
+  const all = buildBoard(p.sessions, p.now, groups, { windowDays, pinned: pins.pinned });
   // An empty group shows (to start a session in it) unless a filter is narrowing the board.
   const epics = buildBoard(
     p.sessions.filter((s) => matchesFilter(s, filter)),
     p.now,
     groups,
-    { showEmptyGroups: !isFiltering(filter), windowDays },
+    { showEmptyGroups: !isFiltering(filter), windowDays, pinned: pins.pinned },
   );
   const totals = boardTotals(all);
   const total = totals.sessions;
@@ -97,6 +101,7 @@ export function Dashboard(p: DashboardProps) {
   return (
     <div className="min-h-screen">
       <UpdateBanner show={!!p.updateAvailable} onReload={p.onReload ?? (() => window.location.reload())} />
+      <UpdateAvailableBanner info={p.updateInfo ?? null} error={p.updateError} onUpdate={() => p.onApplyUpdate?.()} />
       {/*
         Sticky from 1024px only, where it carries the column headings; below that the board stacks and each stage
         labels itself, so a tall wrapped header would only cover the cards.
@@ -136,10 +141,12 @@ export function Dashboard(p: DashboardProps) {
                 {epics.length === 0 ? <NoMatches onClear={() => setFilter(EMPTY_FILTER)} /> : null}
                 <Board
                   epics={epics}
+                  foldFinished={!isFiltering(filter)}
                   now={p.now}
                   windowDays={windowDays}
                   collapsed={lanes.collapsed}
                   onToggle={lanes.toggle}
+                  onTogglePin={pins.toggle}
                   onOpen={p.onOpen}
                   onNewSessionIn={p.onNewSessionIn}
                   launchingDir={p.launchingDir}

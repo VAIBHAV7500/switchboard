@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { SESSION_NAME_MAX } from "../../src/core/story";
 import { MAX_ATTACHMENT_BYTES } from "../../src/server/attachments";
 import { createStore, migrate, openDb, type Store } from "../../src/server/db";
 import { createServer, MAX_BODY_BYTES, MAX_TERMINALS, type AppServer, type HttpDeps } from "../../src/server/http";
@@ -31,8 +32,6 @@ let launches: LaunchRequest[];
 let launchImpl: (req: LaunchRequest) => LaunchResult;
 let runCalls: string[][];
 let openFails: boolean;
-/** What `tmux list-clients` reports (flags, window, width, height, status per line). */
-let clients: string;
 
 const fakeOpen: OpenTerminal = (opts) => {
   if (openFails) throw new Error("spawn failed");
@@ -42,7 +41,6 @@ const fakeOpen: OpenTerminal = (opts) => {
 };
 const fakeRun: TmuxRun = (args) => {
   runCalls.push(args);
-  if (args.includes("list-clients")) return { code: 0, stdout: clients, stderr: "" };
   return args.includes("%3") ? { code: 0, stdout: "work\t@2\n", stderr: "" } : { code: 1, stdout: "", stderr: "can't find pane" };
 };
 const launched = (over: Partial<LaunchResult> = {}): LaunchResult => ({ session: "sb-demo", pane: "%3", socket: sockPath, pid: 4242, dir: "/work/repo", ...over });
@@ -106,7 +104,6 @@ beforeEach(() => {
   launchImpl = () => launched();
   runCalls = [];
   openFails = false;
-  clients = "";
   store.putSession(session({ sessionId: "live", status: "working", tmuxSocket: sockPath, tmuxPane: "%3" }));
   store.putSession(session({ sessionId: "gone-pane", status: "working", tmuxSocket: sockPath, tmuxPane: "%99" }));
   store.putSession(session({ sessionId: "plain", status: "working" }));
@@ -207,7 +204,8 @@ describe("terminal websocket: bridging", () => {
     const t = await until(() => terms[0]);
     expect(t?.opts.argv.slice(0, 8)).toEqual(["tmux", "-S", sockPath, "new-session", "-t", "=work", "-s", t?.opts.argv[7] ?? ""]);
     expect(t?.opts.argv[7]).toMatch(/^sbweb-/);
-    expect(t?.opts.argv).toContain("ignore-size,active-pane");
+    expect(t?.opts.argv).toContain("active-pane");
+    expect(t?.opts.argv).not.toContain("ignore-size");
     expect([t?.opts.cols, t?.opts.rows]).toEqual([120, 1000]);
     expect(terminals.size).toBe(1);
 
@@ -224,37 +222,17 @@ describe("terminal websocket: bridging", () => {
     expect(t!.resizes).toEqual([[90, 25], [90, 2]]);
   });
 
-  test("while a native client views the window the browser mirrors its grid; when it leaves, the browser's size applies again", async () => {
-    clients = "attached,focused,UTF-8\t@2\t60\t44\ton\n";
-    const { ws, texts } = await openWs(termPath("live", "?cols=130&rows=26"));
+  test("defaults to 80x24 and sends no control frames or client polls", async () => {
+    const { ws, texts } = await openWs(termPath("live"));
     const t = await until(() => terms[0]);
-    expect([t?.opts.cols, t?.opts.rows]).toEqual([60, 45]);
-    expect(await until(() => texts[0])).toBe(JSON.stringify({ type: "size", cols: 60, rows: 45, mirror: true }));
-
-    ws.send(JSON.stringify({ type: "resize", cols: 120, rows: 30 }));
-    const checks = () => runCalls.filter((c) => c.includes("list-clients")).length;
-    const before = checks();
-    expect(await until(() => checks() > before)).toBe(true);
-    expect(t!.resizes).toEqual([]);
-
-    clients = "attached,focused,ignore-size,active-pane,UTF-8\t@2\t60\t44\ton\n";
-    ws.send(JSON.stringify({ type: "resize", cols: 120, rows: 30 }));
-    expect(await until(() => t!.resizes.length === 1)).toBe(true);
-    expect(t!.resizes[0]).toEqual([120, 30]);
-    expect(await until(() => texts[1])).toBe(JSON.stringify({ type: "size", cols: 120, rows: 30, mirror: false }));
-  });
-
-  test("the window size is re-checked periodically, so a native client attaching later switches the browser to mirroring", async () => {
-    server.stop(true);
-    start({ terminal: { run: fakeRun, open: fakeOpen, env: {}, sizeSyncMs: 20 } });
-    const { texts } = await openWs(termPath("live", "?cols=100&rows=30"));
-    const t = await until(() => terms[0]);
-    expect([t?.opts.cols, t?.opts.rows]).toEqual([100, 30]);
-    await Bun.sleep(60);
+    expect([t?.opts.cols, t?.opts.rows]).toEqual([80, 24]);
+    ws.send("garbage");
+    ws.send(JSON.stringify({ type: "other", cols: 20, rows: 20 }));
+    await Bun.sleep(100);
+    expect(t?.resizes).toEqual([]);
     expect(texts).toEqual([]);
-    clients = "attached\t@2\t80\t24\ton\n";
-    expect(await until(() => texts[0])).toBe(JSON.stringify({ type: "size", cols: 80, rows: 25, mirror: true }));
-    expect(t!.resizes).toEqual([[80, 25]]);
+    expect(runCalls.some((call) => call.includes("list-clients"))).toBe(false);
+    ws.close();
   });
 
   test("closing the browser detaches tmux; tmux exiting closes the browser with 1000", async () => {
@@ -781,9 +759,81 @@ describe("POST /api/sessions/:id/mode {mode}: switch the permission mode", () =>
   });
 });
 
+describe("POST /api/sessions/:id/rename {name}", () => {
+  const post = (id: string, body: unknown) => fetch(`${base()}/api/sessions/${id}/rename`, { method: "POST", headers: headers({ "Content-Type": "application/json" }), body: JSON.stringify(body) });
+  let calls: string[][];
+  let path: string;
+  let pasted: string;
+  let save: boolean;
+  let draft: boolean;
+  let fail: boolean;
+  const run: TmuxRun = (args, input) => {
+    if (args.includes("display-message")) return { code: 0, stdout: "0", stderr: "" };
+    if (args.includes("capture-pane")) return { code: 0, stdout: draft && args.includes("-e") ? `${"─".repeat(20)}\n❯ draft\n${"─".repeat(20)}` : "", stderr: "" };
+    calls.push(input === undefined ? args : [...args, input]);
+    if (input !== undefined) pasted = input;
+    if (fail && args.includes("paste-buffer")) return { code: 1, stdout: "", stderr: "no buffer" };
+    if (save && args.includes("Enter")) appendFileSync(path, `${JSON.stringify({ type: "custom-title", customTitle: pasted.slice(8), sessionId: "live" })}\n`);
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  beforeEach(() => {
+    calls = [];
+    pasted = "";
+    save = true;
+    draft = false;
+    fail = false;
+    path = join(tmp(), "rename.jsonl");
+    writeFileSync(path, "");
+    store.putSession(session({ sessionId: "live", status: "working", tmuxSocket: sockPath, tmuxPane: "%3", transcriptPath: path }));
+    server.stop(true);
+    start({ terminal: { run, open: fakeOpen, env: {} }, renameWaitMs: 20 });
+  });
+  test("pastes the normalized name, presses Enter and reads it back", async () => {
+    const res = await post("live", { name: "  hello\n \u0007world  " });
+    expect(res.status).toBe(200);
+    expect((await res.json() as { session: { customTitle: string } }).session.customTitle).toBe("hello world");
+    expect(store.getSession("live")?.customTitle).toBe("hello world");
+    expect(calls.map((c) => c[2])).toEqual(["load-buffer", "paste-buffer", "send-keys"]);
+    expect(calls[0]?.at(-1)).toBe("/rename hello world");
+    expect(calls[1]).toContain("-p");
+    expect(calls[2]?.slice(-3)).toEqual(["-t", "%3", "Enter"]);
+  });
+  test("rejects invalid names and unreachable sessions", async () => {
+    for (const [body, status] of [[{}, 400], [{ name: 5 }, 400], [{ name: " \n\u0007" }, 400], [{ name: "x".repeat(SESSION_NAME_MAX + 1) }, 413]] as const) expect((await post("live", body)).status).toBe(status);
+    for (const [id, status] of [["nope", 404], [SESSION_ID, 409], ["plain", 409], ["badpane", 400], ["nosock", 409]] as const) expect((await post(id, { name: "hello" })).status).toBe(status);
+    expect(calls).toEqual([]);
+  });
+  test("refuses drafts and stops on tmux failure", async () => {
+    draft = true;
+    const res = await post("live", { name: "hello" });
+    expect(res.status).toBe(409);
+    expect((await res.json() as { error: string }).error).toContain("unsent text");
+    expect(calls).toEqual([]);
+    draft = false; fail = true;
+    expect((await post("live", { name: "hello" })).status).toBe(502);
+    expect(calls.some((c) => c.includes("Enter"))).toBe(false);
+  });
+  test("returns pending if Claude does not save and skips an unchanged name", async () => {
+    save = false;
+    const res = await post("live", { name: "hello" });
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ pending: true });
+    calls = [];
+    store.putSession({ ...store.getSession("live")!, customTitle: "hello" });
+    expect((await post("live", { name: "hello" })).status).toBe(200);
+    expect(calls).toEqual([]);
+  });
+  test("needs sign-in and terminal support", async () => {
+    expect((await fetch(`${base()}/api/sessions/live/rename`, { method: "POST", headers: { Origin: base(), "Content-Type": "application/json" }, body: '{"name":"hello"}' })).status).toBe(401);
+    server.stop(true);
+    start({ terminal: undefined });
+    expect((await post("live", { name: "hello" })).status).toBe(501);
+  });
+});
+
 describe("typing safety", () => {
   const post = (route: string, body: unknown) => fetch(`${base()}/api/sessions/live/${route}`, { method: "POST", headers: headers({ "Content-Type": "application/json" }), body: JSON.stringify(body) });
-  test.each(["approval", "copy", "dialog"])("blocks %s for input and mode", async (reason) => {
+  test.each(["approval", "copy", "dialog"])("blocks %s for input, mode and rename", async (reason) => {
     if (reason === "approval") store.putSession(session({ sessionId: "live", status: "needs_approval", tmuxSocket: sockPath, tmuxPane: "%3" }));
     const typed: string[][] = [];
     const run: TmuxRun = (args) => {
@@ -796,6 +846,7 @@ describe("typing safety", () => {
     start({ terminal: { run, open: fakeOpen, env: {} } });
     expect((await post("input", { text: "hello" })).status).toBe(409);
     expect((await post("mode", { mode: "plan" })).status).toBe(409);
+    expect((await post("rename", { name: "hello" })).status).toBe(409);
     expect(typed).toEqual([]);
   });
   test("a second concurrent mode change is refused", async () => {

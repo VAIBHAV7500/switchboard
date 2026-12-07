@@ -77,14 +77,15 @@ export function SessionView(p: Props) {
   const tabs = tabsFor(sessionLayout).map((id) => ({ id, count: id === "artifacts" ? detected.length : undefined }));
   const scroll = p.layout === "modal" ? "min-h-0 flex-1 overflow-y-auto overscroll-contain p-6" : "p-6 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain";
   const sections: Record<SessionTab, ReactNode> = {
-    activity: <ActivitySection session={s} events={p.events} now={p.now} canLoadMore={p.canLoadMoreEvents} onMoreEvents={p.onMoreEvents} progress={!wide} />,
+    activity: <ActivitySection session={s} events={p.events} now={p.now} canLoadMore={p.canLoadMoreEvents} onMoreEvents={p.onMoreEvents} progress={!wide} surface={p.layout === "modal" ? "background" : "card"} />,
     terminal: <TerminalTab session={s} shown={active === "terminal"} />,
     usage: <UsageSection session={s} now={p.now} />,
     artifacts: <SessionArtifacts key={s.sessionId} detected={detected} now={p.now} />,
     details: <DetailsSection session={s} now={p.now} />,
   };
+  // Activity's sticky footer ends the panel; Chrome sticks inside the scroller's padding, leaving content visible beneath it.
   const panels = tabs.map(({ id }) => (
-    <TabPanel key={id} base={base} tab={id} active={active} className={id === "terminal" ? "flex min-h-[24rem] flex-1 flex-col p-4 lg:min-h-0" : scroll}>
+    <TabPanel key={id} base={base} tab={id} active={active} className={id === "terminal" ? "flex min-h-[24rem] flex-1 flex-col p-4 lg:min-h-0" : cn(scroll, id === "activity" && "pb-0")}>
       {sections[id]}
     </TabPanel>
   ));
@@ -168,7 +169,8 @@ export function SessionView(p: Props) {
           </aside>
         </div>
       ) : p.layout === "page" ? (
-        <div className="flex flex-col overflow-hidden rounded-2xl border bg-card lg:min-h-0 lg:flex-1">
+        <div className="flex flex-col overflow-clip rounded-2xl border bg-card lg:min-h-0 lg:flex-1">
+          {/* clip, not hidden: hidden makes a scroll container, so Activity's sticky footer wouldn't stick to the window here */}
           {tabList}
           {panels}
         </div>

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { SessionStatus, SubagentItem } from "../../src/core/types";
-import { backgroundJobs, boardTotals, buildBoard, epicKey, folderNote, lastSegment, onBoard, slotOf, STAGES, stageOf, storyTitle, STORY_TITLE_MAX, subagentName, subagentSummary } from "../../web/lib/board";
+import { backgroundJobs, boardTotals, buildBoard, epicKey, folderNote, foldsAway, isFinished, lastSegment, onBoard, slotOf, STAGES, stageOf, storyTitle, STORY_TITLE_MAX, subagentName, subagentSummary } from "../../web/lib/board";
 import { accessibleName } from "../../web/lib/view";
 import { at, session } from "../helpers";
 
@@ -96,7 +96,7 @@ describe("epics (swimlanes)", () => {
     expect(ids(board[0]?.stages.idle ?? [])).toEqual(["main"]);
   });
 
-  test("lane order is stable: lanes with live sessions first, then by name, never by recent activity", () => {
+  test("lane order is stable: active, quiet, then finished, never by recent activity", () => {
     const board = buildBoard(
       [
         session({ sessionId: "z", cwd: "/w/zeta", updatedAt: at(50) }),
@@ -106,7 +106,40 @@ describe("epics (swimlanes)", () => {
       ],
       NOW,
     );
-    expect(board.map((e) => e.name)).toEqual(["alpha", "yak", "zeta", "beta"]);
+    expect(board.map((e) => e.name)).toEqual(["yak", "alpha", "zeta", "beta"]);
+  });
+
+  test("active, quiet and finished tiers account for mixed sessions and sort by name", () => {
+    const entries: [string, SessionStatus][] = [["work", "working"], ["error", "error"], ["idle", "idle"], ["done", "ended"], ["mix-quiet", "idle"], ["mix-quiet", "ended"], ["mix-active", "ended"], ["mix-active", "working"]];
+    const board = buildBoard(entries.map(([name, status], i) => session({ sessionId: String(i), cwd: `/w/${name}`, status, endedAt: status === "ended" ? at(30) : undefined })), NOW);
+    expect(board.map((e) => e.name)).toEqual(["error", "mix-active", "work", "idle", "mix-quiet", "done"]);
+    expect(board.map(isFinished)).toEqual([false, false, false, false, false, true]);
+  });
+
+  test("group lanes precede repo lanes, with empty groups quiet and finished groups last", () => {
+    const groups = [
+      { id: "empty", name: "z-empty", repos: [], createdAt: at(0) },
+      { id: "done", name: "a-done", repos: ["/w/group"], createdAt: at(0) },
+    ];
+    const board = buildBoard([session({ cwd: "/w/group", status: "ended", endedAt: at(30) }), session({ cwd: "/w/repo", status: "working" })], NOW, groups, { showEmptyGroups: true });
+    expect(board.map((e) => e.name)).toEqual(["z-empty", "a-done", "repo"]);
+    expect(board.map(isFinished)).toEqual([false, true, false]);
+  });
+
+  test("pins sort within each kind by tier and name, and keep finished lanes open", () => {
+    const entries: [string, SessionStatus][] = [["z-idle", "idle"], ["a-idle", "idle"], ["done", "ended"], ["work", "working"], ["p-work", "working"]];
+    const sessions = entries.map(([name, status]) => session({ sessionId: name, cwd: `/w/${name}`, status, endedAt: status === "ended" ? at(30) : undefined }));
+    const groups = [{ id: "g", name: "group", repos: [], createdAt: at(0) }];
+    const pins = new Set(["/w/z-idle", "/w/a-idle", "/w/done", "/w/p-work"]);
+    const board = buildBoard(sessions, NOW, groups, { showEmptyGroups: true, pinned: pins });
+    expect(board.map((e) => e.name)).toEqual(["group", "p-work", "a-idle", "z-idle", "done", "work"]);
+    expect(board.map((e) => e.pinned)).toEqual([false, true, true, true, true, false]);
+    expect(buildBoard(sessions, NOW).every((e) => !e.pinned)).toBe(true);
+    const finished = board.find((e) => e.name === "done")!;
+    expect(isFinished(finished)).toBe(true);
+    expect(foldsAway(finished)).toBe(false);
+    expect(foldsAway({ ...finished, pinned: false })).toBe(true);
+    expect(foldsAway(board[1]!)).toBe(false);
   });
 
   test("counts per lane: waiting (approval + your turn), live, total and summed cost", () => {

@@ -38,6 +38,8 @@ export interface Step {
 export interface Turn {
   id: string;
   prompt?: string;
+  origin?: "command" | "notification" | "report";
+  reportFrom?: string;
   startedAt: string;
   endedAt?: string;
   status: TurnStatus;
@@ -119,12 +121,14 @@ const NOTES: Record<string, (p: Obj) => string> = {
   PermissionDenied: (p) => `Permission denied for ${toolName(text(p.tool_name) ?? "a tool")}`,
   Notification: (p) => text(p.message) ?? "Notification",
   PreCompact: () => "Compacting the conversation",
+  Recap: (p) => `While you were away: ${text(p.message) ?? ""}`,
+  Note: (p) => text(p.message) ?? "",
   SubagentStop: (p) => `Subagent finished${text(p.agent_type) ? `: ${p.agent_type as string}` : ""}`,
 };
 
 function finishStep(step: Step, e: EventItem, p: Obj): void {
   step.endedAt = e.ts;
-  step.status = e.event === "PostToolUseFailure" ? "failed" : "ok";
+  step.status = e.event === "PostToolUseFailure" ? (p.blocked === true ? "blocked" : "failed") : "ok";
   step.output = text(p.tool_output) ?? step.output;
   step.error = text(p.error) ?? step.error;
   const tool = text(p.tool_name) ?? "";
@@ -135,7 +139,12 @@ function finishStep(step: Step, e: EventItem, p: Obj): void {
 }
 
 function applyToTurn(turn: Turn, e: EventItem, p: Obj, open: Map<string, Step>): void {
-  if (e.event === "UserPromptSubmit") turn.prompt = text(p.prompt) ?? turn.prompt;
+  if (e.event === "UserPromptSubmit") {
+    turn.prompt = text(p.prompt) ?? turn.prompt;
+    turn.origin = p.report === true ? "report" : p.notification === true ? "notification" : p.command === true ? "command" : undefined;
+    turn.reportFrom = typeof p.report_from === "string" ? p.report_from : undefined;
+  }
+  else if (e.event === "LocalCommandOutput") Object.assign(turn, { status: "done", endedAt: e.ts, reply: turn.reply ?? text(p.output) });
   else if (e.event === "Stop") Object.assign(turn, { status: "done", endedAt: e.ts, reply: text(p.last_assistant_message) ?? turn.reply });
   else if (e.event === "PreToolUse") {
     const step = toolStep(e, p);
@@ -153,7 +162,8 @@ function applyToTurn(turn: Turn, e: EventItem, p: Obj, open: Map<string, Step>):
 
 /**
  * Newest turn first. A turn without a Stop is still running if it is the newest one and the session is
- * live; otherwise it never finished (interrupted, or the session ended). Events with no prompt are skipped.
+ * live; otherwise it never finished (interrupted, or the session ended). Older commands and notifications
+ * can finish without a Stop. Events with no prompt are skipped.
  */
 export function buildTurns(events: EventItem[], sessionLive: boolean): Turn[] {
   const turns = new Map<string, Turn>();
@@ -168,6 +178,7 @@ export function buildTurns(events: EventItem[], sessionLive: boolean): Turn[] {
   }
   const list = [...turns.values()].reverse();
   const newest = list[0];
+  for (const turn of list.slice(1)) if (turn.origin === "command" || turn.origin === "notification") turn.status = "done";
   if (newest && newest.status !== "done" && sessionLive) newest.status = "running";
   for (const t of list) if (t.status !== "running") for (const s of t.steps) if (s.status === "running") s.status = "unfinished";
   return list;
@@ -197,6 +208,11 @@ const sameText = (a: string, b: string | undefined) => b !== undefined && a.trim
 export function fullReply(hook: string | undefined, transcript: string | undefined): string | undefined {
   if (hook !== undefined && transcript !== undefined && isShortened(hook) && sameText(transcript, hook)) return transcript;
   return hook ?? transcript;
+}
+
+/** The displayed reply, including live text only for the newest running turn. */
+export function turnReply(turn: Turn, replies: Record<string, string>, liveMessage: string | undefined, newest: boolean): string | undefined {
+  return fullReply(turn.reply, replies[turn.id]) ?? (newest && turn.status === "running" ? liveMessage : undefined);
 }
 
 /** Claude's text goes before the call it led into, or at the end; text tied to a call that isn't loaded is left out, and so is the reply. */

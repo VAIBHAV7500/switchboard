@@ -2,9 +2,11 @@ import type { Approval, ApprovalOutcome, ChannelKind, DetectedArtifact, Group, S
 import type { PickResult } from "../../src/server/folder-picker";
 import type { IntegrationStatus } from "../../src/server/integrations/manager";
 import type { LaunchResult } from "../../src/server/launcher";
+import type { UpdateInfo, UpdateRun } from "../../src/core/update";
 import { DEFAULT_WINDOW_DAYS } from "./board-window";
 
 export type { IntegrationStatus, LaunchResult };
+export type { UpdateInfo, UpdateRun };
 
 export interface EventItem {
   id: number;
@@ -113,6 +115,11 @@ export async function fetchSession(sessionId: string, fetchImpl: Fetch = fetch):
 export async function fetchEvents(sessionId: string, limit = 50, fetchImpl: Fetch = fetch): Promise<EventItem[]> {
   const path = `/api/sessions/${encodeURIComponent(sessionId)}/events?limit=${limit}`;
   return (await getJson<{ events: EventItem[] }>(path, fetchImpl)).events;
+}
+
+/** Load complete turns from the session's transcript when available. */
+export async function fetchTimeline(sessionId: string, turns: number, fetchImpl: Fetch = fetch): Promise<{ events: EventItem[]; hasOlder: boolean }> {
+  return getJson(`/api/sessions/${encodeURIComponent(sessionId)}/timeline?turns=${turns}`, fetchImpl);
 }
 
 /** What the session's transcript adds to its turns: replies, Claude's text between tool calls, tool errors, subagent links. */
@@ -236,6 +243,11 @@ export function closeSession(sessionId: string, fetchImpl: Fetch = fetch): Promi
   return postJson(`/api/sessions/${encodeURIComponent(sessionId)}/close`, undefined, fetchImpl);
 }
 
+/** Renames a session: the server types /rename into it. `pending`: sent, but Claude hasn't saved the name yet. */
+export function renameSession(sessionId: string, name: string, fetchImpl: Fetch = fetch): Promise<{ session?: SessionState; pending?: true }> {
+  return postJson(`/api/sessions/${encodeURIComponent(sessionId)}/rename`, { name }, fetchImpl);
+}
+
 /**
  * Types a message into the session's prompt and presses Enter, as if written in its terminal. `attachments` are
  * paths `uploadAttachment` answered: images go in as Claude's own [Image #N], other files as `@` mentions.
@@ -282,6 +294,8 @@ export function setMode(sessionId: string, mode: string, fetchImpl: Fetch = fetc
 
 /** Server-side preferences (config.json); `macNotificationsForcedOff` means SWITCHBOARD_NOTIFY=off overrides the switch. */
 export interface ServerSettings {
+  /** Older servers do not send updateCheck; absent means on. */
+  updateCheck?: boolean;
   notifyOn: SessionStatus[];
   macNotifications: boolean;
   webApprovals: boolean;
@@ -293,6 +307,16 @@ export interface ServerSettings {
   /** The statuses AFK mode messages you about; Needs approval covers the requests themselves. */
   afkNotifyOn: SessionStatus[];
   macNotificationsForcedOff: boolean;
+}
+
+/** Read the cached update state, or explicitly check the upstream branch. */
+export function fetchUpdate(refresh = false, fetchImpl: Fetch = fetch): Promise<UpdateInfo> {
+  return getJson(`/api/update${refresh ? "?refresh=1" : ""}`, fetchImpl);
+}
+
+/** Start an update; conflicts and unavailable updates retain the server's reason and status. */
+export function startUpdate(fetchImpl: Fetch = fetch): Promise<{ run: UpdateRun }> {
+  return postJson("/api/update", undefined, fetchImpl);
 }
 
 export async function fetchSettings(fetchImpl: Fetch = fetch): Promise<ServerSettings> {
@@ -332,4 +356,10 @@ export async function disconnectIntegration(kind: ChannelKind, fetchImpl: Fetch 
 /** Sends a test message through a connected app. */
 export async function testIntegration(kind: ChannelKind, fetchImpl: Fetch = fetch): Promise<IntegrationStatus[]> {
   return (await postJson<{ integrations: IntegrationStatus[] }>(`/api/integrations/${kind}/test`, undefined, fetchImpl)).integrations;
+}
+
+/** Fetches the terminal's suggested next message, if present. */
+export async function fetchSuggestion(sessionId: string, fetchImpl: Fetch = fetch): Promise<string | undefined> {
+  const result = await getJson<{ suggestion: string | null }>(`/api/sessions/${encodeURIComponent(sessionId)}/suggestion`, fetchImpl);
+  return result.suggestion ?? undefined;
 }

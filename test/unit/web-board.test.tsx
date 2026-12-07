@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { SessionState, SubagentItem } from "../../src/core/types";
-import { Board, CollapseAllButton, COLLAPSED_KEY, COLLAPSED_MAX, readCollapsed, setAllCollapsed, StageHeader, writeCollapsed } from "../../web/components/Board";
+import { Board, pinFocusTarget, FinishedLanes, CollapseAllButton, COLLAPSED_KEY, COLLAPSED_MAX, PINNED_KEY, PINNED_MAX, readPinned, writePinned, readCollapsed, setAllCollapsed, StageHeader, writeCollapsed } from "../../web/components/Board";
 import { CARD_RUNNING_MAX, SessionCard } from "../../web/components/SessionCard";
 import { SessionModal } from "../../web/components/SessionModal";
 import { DONE_VISIBLE, stageCounts, Swimlane } from "../../web/components/Swimlane";
@@ -29,6 +29,22 @@ describe("Swimlane (an Epic)", () => {
     session({ sessionId: "w", status: "working", repoRoot: "/w/repo-k", cwd: "/w/repo-k", gitBranch: "main", usage: { costUsd: 0.4, sampleTs: at(1) } }),
     session({ sessionId: "t", status: "waiting_for_input", repoRoot: "/w/repo-k", cwd: "/w/repo-k-feature", gitBranch: "feat/x", usage: { costUsd: 0.1, sampleTs: at(1) } }),
   ];
+
+  test("pin control is optional, follows launch, and exposes its state", () => {
+    const epic = epicOf(sessions);
+    expect(lane(epic)).not.toContain("data-pin-lane");
+    const render = (pinned: boolean) => renderToStaticMarkup(<Swimlane epic={{ ...epic, pinned }} now={NOW} collapsed={false} onToggle={noop} onOpen={noop} onNewSessionIn={noop} onTogglePin={noop} />);
+    const unpinned = render(false);
+    expect(unpinned).toContain('aria-label="Pin repo-k" aria-pressed="false"');
+    expect(unpinned).toContain('data-pin-lane="/w/repo-k"');
+    expect(unpinned.indexOf('data-new-session-in')).toBeLessThan(unpinned.indexOf('data-pin-lane'));
+    // Unpinned is an outline: an SVG with no fill attribute paints solid black, the same as the pinned fill in light mode.
+    const pinIcon = /data-pin-lane="\/w\/repo-k"[^>]*>\s*<svg[^>]*\sfill="([^"]*)"/;
+    expect(unpinned.match(pinIcon)?.[1]).toBe("none");
+    const pinned = render(true);
+    expect(pinned).toContain('aria-label="Pin repo-k" aria-pressed="true"');
+    expect(pinned.match(pinIcon)?.[1]).toBe("currentColor");
+  });
 
   test("an empty group names the selected seven-day window", () => {
     const epic = { ...epicOf([session({ status: "working" })]), kind: "group" as const, total: 0, repos: [], stages: { working: [], approval: [], "your-turn": [], idle: [], done: [] } };
@@ -251,6 +267,62 @@ describe("Board and its stage header", () => {
     expect(html).not.toContain('data-session-id="1"');
   });
 
+  test("finished lanes fold below open lanes, unless folding is disabled or all lanes are finished", () => {
+    const epics = buildBoard([
+      session({ sessionId: "open", cwd: "/w/z", status: "working" }),
+      session({ sessionId: "one", cwd: "/w/a", status: "ended", endedAt: at(30) }),
+      session({ sessionId: "two", cwd: "/w/b", status: "ended", endedAt: at(30) }),
+    ], NOW);
+    const render = (list: Epic[], foldFinished = true) => renderToStaticMarkup(<Board epics={list} now={NOW} collapsed={new Set()} onToggle={noop} onOpen={noop} foldFinished={foldFinished} />);
+    const html = render(epics);
+    expect(html.indexOf('data-epic="/w/z"')).toBeLessThan(html.indexOf('data-finished-lanes'));
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('<span class="tabular-nums">2</span>');
+    expect(html).not.toContain('data-epic="/w/a"');
+    expect(html).not.toContain('data-epic="/w/b"');
+    expect(render(epics.slice(0, 1))).not.toContain('data-finished-lanes');
+    for (const unfolded of [render(epics.slice(1)), render(epics, false)]) {
+      expect(unfolded).not.toContain('data-finished-lanes');
+      expect(unfolded).toContain('data-epic="/w/a"');
+      expect(unfolded).toContain('data-epic="/w/b"');
+    }
+    expect([...render(epics, false).matchAll(/data-epic="([^"]+)"/g)].map((m) => m[1])).toEqual(["/w/z", "/w/a", "/w/b"]);
+  });
+
+  test("pinned finished lanes stay open while other finished lanes fold", () => {
+    const ended = ["pinned", "folded"].map((name) => session({ sessionId: name, cwd: `/w/${name}`, status: "ended", endedAt: at(30) }));
+    for (const sessions of [ended, [...ended, session({ sessionId: "live", cwd: "/w/live", status: "working" })]]) {
+      const epics = buildBoard(sessions, NOW, [], { pinned: new Set(["/w/pinned"]) });
+      const html = renderToStaticMarkup(<Board epics={epics} now={NOW} collapsed={new Set()} onToggle={noop} onOpen={noop} />);
+      expect(html.indexOf('data-epic="/w/pinned"')).toBeGreaterThanOrEqual(0);
+      expect(html.indexOf('data-epic="/w/pinned"')).toBeLessThan(html.indexOf('data-finished-lanes'));
+      expect(html).not.toContain('data-epic="/w/folded"');
+      expect(html).toContain('<span class="tabular-nums">1</span>');
+    }
+  });
+
+  test("pinned storage tolerates invalid and unavailable storage and caps writes", () => {
+    const storage = new MemoryStorage();
+    storage.setItem(PINNED_KEY, "{oops");
+    expect(readPinned(storage).size).toBe(0);
+    storage.setItem(PINNED_KEY, JSON.stringify(["/a", 3, null, "/b"]));
+    expect([...readPinned(storage)]).toEqual(["/a", "/b"]);
+    const throwing = { getItem: () => { throw new Error(); }, setItem: () => { throw new Error(); } };
+    expect(readPinned(throwing).size).toBe(0);
+    expect(() => writePinned(throwing, new Set(["/a"]))).not.toThrow();
+    writePinned(storage, new Set(Array.from({ length: PINNED_MAX + 5 }, (_, i) => `/r${i}`)));
+    expect(readPinned(storage).size).toBe(PINNED_MAX);
+  });
+
+  test("open finished section renders lanes and its toggle controls the body", () => {
+    const epics = buildBoard([session({ cwd: "/w/a", status: "ended", endedAt: at(30) })], NOW);
+    const html = renderToStaticMarkup(<FinishedLanes epics={epics} open onToggle={noop} onToggleLane={noop} now={NOW} collapsed={new Set()} onOpen={noop} />);
+    const bodyId = html.match(/aria-expanded="true" aria-controls="([^"]+)"/)?.[1];
+    expect(bodyId).toBeDefined();
+    expect(html).toContain(`id="${bodyId}"`);
+    expect(html).toContain('data-epic="/w/a"');
+  });
+
   test("collapse/expand all: shown for 2+ lanes; says Expand all only when every lane is collapsed", () => {
     const epics = buildBoard([session({ sessionId: "1", cwd: "/w/b" }), session({ sessionId: "2", cwd: "/w/a" })], NOW);
     const render = (stored: string[], list = epics) => renderToStaticMarkup(<CollapseAllButton epics={list} collapsed={new Set(stored)} onSetAll={noop} />);
@@ -322,5 +394,22 @@ describe("SessionModal: Subagents", () => {
       <SessionModal session={session()} events={[]} now={NOW} tab="activity" resume={{ busy: false }} onClose={noop} onTab={noop} onResume={noop} />,
     );
     expect(html).not.toContain("subagents-title");
+  });
+});
+
+
+describe("pinFocusTarget", () => {
+  const pin = (key: string) => ({ getAttribute: (name: string) => name === "data-pin-lane" ? key : null }) as HTMLElement;
+  const root = (pins: HTMLElement[], toggle: HTMLElement | null) => ({ querySelectorAll: () => pins, querySelector: () => toggle }) as unknown as Pick<ParentNode, "querySelector" | "querySelectorAll">;
+  test("finds the matching pin, including special characters", () => {
+    const target = pin('/w/a"b] c');
+    const board = root([pin("first"), target, pin("last")], pin("toggle"));
+    expect(pinFocusTarget(board, '/w/a"b] c')).toBe(target);
+    expect(pinFocusTarget(board, "first")).not.toBe(target);
+  });
+  test("falls back to the Finished toggle or null", () => {
+    const toggle = pin("toggle");
+    expect(pinFocusTarget(root([], toggle), "gone")).toBe(toggle);
+    expect(pinFocusTarget(root([], null), "gone")).toBeNull();
   });
 });

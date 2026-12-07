@@ -17,6 +17,7 @@ export interface AppPaths {
   log: string;
   backups: string;
   installRecord: string;
+  updateRun: string;
   /** Files attached to a message from the dashboard, one random folder each, until housekeeping removes them. */
   uploads: string;
 }
@@ -39,6 +40,7 @@ export function appPaths(env: Env = process.env): AppPaths {
     log: join(home, "server.log"),
     backups: join(home, "backups"),
     installRecord: join(home, "install.json"),
+    updateRun: join(home, "update-run.json"),
     uploads: join(home, "uploads"),
   };
 }

@@ -54,15 +54,15 @@ Add it to ~/.zshrc, then reload your shell:
     expect(resolveBinDir({}, home, () => { throw new Error("failed"); })).toBe(`${home}/.bun/bin`);
   });
   test("entry script prints the hint when the directory is missing", () => {
-    const result = Bun.spawnSync([process.execPath, join(REPO, "src/cli/path-hint.ts")], { env: { ...process.env, PATH: "/usr/bin:/bin", SHELL: "/bin/zsh" }, stdout: "pipe" });
+    const result = Bun.spawnSync([process.execPath, join(REPO, "src/cli/postinstall.ts")], { env: { ...process.env, PATH: "/usr/bin:/bin", SHELL: "/bin/zsh" }, stdout: "pipe" });
     expect(result.exitCode).toBe(0);
     expect(result.stdout.toString()).toContain("isn't on your PATH");
     expect(result.stdout.toString()).toContain("~/.zshrc");
   });
   test("entry script is silent when the directory is present", () => {
     const dir = Bun.spawnSync([process.execPath, "pm", "bin", "-g"], { stdout: "pipe" }).stdout.toString().trim();
-    const result = Bun.spawnSync([process.execPath, join(REPO, "src/cli/path-hint.ts")], { env: { ...process.env, PATH: `${dir}:/usr/bin:/bin` }, stdout: "pipe" });
+    const result = Bun.spawnSync([process.execPath, join(REPO, "src/cli/postinstall.ts")], { env: { ...process.env, PATH: `${dir}:/usr/bin:/bin` }, stdout: "pipe" });
     expect(result.exitCode).toBe(0);
-    expect(result.stdout.toString().trim()).toBe("");
+    expect(result.stdout.toString()).not.toContain("isn't on your PATH");
   });
 });

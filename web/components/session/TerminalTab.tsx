@@ -11,7 +11,7 @@ export function TerminalTab({ session: s, shown }: { session: SessionState; show
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3" data-terminal-section={availability}>
       {availability === "open" && shown ? <TerminalView target={{ kind: "session", id: s.sessionId }} label={s.project || "session"} /> : null}
-      {availability === "open" && !shown ? <p className="text-sm text-muted-foreground">Opens tmux pane {s.tmuxPane} here. Your own terminal isn&apos;t moved or resized.</p> : null}
+      {availability === "open" && !shown ? <p className="text-sm text-muted-foreground">Opens tmux pane {s.tmuxPane} here. Your own terminal keeps its active pane; the last-used terminal sets the window size.</p> : null}
       {availability === "not-tmux" ? (
         <p className="text-sm text-muted-foreground">
           Not running in tmux, so it can&apos;t be opened here. Start sessions with <code className="font-mono">sb new &lt;name&gt;</code> or New session.

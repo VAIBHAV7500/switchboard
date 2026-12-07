@@ -338,8 +338,8 @@ export function ingestOnce(store: Store, spoolDir: string, enrich: Enricher = re
 /** Byte offset read so far in each live session's transcript (keyed by path). In memory: after a restart the tail is read again. */
 const transcriptOffsets = new Map<string, number>();
 
-/** Merge transcript titles and narration, and close jobs stopped in Claude Code's task dialog (whose killed notifications only appear in the transcript). Called after hooks and by settleBackground for quiet sessions. */
-function applyTranscript(store: Store, sessionId: string): boolean {
+/** Merge transcript titles and narration, and close jobs stopped in Claude Code's task dialog (whose killed notifications only appear in the transcript). Called after hooks, by settleBackground for quiet sessions, and by the rename route. */
+export function applyTranscript(store: Store, sessionId: string): boolean {
   const s = store.getSession(sessionId);
   const path = s?.transcriptPath;
   if (!s || !path) return false;

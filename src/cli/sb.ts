@@ -15,6 +15,8 @@ import { openDashboard, realOpenDeps } from "./open";
 import { reportCommand } from "./report";
 import { parseDays, statsText } from "./stats";
 import { statusText } from "./status";
+import { ensureTmux, realTmuxSetupDeps } from "./tmux-setup";
+import { updateCommand } from "./update";
 
 export const REPO_ROOT = join(import.meta.dir, "..", "..");
 
@@ -23,7 +25,8 @@ export const USAGE = `sb — Switchboard: one place to watch every coding-agent 
 Usage: sb <command>
 
 Commands:
-  install                Install the Switchboard hook plugin (via 'claude plugin'); snapshots settings.json first
+  install                Install the plugin and check tmux (offers brew install tmux when missing); snapshots settings.json first
+  update [--check]       Update Switchboard from its Git checkout (--check: only check for updates)
   uninstall              Remove the plugin; restore settings.json when only Switchboard's entries changed
   start [--foreground]   Start the local server (detached by default)
   stop                   Stop the local server
@@ -47,9 +50,17 @@ Commands:
   doctor                 Diagnose the installation
   help                   Show this help`;
 
+export function renderSteps(steps: StepReport[]): { text: string; code: number } {
+  return {
+    text: steps.map((s) => `${s.ok ? (s.warning ? "!" : "✓") : "✗"} ${s.step}: ${s.detail}`).join("\n"),
+    code: steps.every((s) => s.ok) ? 0 : 1,
+  };
+}
+
 function printSteps(steps: StepReport[]): number {
-  for (const s of steps) console.log(`${s.ok ? "✓" : "✗"} ${s.step}: ${s.detail}`);
-  return steps.every((s) => s.ok) ? 0 : 1;
+  const result = renderSteps(steps);
+  console.log(result.text);
+  return result.code;
 }
 
 function printResult(r: DaemonResult): number {
@@ -88,7 +99,9 @@ export async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   switch (command) {
     case "install":
-      return printSteps(install({ repoRoot: REPO_ROOT }));
+      return printSteps([ensureTmux(realTmuxSetupDeps()), ...install({ repoRoot: REPO_ROOT })]);
+    case "update":
+      return updateCommand(rest, REPO_ROOT);
     case "uninstall":
       return printSteps(uninstall());
     case "start":

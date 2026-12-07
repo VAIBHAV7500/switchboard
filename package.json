@@ -12,7 +12,7 @@
     "sb": "src/cli/sb.ts"
   },
   "scripts": {
-    "postinstall": "bun src/cli/path-hint.ts",
+    "postinstall": "bun src/cli/postinstall.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test test/unit spike/test",
     "test:integration": "SWITCHBOARD_INTEGRATION=1 bun test test/integration",
@@ -25,6 +25,7 @@
     "e2e:groups": "bun scripts/e2e-groups.ts",
     "e2e:session-view": "bun scripts/e2e-session-view.ts",
     "e2e:composer": "bun scripts/e2e-composer.ts",
+    "e2e:rename": "bun scripts/e2e-rename.ts",
     "e2e:copy-code": "bun scripts/e2e-copy-code.ts",
     "demo:artifacts": "bun scripts/demo-artifacts.ts",
     "e2e:questions": "bun scripts/e2e-questions.ts",
@@ -44,6 +45,7 @@
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-webgl": "^0.19.0",
     "@xterm/xterm": "^6.0.0",
     "bun-plugin-tailwind": "^0.1.2",
     "class-variance-authority": "^0.7.1",

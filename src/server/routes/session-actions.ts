@@ -1,9 +1,11 @@
 import { isRecord } from "../../core/json";
+import { SESSION_NAME_MAX, sessionName } from "../../core/story";
 import type { SessionState } from "../../core/types";
 import { attachmentName, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, saveAttachment, savedAttachment } from "../attachments";
 import type { Store } from "../db";
+import { applyTranscript } from "../ingest";
 import { ended } from "../liveness";
-import { captureCommand, checkSocket, cleanInput, cycleModeCommand, isPaneId, killSessionCommand, MAX_INPUT_CHARS, modeFromScreen, ownedSessions, promptInputCommands, type InputAttachment } from "../tmux";
+import { captureCommand, captureStyledCommand, suggestionFromScreen, draftFromScreen, checkSocket, cleanInput, cycleModeCommand, isPaneId, killSessionCommand, MAX_INPUT_CHARS, modeFromScreen, ownedSessions, promptInputCommands, type InputAttachment } from "../tmux";
 import type { Ctx, TermTarget } from "../http";
 import { json, notFound, readCapped, readJson } from "./shared";
 
@@ -77,6 +79,60 @@ export async function inputRoute(req: Request, ctx: Ctx, id: string): Promise<Re
   const extra = attachments.length ? ` with ${attachments.length} attachment(s)` : "";
   ctx.deps.log?.(`sb: sent a message to ${id} from the dashboard${extra}`);
   return json({ sent: true });
+}
+
+/** How long a rename waits for Claude to save the new name to its transcript; tests shorten it (deps.renameWaitMs). */
+export const RENAME_WAIT_MS = 3000;
+const RENAME_POLL_MS = 100;
+
+function draftGuard(ctx: Ctx, target: TermTarget): Response | undefined {
+  const result = ctx.deps.terminal!.run(captureStyledCommand(target.sock, target.pane));
+  if (result.code !== 0) return json({ error: "tmux could not read the pane" }, 502);
+  if (draftFromScreen(result.stdout)) return json({ error: "the session's prompt has unsent text; send or clear it first" }, 409);
+}
+
+async function readBackName(ctx: Ctx, id: string, name: string): Promise<Response> {
+  const deadline = Date.now() + (ctx.deps.renameWaitMs ?? RENAME_WAIT_MS);
+  do {
+    const changed = applyTranscript(ctx.deps.store, id);
+    const session = ctx.deps.store.getSession(id);
+    if (changed && session) ctx.publish?.(JSON.stringify({ type: "session", session }));
+    if (session?.customTitle === name) {
+      ctx.deps.log?.(`sb: renamed ${id} from the dashboard`);
+      return json({ session });
+    }
+    if (Date.now() >= deadline) break;
+    await Bun.sleep(Math.min(RENAME_POLL_MS, Math.max(0, deadline - Date.now())));
+  } while (true);
+  ctx.deps.log?.(`sb: sent /rename to ${id}; Claude hasn't saved the name yet`);
+  return json({ pending: true }, 202);
+}
+
+/** POST /api/sessions/:id/rename {name}: asks Claude to save a name and reads it back from the transcript. */
+export async function renameRoute(req: Request, ctx: Ctx, id: string): Promise<Response> {
+  const t = ctx.deps.terminal;
+  if (!t) return json({ error: "the terminal is not available" }, 501);
+  const body = await readJson(req);
+  if (body instanceof Response) return body;
+  const raw = isRecord(body) ? body.name : undefined;
+  if (typeof raw !== "string") return json({ error: "name is required" }, 400);
+  const name = sessionName(raw);
+  if (!name) return json({ error: "name is empty" }, 400);
+  if (name.length > SESSION_NAME_MAX) return json({ error: `name is longer than ${SESSION_NAME_MAX} characters` }, 413);
+  const target = sessionTarget(ctx.deps.store, id);
+  if (target instanceof Response) return target;
+  const session = ctx.deps.store.getSession(id);
+  if (session?.customTitle === name) return json({ session });
+  if (!isPaneId(target.pane)) return json({ error: "invalid tmux pane" }, 400);
+  const sock = checkSocket(target.sock, t.uid);
+  if (!sock.ok) return json({ error: `tmux socket rejected (${sock.reason})` }, 409);
+  const guard = typingGuard(ctx, id, target) ?? draftGuard(ctx, target);
+  if (guard) return guard;
+  for (const command of promptInputCommands(target.sock, target.pane, `/rename ${name}`, [])) {
+    const r = t.run(command.args, command.input);
+    if (r.code !== 0) return json({ error: `could not type into the session (${r.stderr.trim() || `tmux exit ${r.code}`})` }, 502);
+  }
+  return readBackName(ctx, id, name);
 }
 
 /** POST /api/sessions/:id/attachments?name=…, the file as the body: saves it for the session's next message and answers its path. */
@@ -175,3 +231,18 @@ export function sessionTarget(store: Store, id: string): TermTarget | Response {
   return { sock: s.tmuxSocket, pane: s.tmuxPane, label: id };
 }
 
+
+/** Reads Claude's suggested next message when the session is waiting. */
+export function suggestionRoute(ctx: Ctx, id: string): Response {
+  const t = ctx.deps.terminal;
+  if (!t) return json({ error: "the terminal is not available" }, 501);
+  const target = sessionTarget(ctx.deps.store, id);
+  if (target instanceof Response) return target;
+  if (ctx.deps.store.getSession(id)?.status !== "waiting_for_input") return json({ suggestion: null });
+  if (!isPaneId(target.pane)) return json({ error: "invalid tmux pane" }, 400);
+  const sock = checkSocket(target.sock, t.uid);
+  if (!sock.ok) return json({ error: `tmux socket rejected (${sock.reason})` }, 409);
+  const result = t.run(captureStyledCommand(target.sock, target.pane));
+  if (result.code !== 0) return json({ error: "tmux could not read the pane" }, 502);
+  return json({ suggestion: suggestionFromScreen(result.stdout) ?? null });
+}

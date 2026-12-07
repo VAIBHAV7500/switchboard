@@ -31,6 +31,7 @@ export type Runner = (args: string[]) => CmdResult;
 export interface StepReport {
   step: string;
   ok: boolean;
+  warning?: boolean;
   detail: string;
 }
 

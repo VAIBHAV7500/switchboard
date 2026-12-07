@@ -37,6 +37,8 @@ export interface Store {
   listSessions(opts: ListOptions): SessionState[];
   insertEvent(sessionId: string, ts: string, event: string, payload: unknown): void;
   eventsFor(sessionId: string, limit: number): StoredEvent[];
+  /** Hook events the transcript lacks: permission notes and subagent calls. */
+  hookExtrasSince(sessionId: string, ts: string, limit: number): StoredEvent[];
   getOffset(file: string): number;
   setOffset(file: string, offset: number): void;
   /** Forgets a spool file's offset (after the file is deleted). */
@@ -313,6 +315,12 @@ export function createStore(db: Database): Store {
     events: db.query<EventRow, { id: string; limit: number }>(
       "SELECT id, session_id AS sessionId, ts, event, payload FROM events WHERE session_id = $id ORDER BY ts DESC, id DESC LIMIT $limit",
     ),
+    hookExtrasSince: db.query<EventRow, { id: string; ts: string; limit: number }>(
+      `SELECT id, session_id AS sessionId, ts, event, payload FROM events
+       WHERE session_id = $id AND ts >= $ts AND (event IN ('PermissionRequest','PermissionDenied','Notification','SubagentStop')
+         OR (event IN ('PreToolUse','PostToolUse','PostToolUseFailure') AND json_type(payload, '$.agent_id') = 'text'))
+       ORDER BY ts ASC, id ASC LIMIT $limit`,
+    ),
     getOffset: db.query<{ byte_offset: number }, { file: string }>("SELECT byte_offset FROM ingest_offsets WHERE file = $file"),
     setOffset: db.query(
       "INSERT INTO ingest_offsets (file, byte_offset) VALUES ($file, $offset) ON CONFLICT(file) DO UPDATE SET byte_offset = excluded.byte_offset",
@@ -441,6 +449,7 @@ export function createStore(db: Database): Store {
       q.insertEvent.run({ sessionId, ts, event, payload: JSON.stringify(payload) });
     },
     eventsFor: (id, limit) => q.events.all({ id, limit }).map((r) => ({ ...r, payload: JSON.parse(r.payload) as unknown })),
+    hookExtrasSince: (id, ts, limit) => q.hookExtrasSince.all({ id, ts, limit }).map((r) => ({ ...r, payload: JSON.parse(r.payload) as unknown })),
     getOffset: (file) => q.getOffset.get({ file })?.byte_offset ?? 0,
     setOffset: (file, offset) => {
       q.setOffset.run({ file, offset });

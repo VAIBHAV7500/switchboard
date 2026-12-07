@@ -15,9 +15,25 @@ const step = (key: string, extra: Partial<Step> = {}): Step => ({ key, kind: "fi
 const inOrder = (html: string, ...snippets: string[]) => snippets.map((s) => html.indexOf(s)).every((i, n, all) => i >= 0 && (n === 0 || i > all[n - 1]!));
 const afterAccordion = (html: string) => html.slice(html.indexOf("</details>"));
 
+test("turns appear oldest first, with only the newest initially open and Show older before them", () => {
+  const html = renderToStaticMarkup(<TurnsBlock turns={[turn({ id: "new", prompt: "Newest" }), turn({ id: "old", prompt: "Oldest" })]} details={{ replies: {}, said: {}, agents: {} }} canLoadMore onMore={() => {}} />);
+  expect(inOrder(html, "data-more-events", 'data-turn="old"', 'data-turn="new"')).toBe(true);
+  expect(html).toMatch(/data-turn="old"[^>]*><details class="group">/);
+  expect(html).toMatch(/data-turn="new"[^>]*><details class="group" open="">/);
+});
+
 describe("turn output is visible without opening the turn", () => {
+  test("slash-command output is labeled Output for completed and running turns", () => {
+    for (const status of ["done", "running"] as const) {
+      const html = render([turn({ origin: "command", status })], { t1: "Command result" });
+      expect(html).toContain(">Output</h4>");
+      expect(html).toContain("Command result");
+      expect(html).not.toContain("Claude replied");
+      expect(html).not.toContain("Claude, so far");
+    }
+  });
   test("the reply renders outside the collapsed accordion, clamped", () => {
-    const html = render([turn()], { t1: "All **fixed**." });
+    const html = render([turn({ id: "new" }), turn()], { t1: "All **fixed**." });
     expect(afterAccordion(html)).toContain("data-turn-reply");
     expect(afterAccordion(html)).toContain("<strong>fixed</strong>");
     expect(html).toMatch(/data-turn-reply="true" class="max-h-24 overflow-hidden/);
@@ -60,7 +76,7 @@ describe("Read more on a faded reply", () => {
     expect(replyToggleLabel(true, true, true)).toBeUndefined();
   });
   test("before the reply is measured, no button and the reply starts faded", () => {
-    const html = render([turn()], { t1: "a\n\nb\n\nc\n\nd\n\ne\n\nf" });
+    const html = render([turn({ id: "new" }), turn()], { t1: "a\n\nb\n\nc\n\nd\n\ne\n\nf" });
     expect(html).not.toContain("data-reply-toggle");
     expect(html).toContain("max-h-24 overflow-hidden");
   });
@@ -259,4 +275,17 @@ describe("refetchDelay: the transcript is re-read at most every DETAILS_REFRESH_
     expect(refetchDelay(10_000, 10_500)).toBe(DETAILS_REFRESH_MS - 500);
     expect(refetchDelay(10_000, 10_000 + DETAILS_REFRESH_MS + 1)).toBe(0);
   });
+});
+
+test("a pasted prompt is summarized and its full text is available in a disclosure", () => {
+  const html = render([turn({ prompt: "Please inspect <pasted_content>one\ntwo\nthree</pasted_content> thanks <system-reminder>private reminder content</system-reminder>" })]);
+  expect(html).toContain("Please inspect [Pasted text +3 lines] thanks");
+  expect(inOrder(html.slice(html.indexOf("You asked")), "You asked", "Please inspect", 'data-pasted="true"', "Pasted text · 3 lines", "one\ntwo\nthree", "thanks")).toBe(true);
+  expect(html).not.toContain("private reminder content");
+});
+
+test("a subagent report has a named title and a scrollable Markdown disclosure", () => {
+  const html = render([turn({ origin: "report", reportFrom: "Researcher", prompt: "## Findings\nAll **done**." })]);
+  expect(inOrder(html, "Report from Researcher", "Subagent reported", 'data-report="true"', "Report · 2 lines", 'class="max-h-96 overflow-y-auto"', "<h2>Findings</h2>", "<strong>done</strong>")).toBe(true);
+  expect(render([turn({ origin: "report", prompt: "Report" })])).toContain("Subagent report");
 });
