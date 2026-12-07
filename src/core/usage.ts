@@ -1,22 +1,27 @@
 /**
  * Cost / context / quota arithmetic for statusline samples. Claude Code's `cost.total_cost_usd` is a
- * per-process cumulative counter that can reset (e.g. on /clear), so spend is the sum of a process's
- * positive steps — never a sum of per-session totals. Pure: no I/O.
+ * per-process cumulative counter that can reset or be restored, so spend is the sum of its steps
+ * within each session — never a sum of per-session totals. Pure: no I/O.
  */
 import type { RateLimitName, RateLimitWindow, StatusSample } from "./types";
 
 export interface CounterState {
+  sessionId: string;
   lastCost: number;
   lastTs: string;
 }
 
 /**
- * Spend since the previous sample of the same claude process: an increase is new spend, a drop means
- * the counter reset (so the whole new value is new spend), an older sample is stale and ignored.
+ * The first sample of a process or after a session switch is a zero baseline. Within a session,
+ * an increase is spend and a drop is a reset whose whole new value is spend; older samples are stale.
  */
-export function costDelta(prev: CounterState | undefined, cost: number, ts: string): { delta: number; stale: boolean } {
-  if (!prev) return { delta: cost, stale: false };
-  if (ts < prev.lastTs) return { delta: 0, stale: true };
+export function costDelta(prev: CounterState | undefined, cost: number, ts: string, sessionId: string): { delta: number; stale: boolean } {
+  if (prev && ts < prev.lastTs) return { delta: 0, stale: true };
+  // First samples and session switches are baselines: totals may predate Switchboard, and claude --resume / in-process /resume restore them.
+  // This assumes a sample before spend (statusline renders at startup and every message change); otherwise the first turn goes uncounted.
+  // Real spool data agreed: every startup's first sample was $0 and no turn-end sample was missed.
+  // scripts/e2e-phase3.ts checks this at startup and after /clear.
+  if (!prev || prev.sessionId !== sessionId) return { delta: 0, stale: false };
   return { delta: cost >= prev.lastCost ? cost - prev.lastCost : cost, stale: false };
 }
 

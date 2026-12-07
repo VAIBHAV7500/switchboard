@@ -30,7 +30,7 @@ import { createStatusNotifier, type StatusNotifier } from "./integrations/notify
 import { createIntegrations } from "./integrations/manager";
 import { backfillRepos, ingestOnce, settleBackground, type IngestResult } from "./ingest";
 import { launchConfig, launchSession } from "./launcher";
-import { realProbe, sweep } from "./liveness";
+import { pruneCounters, realProbe, sweep } from "./liveness";
 import { reconcile } from "./reconcile";
 import { openTerminal, type TerminalHandle } from "./terminal";
 import { terminalEnv, tmuxRunner } from "./tmux";
@@ -144,6 +144,7 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
   const db = openDb(paths.db);
   migrate(db);
   const store = createStore(db);
+  const deadCounters = new Map<number, string>();
   const uiDir = join(paths.home, "ui");
   const ui = await buildUi(uiDir);
   if (!ui.ok) console.error(`sb: dashboard build failed (API still running): ${ui.error}`);
@@ -314,6 +315,9 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
       if (changed.length) publish(changed);
       const approvals = reconcileApprovals({ store, dir: paths.approvalsDir, nowMs: Date.now() });
       if (approvals.length) publishApprovals(server, approvals);
+    });
+    guard("cost counter cleanup", () => {
+      pruneCounters(store, realProbe, deadCounters, new Date().toISOString());
     });
     // Also catches dashboard answers and AFK mode switched on with `sb afk on`.
     void afk.sync();

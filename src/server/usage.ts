@@ -1,10 +1,11 @@
 /**
  * Statusline samples (spool records with `kind: "status"`) → cost tables, and the dashboard's usage
- * summary. A process's spend is the sum of its counter's steps (src/core/usage.ts costDelta); each step
+ * summary. A process's spend is the sum of its counter's steps within a session (src/core/usage.ts costDelta); each step
  * is attributed to the sample's session and local day. Samples never touch the events table or the
  * session state machine.
  */
 import { isRecord } from "../core/json";
+import { isIsoTimestamp } from "../core/time";
 import type { SessionUsage, SpoolRecord, StatusSample, UsageSummary } from "../core/types";
 import { costDelta, liveWindows, localDay, parseRateLimits, recentDays } from "../core/usage";
 import type { Store } from "./db";
@@ -33,15 +34,19 @@ function nextUsage(prev: SessionUsage | undefined, sample: StatusSample, spent: 
 
 /** Applies one statusline sample. Returns the session it touched, or undefined if it was skipped (no session/pid, or stale). */
 export function applyStatusRecord(store: Store, rec: SpoolRecord, offsetMinutes?: number): { sessionId: string } | undefined {
+  // Ordering and counter cleanup compare timestamps as strings.
+  if (!isIsoTimestamp(rec.ts)) return undefined;
   const sample = (isRecord(rec.payload) ? rec.payload : {}) as StatusSample;
   const sessionId = typeof sample.session_id === "string" && sample.session_id ? sample.session_id : undefined;
   if (!sessionId || rec.pid === undefined) return undefined;
+  // The hook pid is process.ppid, which becomes 1 once claude exits and belongs to no live process.
+  if (rec.pid <= 1) return undefined;
   const prev = store.getUsage(sessionId);
   if (prev && rec.ts < prev.sampleTs) return undefined;
   let spent = 0;
   const cost = sample.cost?.total_cost_usd;
   if (finite(cost)) {
-    const { delta, stale } = costDelta(store.getCounter(rec.pid), cost, rec.ts);
+    const { delta, stale } = costDelta(store.getCounter(rec.pid), cost, rec.ts, sessionId);
     if (stale) return undefined;
     spent = delta;
     if (delta > 0) store.addDailyCost(localDay(rec.ts, offsetMinutes), sessionId, delta);

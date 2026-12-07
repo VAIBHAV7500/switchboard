@@ -1,6 +1,8 @@
 /**
  * SessionEnd is not guaranteed (crash, kill, closed terminal), so live sessions are swept:
  * a dead claude pid → ended("process_exited"); a pid whose start time changed → ended("pid_reused").
+ * A dead pid's cost counter is dropped once ingest applies a sample written after it was seen dead,
+ * so none of its samples are still waiting and a reused pid starts fresh.
  */
 import { stopRunning } from "../core/subagents";
 import type { SessionState } from "../core/types";
@@ -55,4 +57,27 @@ export function sweep(store: Store, probe: ProcessProbe, nowIso: string): string
     changed.push(session.sessionId);
   }
   return changed;
+}
+
+/** Pruning waits for a newer ingested sample: an exact sequential-pid reuse resuming the same session at a lower total is booked as a reset.
+ * This negligible residual needs the process start time in each sample for a full fix. */
+export function pruneCounters(store: Store, probe: ProcessProbe, deadSince: Map<number, string>, nowIso: string): void {
+  const latest = store.latestCounterTs(nowIso);
+  for (const pid of store.counterPids()) {
+    if (pid <= 1) {
+      store.deleteCounter(pid);
+      deadSince.delete(pid);
+      continue;
+    }
+    if (probe.alive(pid)) {
+      deadSince.delete(pid);
+      continue;
+    }
+    const since = deadSince.get(pid) ?? nowIso;
+    deadSince.set(pid, since);
+    if (latest !== undefined && latest > since) {
+      store.deleteCounter(pid);
+      deadSince.delete(pid);
+    }
+  }
 }

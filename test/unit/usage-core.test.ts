@@ -3,23 +3,33 @@ import { money } from "../../plugin-marketplace/sb/scripts/sb-statusline";
 import { costDelta, formatCost, liveWindows, localDay, parseRateLimits, recentDays } from "../../src/core/usage";
 
 describe("costDelta (per-process cumulative counter that may reset)", () => {
-  const prev = { lastCost: 1.0, lastTs: "2026-11-28T10:00:00.000Z" };
+  const prev = { sessionId: "A", lastCost: 1.0, lastTs: "2026-11-28T10:00:00.000Z" };
 
-  test("the first sample of a process is all new spend", () => {
-    expect(costDelta(undefined, 0.42, "2026-11-28T10:00:00.000Z")).toEqual({ delta: 0.42, stale: false });
+  test("the first sample of a process books zero: its cost is a pre-existing lifetime total, not today's spend", () => {
+    expect(costDelta(undefined, 0.42, "2026-11-28T10:00:00.000Z", "A")).toEqual({ delta: 0, stale: false });
+    expect(costDelta(undefined, 747.55, "2026-11-28T10:00:00.000Z", "A")).toEqual({ delta: 0, stale: false });
   });
 
   test("an increase is the difference; no change is zero", () => {
-    expect(costDelta(prev, 1.25, "2026-11-28T10:01:00.000Z").delta).toBeCloseTo(0.25, 10);
-    expect(costDelta(prev, 1.0, "2026-11-28T10:01:00.000Z")).toEqual({ delta: 0, stale: false });
+    expect(costDelta(prev, 1.25, "2026-11-28T10:01:00.000Z", "A").delta).toBeCloseTo(0.25, 10);
+    expect(costDelta(prev, 1.0, "2026-11-28T10:01:00.000Z", "A")).toEqual({ delta: 0, stale: false });
   });
 
   test("a drop means the counter reset, so the whole new value is new spend", () => {
-    expect(costDelta(prev, 0.1, "2026-11-28T10:02:00.000Z")).toEqual({ delta: 0.1, stale: false });
+    expect(costDelta(prev, 0.1, "2026-11-28T10:02:00.000Z", "A")).toEqual({ delta: 0.1, stale: false });
+  });
+
+  test("a different session on the same pid starts a baseline even when the total drops", () => {
+    expect(costDelta(prev, 21.12, "2026-11-28T10:01:00.000Z", "B")).toEqual({ delta: 0, stale: false });
+    expect(costDelta(prev, 0.1, "2026-11-28T10:01:00.000Z", "B")).toEqual({ delta: 0, stale: false });
+  });
+
+  test("an older sample is stale even from another session", () => {
+    expect(costDelta(prev, 5, "2026-11-28T09:59:59.000Z", "B")).toEqual({ delta: 0, stale: true });
   });
 
   test("a sample older than the last one is stale and must not look like a reset", () => {
-    expect(costDelta(prev, 0.5, "2026-11-28T09:59:59.000Z")).toEqual({ delta: 0, stale: true });
+    expect(costDelta(prev, 0.5, "2026-11-28T09:59:59.000Z", "A")).toEqual({ delta: 0, stale: true });
   });
 });
 

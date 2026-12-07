@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { join } from "node:path";
 import { createStore, migrate, openDb } from "../../src/server/db";
-import { checkSession, realProbe, sweep, type ProcessProbe } from "../../src/server/liveness";
+import { checkSession, pruneCounters, realProbe, sweep, type ProcessProbe } from "../../src/server/liveness";
 import { at, session, tmp } from "../helpers";
 
 const probe = (alive: boolean, startTime?: string): ProcessProbe => ({ alive: () => alive, startTime: () => startTime });
@@ -52,6 +52,85 @@ describe("sweep", () => {
     expect(sweep(store, p, NOW)).toEqual(["dead"]);
     expect(store.getSession("dead")?.status).toBe("ended");
     expect(store.getSession("alive")?.status).toBe("idle");
+  });
+});
+
+describe("pruneCounters", () => {
+  test("a dead pid's counter is kept until ingest has applied a sample written after it was seen dead", () => {
+    const db = openDb(join(tmp(), "switchboard.db"));
+    migrate(db);
+    const store = createStore(db);
+    const deadSince = new Map<number, string>();
+    const p: ProcessProbe = { alive: (pid) => pid === 5, startTime: () => undefined };
+    store.putCounter(6, { sessionId: "dead", lastCost: 1, lastTs: at(0) });
+    store.putCounter(5, { sessionId: "live", lastCost: 2, lastTs: at(1) });
+    pruneCounters(store, p, deadSince, NOW);
+    expect(store.getCounter(6)).toBeDefined();
+    expect(deadSince.get(6)).toBe(NOW);
+    store.putCounter(5, { sessionId: "live", lastCost: 3, lastTs: at(70) });
+    pruneCounters(store, p, deadSince, at(75));
+    expect(store.getCounter(6)).toBeUndefined();
+    expect(store.getCounter(5)).toBeDefined();
+    expect(deadSince.has(6)).toBe(false);
+  });
+
+  test("a stalled ingest never drops a counter", () => {
+    const db = openDb(join(tmp(), "switchboard.db"));
+    migrate(db);
+    const store = createStore(db);
+    const deadSince = new Map<number, string>();
+    store.putCounter(6, { sessionId: "dead", lastCost: 1, lastTs: at(0) });
+    pruneCounters(store, probe(false), deadSince, NOW);
+    const later = new Date(Date.parse(NOW) + 60 * 60 * 1000).toISOString();
+    pruneCounters(store, probe(false), deadSince, later);
+    pruneCounters(store, probe(false), deadSince, later);
+    expect(store.getCounter(6)).toBeDefined();
+  });
+
+  test("a pid that is alive again forgets its dead sighting", () => {
+    const db = openDb(join(tmp(), "switchboard.db"));
+    migrate(db);
+    const store = createStore(db);
+    const deadSince = new Map<number, string>();
+    store.putCounter(6, { sessionId: "dead", lastCost: 1, lastTs: at(0) });
+    pruneCounters(store, probe(false), deadSince, NOW);
+    expect(deadSince.get(6)).toBe(NOW);
+    pruneCounters(store, probe(true), deadSince, at(70));
+    expect(deadSince.has(6)).toBe(false);
+    expect(store.getCounter(6)).toBeDefined();
+  });
+
+  test("legacy pid-1 counters are dropped even though pid 1 looks alive", () => {
+    const db = openDb(join(tmp(), "switchboard.db"));
+    migrate(db);
+    const store = createStore(db);
+    const deadSince = new Map<number, string>([[1, NOW]]);
+    store.putCounter(1, { sessionId: "legacy", lastCost: 1, lastTs: at(0) });
+    pruneCounters(store, probe(true), deadSince, NOW);
+    expect(store.getCounter(1)).toBeUndefined();
+    expect(deadSince.has(1)).toBe(false);
+  });
+
+  test("future-dated rows never count as ingest progress", () => {
+    const db = openDb(join(tmp(), "switchboard.db"));
+    migrate(db);
+    const store = createStore(db);
+    const deadSince = new Map<number, string>();
+    const p: ProcessProbe = { alive: (pid) => pid === 9, startTime: () => undefined };
+    store.putCounter(6, { sessionId: "dead", lastCost: 1, lastTs: at(0) });
+    store.putCounter(9, { sessionId: "future", lastCost: 2, lastTs: "2099-01-01T00:00:00.000Z" });
+    pruneCounters(store, p, deadSince, NOW);
+    pruneCounters(store, p, deadSince, at(80));
+    expect(store.getCounter(6)).toBeDefined();
+    expect(store.getCounter(9)).toBeDefined();
+  });
+
+  test("an empty counter table and deleting an unknown pid are no-ops", () => {
+    const db = openDb(join(tmp(), "switchboard.db"));
+    migrate(db);
+    const store = createStore(db);
+    expect(() => pruneCounters(store, probe(false), new Map(), NOW)).not.toThrow();
+    expect(() => store.deleteCounter(999)).not.toThrow();
   });
 });
 
