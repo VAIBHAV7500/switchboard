@@ -42,6 +42,21 @@ describe("checkSession", () => {
 });
 
 describe("sweep", () => {
+  test("drops the cost counters of dead pids and keeps live ones", () => {
+    const db = openDb(join(tmp(), "switchboard.db"));
+    migrate(db);
+    const store = createStore(db);
+    const p: ProcessProbe = { alive: (pid) => pid === 5, startTime: () => undefined };
+    expect(() => sweep(store, p, NOW)).not.toThrow();
+    expect(() => store.deleteCounter(999)).not.toThrow();
+    store.putCounter(5, { sessionId: "live", lastCost: 1, lastTs: NOW });
+    store.putCounter(6, { sessionId: "dead", lastCost: 2, lastTs: NOW });
+    sweep(store, p, NOW);
+    expect(store.getCounter(5)).toBeDefined();
+    expect(store.getCounter(6)).toBeUndefined();
+    expect(store.counterPids()).toEqual([5]);
+  });
+
   test("persists changes and returns only the changed session ids", () => {
     const db = openDb(join(tmp(), "switchboard.db"));
     migrate(db);

@@ -1,6 +1,7 @@
 /**
  * SessionEnd is not guaranteed (crash, kill, closed terminal), so live sessions are swept:
  * a dead claude pid → ended("process_exited"); a pid whose start time changed → ended("pid_reused").
+ * Dead processes' cost counters are dropped so a reused pid starts fresh (see costDelta in src/core/usage.ts).
  */
 import { stopRunning } from "../core/subagents";
 import type { SessionState } from "../core/types";
@@ -53,6 +54,9 @@ export function sweep(store: Store, probe: ProcessProbe, nowIso: string): string
     if (!next) continue;
     store.putSession(next);
     changed.push(session.sessionId);
+  }
+  for (const pid of store.counterPids()) {
+    if (!probe.alive(pid)) store.deleteCounter(pid);
   }
   return changed;
 }

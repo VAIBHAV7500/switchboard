@@ -13,11 +13,12 @@ export interface CounterState {
 /**
  * Spend since the previous sample of the same claude process: an increase is new spend, a drop means
  * the counter reset (so the whole new value is new spend), an older sample is stale and ignored.
+ * A process's first sample is a baseline and books zero.
  */
 export function costDelta(prev: CounterState | undefined, cost: number, ts: string): { delta: number; stale: boolean } {
-  // First sight of a process books zero: SwitchBoard often attaches to an already-running claude
-  // whose cost is already high (resumed session, statusline added late, pid reuse). Counting that
-  // pre-existing lifetime total as today's spend is the $700-in-a-day bug. Count only forward deltas.
+  // The lifetime total may predate SwitchBoard (statusline added late), or have been booked by an
+  // earlier process (claude --resume restores the session cost), so the first sample is a baseline.
+  // The liveness sweep drops dead processes' counters, giving reused pids the same treatment.
   if (!prev) return { delta: 0, stale: false };
   if (ts < prev.lastTs) return { delta: 0, stale: true };
   return { delta: cost >= prev.lastCost ? cost - prev.lastCost : cost, stale: false };
