@@ -131,7 +131,7 @@ Any session running in tmux can be opened as a live terminal in its Terminal sec
 `sb install` adds a statusline to Claude Code. It's the one setting a plugin can't provide, so Switchboard writes `statusLine` into `~/.claude/settings.json` directly.
 - **In each session:** a footer line such as `Opus 5.5 · ctx 37% · $0.42`. If you already had a statusline, Switchboard **wraps** it: your own line keeps showing, and Switchboard still records the numbers. Uninstall puts your original back.
 - **On the dashboard:** each card's spend and how full its context is (flagged at 80%), a **Usage** section in the panel, **Today's** spend in the header, and COST and CTX columns in `sb status`.
-- **How spend is counted:** Claude Code reports cost as a running total per process that can reset (e.g. on `/clear`). Switchboard adds up each process's increases and attributes each one to the session and day it happened in, so `/clear` and resets never double count.
+- **How spend is counted:** Claude Code reports a running total per process that can reset (`/clear`) or be restored (`claude --resume`, `/resume`); Switchboard counts its increases within a session, attributed to the session and day. A process's first reading and its first after switching session are starting points, not spend, so resumes, `/clear` and sessions already running at install never double count.
 - **Quota bars (5-hour, 7-day, spend limit)** appear only when Claude Code provides them: Pro/Max/Ultra subscribers, or a gateway spend limit.
 
 ### Artifacts

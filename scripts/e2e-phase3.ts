@@ -64,17 +64,18 @@ function statusSamples(spoolDir: string): StatusLine[] {
   return out.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
 }
 
-/** Independent recomputation of total spend from the raw samples: per process, sum of counter steps. */
+/** Independent recomputation of total spend from the raw samples: per process, sum of counter steps within a session. */
 function expectedSpend(samples: StatusLine[]): number {
-  const counters = new Map<number, { lastCost: number; lastTs: string }>();
+  const counters = new Map<number, { sessionId: string; lastCost: number; lastTs: string }>();
   let total = 0;
   for (const s of samples) {
     const cost = s.payload.cost?.total_cost_usd;
-    if (typeof cost !== "number") continue;
-    const { delta, stale } = costDelta(counters.get(s.pid), cost, s.ts);
+    const sessionId = s.payload.session_id;
+    if (typeof cost !== "number" || !sessionId || s.pid <= 1) continue;
+    const { delta, stale } = costDelta(counters.get(s.pid), cost, s.ts, sessionId);
     if (stale) continue;
     total += delta;
-    counters.set(s.pid, { lastCost: cost, lastTs: s.ts });
+    counters.set(s.pid, { sessionId, lastCost: cost, lastTs: s.ts });
   }
   return total;
 }

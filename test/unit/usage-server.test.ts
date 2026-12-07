@@ -23,16 +23,16 @@ function sample(sessionId: string, cost: number | undefined, at: string, pid = 1
 }
 
 describe("applyStatusRecord: spend per process, attributed to session and day", () => {
-  test("/clear without and then with a reset: no double counting, each session keeps its own spend", () => {
+  test("a session switch on one process is a baseline; later steps and resets count per session", () => {
     const store = freshStore();
     applyStatusRecord(store, sample("A", 0, ts(9)), UTC); // process starts: baseline, books nothing
     applyStatusRecord(store, sample("A", 1.0, ts(10)), UTC);
-    applyStatusRecord(store, sample("B", 1.2, ts(11)), UTC); // /clear, counter kept going: +0.20 to B
+    applyStatusRecord(store, sample("B", 1.2, ts(11)), UTC); // session switch: baseline, books nothing
     applyStatusRecord(store, sample("B", 0.1, ts(12)), UTC); // counter reset: +0.10
     applyStatusRecord(store, sample("B", 0.3, ts(13)), UTC); // +0.20
     expect(store.getUsage("A")?.costUsd).toBeCloseTo(1.0, 10);
-    expect(store.getUsage("B")?.costUsd).toBeCloseTo(0.5, 10);
-    expect(store.dailyTotals("2026-11-28")).toEqual([{ day: "2026-11-28", costUsd: expect.closeTo(1.5, 10) }]);
+    expect(store.getUsage("B")?.costUsd).toBeCloseTo(0.3, 10);
+    expect(store.dailyTotals("2026-11-28")).toEqual([{ day: "2026-11-28", costUsd: expect.closeTo(1.3, 10) }]);
   });
 
   test("separate processes have separate counters; a resumed session (new pid) adds to the same session", () => {
@@ -54,7 +54,7 @@ describe("applyStatusRecord: spend per process, attributed to session and day", 
     expect(applyStatusRecord(store, sample("A", 0.2, ts(9), 100, { context_window: { used_percentage: 10 } }), UTC)).toBeUndefined();
     expect(store.getUsage("A")).toMatchObject({ costUsd: 0.5, contextPct: 40 });
     expect(applyStatusRecord(store, { v: 1, ts: ts(11), kind: "status", payload: { session_id: "A", cost: { total_cost_usd: 9 } } }, UTC)).toBeUndefined();
-    expect(applyStatusRecord(store, { v: 1, ts: ts(11), pid: 1, kind: "status", payload: { cost: { total_cost_usd: 9 } } }, UTC)).toBeUndefined();
+    expect(applyStatusRecord(store, { v: 1, ts: ts(11), pid: 100, kind: "status", payload: { cost: { total_cost_usd: 9 } } }, UTC)).toBeUndefined();
   });
 
   test("context, tokens and model come from the latest sample; missing values keep the previous ones", () => {
@@ -87,17 +87,51 @@ describe("applyStatusRecord: spend per process, attributed to session and day", 
     expect(store.dailyTotals("2026-11-28")).toEqual([{ day: "2026-11-28", costUsd: expect.closeTo(0.25, 10) }]);
   });
 
+  test("in-process /resume (observed): the resumed session's restored total books nothing, whether or not it was seen before", () => {
+    const store = freshStore();
+    applyStatusRecord(store, sample("K", 0, ts(8), 200), UTC);
+    applyStatusRecord(store, sample("K", 21.12, ts(9), 200), UTC);
+    applyStatusRecord(store, sample("C", 0, ts(10), 100), UTC);
+    applyStatusRecord(store, sample("K", 21.12, ts(10, 1), 100), UTC);
+    applyStatusRecord(store, sample("K", 21.5, ts(10, 2), 100), UTC);
+    applyStatusRecord(store, sample("U", 31.79, ts(10, 3), 100), UTC);
+    expect(store.getUsage("K")?.costUsd).toBeCloseTo(21.5, 10);
+    expect(store.getUsage("U")?.costUsd).toBe(0);
+    expect(store.getUsage("C")?.costUsd).toBe(0);
+    expect(store.dailyTotals("2026-11-28")).toEqual([{ day: "2026-11-28", costUsd: expect.closeTo(21.5, 10) }]);
+  });
+
   test("a reused pid starts a fresh counter once the sweep has dropped the dead process's counter", () => {
     const store = freshStore();
-    applyStatusRecord(store, sample("A", 0, ts(10), 100), UTC); // process starts: baseline, books nothing
+    applyStatusRecord(store, sample("A", 0, ts(10), 100), UTC);
     applyStatusRecord(store, sample("A", 5.0, ts(11), 100), UTC);
-    expect(store.getUsage("A")?.costUsd).toBe(5);
-    sweep(store, { alive: () => false, startTime: () => undefined }, ts(12));
-    applyStatusRecord(store, sample("R", 747.55, ts(13), 100), UTC); // resumed process: restored baseline, books nothing
+    applyStatusRecord(store, sample("A", 5.0, ts(11, 30), 200), UTC);
+    applyStatusRecord(store, sample("A", 9.0, ts(11, 40), 200), UTC);
+    sweep(store, { alive: (pid) => pid === 200, startTime: () => undefined }, ts(12));
+    expect(store.getCounter(100)).toBeUndefined();
+    applyStatusRecord(store, sample("A", 9.0, ts(13), 100), UTC);
+    expect(store.getUsage("A")?.costUsd).toBeCloseTo(9, 10);
+    applyStatusRecord(store, sample("A", 9.5, ts(14), 100), UTC);
+    expect(store.getUsage("A")?.costUsd).toBeCloseTo(9.5, 10);
+    expect(store.dailyTotals("2026-11-28")).toEqual([{ day: "2026-11-28", costUsd: expect.closeTo(9.5, 10) }]);
+  });
+
+  test("a reused pid whose counter survived (server down during reuse) books nothing for a different session", () => {
+    const store = freshStore();
+    applyStatusRecord(store, sample("A", 0, ts(10), 100), UTC);
+    applyStatusRecord(store, sample("A", 5, ts(11), 100), UTC);
+    applyStatusRecord(store, sample("R", 747.55, ts(13), 100), UTC);
     expect(store.getUsage("R")?.costUsd).toBe(0);
-    applyStatusRecord(store, sample("R", 748.0, ts(14), 100), UTC);
+    applyStatusRecord(store, sample("R", 748, ts(14), 100), UTC);
     expect(store.getUsage("R")?.costUsd).toBeCloseTo(0.45, 10);
     expect(store.dailyTotals("2026-11-28")).toEqual([{ day: "2026-11-28", costUsd: expect.closeTo(5.45, 10) }]);
+  });
+
+  test("a sample whose pid is 1 (claude already exited) is skipped", () => {
+    const store = freshStore();
+    expect(applyStatusRecord(store, sample("A", 1, ts(10), 1), UTC)).toBeUndefined();
+    expect(store.getUsage("A")).toBeUndefined();
+    expect(store.getCounter(1)).toBeUndefined();
   });
 
   test("rate limits: the newest sample wins per window", () => {

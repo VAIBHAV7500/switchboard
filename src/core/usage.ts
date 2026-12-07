@@ -1,26 +1,25 @@
 /**
  * Cost / context / quota arithmetic for statusline samples. Claude Code's `cost.total_cost_usd` is a
- * per-process cumulative counter that can reset (e.g. on /clear), so spend is the sum of a process's
- * positive steps — never a sum of per-session totals. Pure: no I/O.
+ * per-process cumulative counter that can reset or be restored, so spend is the sum of its steps
+ * within each session — never a sum of per-session totals. Pure: no I/O.
  */
 import type { RateLimitName, RateLimitWindow, StatusSample } from "./types";
 
 export interface CounterState {
+  sessionId: string;
   lastCost: number;
   lastTs: string;
 }
 
 /**
- * Spend since the previous sample of the same claude process: an increase is new spend, a drop means
- * the counter reset (so the whole new value is new spend), an older sample is stale and ignored.
- * A process's first sample is a baseline and books zero.
+ * The first sample of a process or after a session switch is a zero baseline. Within a session,
+ * an increase is spend and a drop is a reset whose whole new value is spend; older samples are stale.
  */
-export function costDelta(prev: CounterState | undefined, cost: number, ts: string): { delta: number; stale: boolean } {
-  // The lifetime total may predate SwitchBoard (statusline added late), or have been booked by an
-  // earlier process (claude --resume restores the session cost), so the first sample is a baseline.
-  // The liveness sweep drops dead processes' counters, giving reused pids the same treatment.
-  if (!prev) return { delta: 0, stale: false };
-  if (ts < prev.lastTs) return { delta: 0, stale: true };
+export function costDelta(prev: CounterState | undefined, cost: number, ts: string, sessionId: string): { delta: number; stale: boolean } {
+  if (prev && ts < prev.lastTs) return { delta: 0, stale: true };
+  // The total may predate SwitchBoard; claude --resume and in-process /resume restore session totals.
+  // No API spend falls between the two samples of a session switch, so the new total is a baseline.
+  if (!prev || prev.sessionId !== sessionId) return { delta: 0, stale: false };
   return { delta: cost >= prev.lastCost ? cost - prev.lastCost : cost, stale: false };
 }
 

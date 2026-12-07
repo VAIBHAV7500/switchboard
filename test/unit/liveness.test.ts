@@ -49,12 +49,13 @@ describe("sweep", () => {
     const p: ProcessProbe = { alive: (pid) => pid === 5, startTime: () => undefined };
     expect(() => sweep(store, p, NOW)).not.toThrow();
     expect(() => store.deleteCounter(999)).not.toThrow();
-    store.putCounter(5, { sessionId: "live", lastCost: 1, lastTs: NOW });
-    store.putCounter(6, { sessionId: "dead", lastCost: 2, lastTs: NOW });
+    store.putCounter(5, { sessionId: "live", lastCost: 1, lastTs: at(-2) });
+    store.putCounter(6, { sessionId: "dead", lastCost: 2, lastTs: at(-2) });
+    store.putCounter(7, { sessionId: "recent", lastCost: 3, lastTs: NOW });
     sweep(store, p, NOW);
     expect(store.getCounter(5)).toBeDefined();
     expect(store.getCounter(6)).toBeUndefined();
-    expect(store.counterPids()).toEqual([5]);
+    expect(store.getCounter(7)).toBeDefined();
   });
 
   test("persists changes and returns only the changed session ids", () => {
