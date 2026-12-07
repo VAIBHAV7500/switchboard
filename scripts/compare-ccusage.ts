@@ -3,6 +3,7 @@
  * Statusline cost check: Switchboard's statusline-based cost vs ccusage, per session (for sessions Switchboard tracked)
  * and per day (with the share of ccusage's spend Switchboard could see — headless `claude -p` runs never run a
  * statusline, so daily totals are expected to differ). Exit 1 if a matched session is off by > ±5%.
+ * Switchboard books a process's first reading and its first after a session switch as a starting point, so a session first seen mid-life (already running at install or resumed from before) shows only observed spend and can be flagged against ccusage's lifetime total.
  *
  * Runs `bunx ccusage` with CCUSAGE_TELEMETRY_DISABLED=1 for its own runs only (the user's choice,
  * 2026-11-28); it does not change your global ccusage settings.

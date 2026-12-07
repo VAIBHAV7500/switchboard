@@ -59,6 +59,8 @@ export function sweep(store: Store, probe: ProcessProbe, nowIso: string): string
   return changed;
 }
 
+/** Pruning waits for a newer ingested sample: an exact sequential-pid reuse resuming the same session at a lower total is booked as a reset.
+ * This negligible residual needs the process start time in each sample for a full fix. */
 export function pruneCounters(store: Store, probe: ProcessProbe, deadSince: Map<number, string>, nowIso: string): void {
   const latest = store.latestCounterTs(nowIso);
   for (const pid of store.counterPids()) {
