@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { captureStyledCommand, suggestionFromScreen, SUGGESTION_MAX } from "../../src/server/tmux";
+import { captureStyledCommand, draftFromScreen, suggestionFromScreen, SUGGESTION_MAX } from "../../src/server/tmux";
 import { suggestionRoute } from "../../src/server/routes/session-actions";
 import type { Ctx } from "../../src/server/http";
 import { suggestionWanted } from "../../web/hooks/useSuggestion";
@@ -20,6 +20,27 @@ describe("suggestion screen", () => {
   test("fails closed for drafts, dialogs, incomplete boxes and invalid suggestions", () => {
     for (const value of [screen(""), screen("draft"), screen(`draft${e}[2m ghost`), `❯ 1. Yes\n${rule}`, `${rule}\n❯ ${e}[2mghost`, screen(`${e}[2m${"x".repeat(SUGGESTION_MAX + 1)}`), screen(`${e}[2mghost${e}[22mdraft`), ""]) expect(suggestionFromScreen(value)).toBeUndefined();
   });
+});
+
+test("named borders and drafts in the input box", () => {
+  const named = `${"─".repeat(12)} session name ───`;
+  const box = (text: string, bottom = rule) => `${named}\n${e}[39m❯ ${text}\n${bottom}`;
+  expect(suggestionFromScreen(box(`${e}[2mghost${e}[0m`))).toBe("ghost");
+  expect(suggestionFromScreen(box("draft"))).toBeUndefined();
+  expect(draftFromScreen(box("draft"))).toBe(true);
+  expect(draftFromScreen(box(""))).toBe(false);
+  expect(draftFromScreen(box(`${e}[2mghost`))).toBe(false);
+  expect(draftFromScreen(box("draft", "second line"))).toBe(true);
+  expect(draftFromScreen(`❯ /rename x\n${box("")}`)).toBe(false);
+  expect(draftFromScreen("❯ 1. Yes")).toBe(false);
+  expect(draftFromScreen(box(`${e}[?25h`))).toBe(true);
+});
+
+test("extended color arguments are not dim style changes", () => {
+  expect(draftFromScreen(screen(`${e}[38;2;1;22;3mtyped`))).toBe(true);
+  expect(draftFromScreen(screen(`${e}[38;5;2mtyped`))).toBe(true);
+  expect(draftFromScreen(screen(`${e}[38;2;1munknown`))).toBe(true);
+  expect(suggestionFromScreen(screen(`${e}[2;38;2;1;22;3mghost`))).toBe("ghost");
 });
 
 test("suggestions are wanted only for enabled waiting sessions", () => {

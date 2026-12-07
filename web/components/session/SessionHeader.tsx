@@ -14,6 +14,7 @@ import { StatusBadge } from "../StatusBadge";
 import { Badge } from "../ui/badge";
 import { Button, buttonVariants } from "../ui/button";
 import { ErrorText } from "../ui/error-text";
+import { SessionName } from "./SessionName";
 
 export interface ResumeState {
   busy: boolean;
@@ -114,7 +115,6 @@ export function SessionHeader(p: Props) {
   const asked = storyTitle(s);
   const mode = permissionModeBadge(s.permissionMode);
   const where = [s.gitBranch ?? "no branch", folderNote(s)].filter(Boolean).join(" · ");
-  const Heading = p.layout === "page" ? "h1" : "h2";
   return (
     <div className={cn("flex shrink-0 flex-col gap-3", p.layout === "modal" ? "border-b px-6 py-4" : "pb-2")} data-session-header>
       {/* Wraps when narrow (at 320px everything stays in view); the modal's Close keeps the top-right corner. */}
@@ -143,14 +143,7 @@ export function SessionHeader(p: Props) {
             {project}
           </p>
         ) : null}
-        <Heading
-          id={p.layout === "page" ? "session-page-title" : "panel-title"}
-          tabIndex={p.layout === "page" ? -1 : undefined}
-          className={cn("leading-tight font-semibold text-balance break-words focus-visible:outline-none", p.layout === "page" ? "text-2xl tracking-tight" : "text-xl")}
-          data-page-heading={p.layout === "page" ? true : undefined}
-        >
-          {asked}
-        </Heading>
+        <SessionName session={s} layout={p.layout} canRename={s.status !== "ended" && !!s.tmuxPane} disabled={s.status === "needs_approval"} />
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
         <span className="inline-flex min-w-0 items-center gap-1.5">

@@ -223,37 +223,60 @@ export const captureStyledCommand = (sock: string, pane: string): string[] => ["
 /** Maximum length of a suggested message. */
 export const SUGGESTION_MAX = 300;
 
-/** Extracts only dim ghost text inside Claude's bordered input box. */
-export function suggestionFromScreen(screen: string): string | undefined {
+/** Finds the current input box, including the named border Claude draws above it. */
+function inputBox(screen: string): { rest: string; bottom: boolean } | undefined {
   const lines = screen.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "").split("\n").slice(-20);
-  const sgr = /\x1b\[([0-9;]*)m/g;
-  const plain = (line: string) => line.replace(sgr, "");
-  const rule = (line: string) => /^─{10,}$/.test(plain(line).trim());
-  for (let i = lines.length - 2; i > 0; i--) {
+  const plain = (line: string) => line.replace(/\x1b\[[0-9;]*m/g, "");
+  const rule = (line: string) => /^─{10,}(?: .+ ─+)?$/.test(plain(line).trim());
+  for (let i = lines.length - 1; i > 0; i--) {
     const line = lines[i]!;
-    if (!/^❯[ \u00a0]/.test(plain(line)) || !rule(lines[i - 1]!) || !rule(lines[i + 1]!)) continue;
+    if (!/^❯[ \u00a0]/.test(plain(line)) || !rule(lines[i - 1]!)) continue;
     const prompt = /^(?:\x1b\[[0-9;]*m)*❯[ \u00a0]/.exec(line);
-    if (!prompt) return undefined;
-    const rest = line.slice(prompt[0].length);
-    let dim = false;
-    let text = "";
-    for (let pos = 0; pos < rest.length;) {
-      if (rest[pos] === "\x1b") {
-        const code = /^\x1b\[([0-9;]*)m/.exec(rest.slice(pos));
-        if (!code) return undefined;
-        for (const param of code[1]!.split(";")) {
-          if (param === "2") dim = true;
-          else if (param === "" || param === "0" || param === "22") dim = false;
-        }
-        pos += code[0].length;
-      } else {
-        const char = rest[pos++]!;
-        if (!dim && !/\s/.test(char)) return undefined;
-        if (dim) text += char;
-      }
-    }
-    text = text.replace(/\s+/g, " ").trim();
-    return text && text.length <= SUGGESTION_MAX ? text : undefined;
+    return { rest: prompt ? line.slice(prompt[0].length) : "\x1b", bottom: i + 1 < lines.length && rule(lines[i + 1]!) };
   }
   return undefined;
+}
+
+/** Returns the dim text and whether any non-dim text or unrecognised escape appeared. */
+function inputText(rest: string): { text: string; draft: boolean } {
+  let dim = false;
+  let text = "";
+  for (let pos = 0; pos < rest.length;) {
+    if (rest[pos] === "\x1b") {
+      const code = /^\x1b\[([0-9;]*)m/.exec(rest.slice(pos));
+      if (!code) return { text, draft: true };
+      const params = code[1]!.split(";");
+      for (let i = 0; i < params.length; i++) {
+        const param = params[i];
+        // Extended color arguments can themselves contain 2 or 22; they aren't style changes.
+        if (param === "38" || param === "48" || param === "58") {
+          const count = params[i + 1] === "2" ? 4 : params[i + 1] === "5" ? 2 : 0;
+          if (!count || i + count >= params.length || params.slice(i + 2, i + count + 1).some((p) => !/^\d+$/.test(p))) return { text, draft: true };
+          i += count;
+        } else if (param === "2") dim = true;
+        else if (param === "" || param === "0" || param === "22") dim = false;
+      }
+      pos += code[0].length;
+    } else {
+      const char = rest[pos++]!;
+      if (!dim && !/\s/.test(char)) return { text, draft: true };
+      if (dim) text += char;
+    }
+  }
+  return { text, draft: false };
+}
+
+/** Extracts only dim ghost text inside Claude's bordered input box. */
+export function suggestionFromScreen(screen: string): string | undefined {
+  const box = inputBox(screen);
+  if (!box?.bottom) return undefined;
+  const { text, draft } = inputText(box.rest);
+  const suggestion = text.replace(/\s+/g, " ").trim();
+  return !draft && suggestion && suggestion.length <= SUGGESTION_MAX ? suggestion : undefined;
+}
+
+/** Refuses to type over an unsent draft or unrecognised terminal styling. */
+export function draftFromScreen(screen: string): boolean {
+  const box = inputBox(screen);
+  return box ? inputText(box.rest).draft : false;
 }

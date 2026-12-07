@@ -25,6 +25,7 @@
     "e2e:groups": "bun scripts/e2e-groups.ts",
     "e2e:session-view": "bun scripts/e2e-session-view.ts",
     "e2e:composer": "bun scripts/e2e-composer.ts",
+    "e2e:rename": "bun scripts/e2e-rename.ts",
     "e2e:copy-code": "bun scripts/e2e-copy-code.ts",
     "demo:artifacts": "bun scripts/demo-artifacts.ts",
     "e2e:questions": "bun scripts/e2e-questions.ts",
