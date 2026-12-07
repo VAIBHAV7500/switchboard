@@ -17,8 +17,10 @@ export interface CounterState {
  */
 export function costDelta(prev: CounterState | undefined, cost: number, ts: string, sessionId: string): { delta: number; stale: boolean } {
   if (prev && ts < prev.lastTs) return { delta: 0, stale: true };
-  // The total may predate SwitchBoard; claude --resume and in-process /resume restore session totals.
-  // No API spend falls between the two samples of a session switch, so the new total is a baseline.
+  // First samples and session switches are baselines: totals may predate Switchboard, and claude --resume / in-process /resume restore them.
+  // This assumes a sample before spend (statusline renders at startup and every message change); otherwise the first turn goes uncounted.
+  // Real spool data agreed: every startup's first sample was $0 and no turn-end sample was missed.
+  // scripts/e2e-phase3.ts checks this at startup and after /clear.
   if (!prev || prev.sessionId !== sessionId) return { delta: 0, stale: false };
   return { delta: cost >= prev.lastCost ? cost - prev.lastCost : cost, stale: false };
 }

@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { writeSettings } from "../spike/gen-settings";
 import { eventsFor, killAll, OK_PROMPT, paneText, SCRIPTS_DIR, startClaude, submitPrompt, waitFor } from "../spike/harness";
 import { statusLineCommand } from "../src/cli/install";
+import { isIsoTimestamp } from "../src/core/time";
 import type { SessionState, UsageSummary } from "../src/core/types";
 import { costDelta, formatCost } from "../src/core/usage";
 import { issueLoginTicket } from "../src/cli/open";
@@ -45,7 +46,7 @@ async function until<T>(fn: () => T | undefined | false | Promise<T | undefined 
 
 interface StatusLine {
   ts: string;
-  pid: number;
+  pid?: number;
   kind?: string;
   payload: { session_id?: string; cost?: { total_cost_usd?: number } };
 }
@@ -61,10 +62,13 @@ function statusSamples(spoolDir: string): StatusLine[] {
       }
     }
   }
-  return out.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+  return out;
 }
 
-/** Independent recomputation of total spend from the raw samples: per process, sum of counter steps within a session. */
+/**
+ * Recomputes spend from raw samples using the server's rules. Since it reuses costDelta, this checks
+ * wiring and double counting end to end; costDelta's own rules are covered by unit tests.
+ */
 function expectedSpend(samples: StatusLine[]): number {
   const counters = new Map<number, { sessionId: string; lastCost: number; lastTs: string }>();
   const sessionTs = new Map<string, string>();
@@ -72,7 +76,7 @@ function expectedSpend(samples: StatusLine[]): number {
   for (const s of samples) {
     const cost = s.payload.cost?.total_cost_usd;
     const sessionId = s.payload.session_id;
-    if (!sessionId || s.pid <= 1) continue;
+    if (!sessionId || s.pid === undefined || s.pid <= 1 || !isIsoTimestamp(s.ts)) continue;
     const lastTs = sessionTs.get(sessionId);
     if (lastTs !== undefined && s.ts < lastTs) continue;
     if (typeof cost !== "number" || !Number.isFinite(cost) || cost < 0) {
