@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { SESSION_NAME_MAX } from "../../src/core/story";
 import { MAX_ATTACHMENT_BYTES } from "../../src/server/attachments";
 import { createStore, migrate, openDb, type Store } from "../../src/server/db";
 import { createServer, MAX_BODY_BYTES, MAX_TERMINALS, type AppServer, type HttpDeps } from "../../src/server/http";
@@ -758,9 +759,81 @@ describe("POST /api/sessions/:id/mode {mode}: switch the permission mode", () =>
   });
 });
 
+describe("POST /api/sessions/:id/rename {name}", () => {
+  const post = (id: string, body: unknown) => fetch(`${base()}/api/sessions/${id}/rename`, { method: "POST", headers: headers({ "Content-Type": "application/json" }), body: JSON.stringify(body) });
+  let calls: string[][];
+  let path: string;
+  let pasted: string;
+  let save: boolean;
+  let draft: boolean;
+  let fail: boolean;
+  const run: TmuxRun = (args, input) => {
+    if (args.includes("display-message")) return { code: 0, stdout: "0", stderr: "" };
+    if (args.includes("capture-pane")) return { code: 0, stdout: draft && args.includes("-e") ? `${"─".repeat(20)}\n❯ draft\n${"─".repeat(20)}` : "", stderr: "" };
+    calls.push(input === undefined ? args : [...args, input]);
+    if (input !== undefined) pasted = input;
+    if (fail && args.includes("paste-buffer")) return { code: 1, stdout: "", stderr: "no buffer" };
+    if (save && args.includes("Enter")) appendFileSync(path, `${JSON.stringify({ type: "custom-title", customTitle: pasted.slice(8), sessionId: "live" })}\n`);
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  beforeEach(() => {
+    calls = [];
+    pasted = "";
+    save = true;
+    draft = false;
+    fail = false;
+    path = join(tmp(), "rename.jsonl");
+    writeFileSync(path, "");
+    store.putSession(session({ sessionId: "live", status: "working", tmuxSocket: sockPath, tmuxPane: "%3", transcriptPath: path }));
+    server.stop(true);
+    start({ terminal: { run, open: fakeOpen, env: {} }, renameWaitMs: 20 });
+  });
+  test("pastes the normalized name, presses Enter and reads it back", async () => {
+    const res = await post("live", { name: "  hello\n \u0007world  " });
+    expect(res.status).toBe(200);
+    expect((await res.json() as { session: { customTitle: string } }).session.customTitle).toBe("hello world");
+    expect(store.getSession("live")?.customTitle).toBe("hello world");
+    expect(calls.map((c) => c[2])).toEqual(["load-buffer", "paste-buffer", "send-keys"]);
+    expect(calls[0]?.at(-1)).toBe("/rename hello world");
+    expect(calls[1]).toContain("-p");
+    expect(calls[2]?.slice(-3)).toEqual(["-t", "%3", "Enter"]);
+  });
+  test("rejects invalid names and unreachable sessions", async () => {
+    for (const [body, status] of [[{}, 400], [{ name: 5 }, 400], [{ name: " \n\u0007" }, 400], [{ name: "x".repeat(SESSION_NAME_MAX + 1) }, 413]] as const) expect((await post("live", body)).status).toBe(status);
+    for (const [id, status] of [["nope", 404], [SESSION_ID, 409], ["plain", 409], ["badpane", 400], ["nosock", 409]] as const) expect((await post(id, { name: "hello" })).status).toBe(status);
+    expect(calls).toEqual([]);
+  });
+  test("refuses drafts and stops on tmux failure", async () => {
+    draft = true;
+    const res = await post("live", { name: "hello" });
+    expect(res.status).toBe(409);
+    expect((await res.json() as { error: string }).error).toContain("unsent text");
+    expect(calls).toEqual([]);
+    draft = false; fail = true;
+    expect((await post("live", { name: "hello" })).status).toBe(502);
+    expect(calls.some((c) => c.includes("Enter"))).toBe(false);
+  });
+  test("returns pending if Claude does not save and skips an unchanged name", async () => {
+    save = false;
+    const res = await post("live", { name: "hello" });
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ pending: true });
+    calls = [];
+    store.putSession({ ...store.getSession("live")!, customTitle: "hello" });
+    expect((await post("live", { name: "hello" })).status).toBe(200);
+    expect(calls).toEqual([]);
+  });
+  test("needs sign-in and terminal support", async () => {
+    expect((await fetch(`${base()}/api/sessions/live/rename`, { method: "POST", headers: { Origin: base(), "Content-Type": "application/json" }, body: '{"name":"hello"}' })).status).toBe(401);
+    server.stop(true);
+    start({ terminal: undefined });
+    expect((await post("live", { name: "hello" })).status).toBe(501);
+  });
+});
+
 describe("typing safety", () => {
   const post = (route: string, body: unknown) => fetch(`${base()}/api/sessions/live/${route}`, { method: "POST", headers: headers({ "Content-Type": "application/json" }), body: JSON.stringify(body) });
-  test.each(["approval", "copy", "dialog"])("blocks %s for input and mode", async (reason) => {
+  test.each(["approval", "copy", "dialog"])("blocks %s for input, mode and rename", async (reason) => {
     if (reason === "approval") store.putSession(session({ sessionId: "live", status: "needs_approval", tmuxSocket: sockPath, tmuxPane: "%3" }));
     const typed: string[][] = [];
     const run: TmuxRun = (args) => {
@@ -773,6 +846,7 @@ describe("typing safety", () => {
     start({ terminal: { run, open: fakeOpen, env: {} } });
     expect((await post("input", { text: "hello" })).status).toBe(409);
     expect((await post("mode", { mode: "plan" })).status).toBe(409);
+    expect((await post("rename", { name: "hello" })).status).toBe(409);
     expect(typed).toEqual([]);
   });
   test("a second concurrent mode change is refused", async () => {

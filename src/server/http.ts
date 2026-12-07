@@ -26,7 +26,7 @@ import { serveUi } from "./ui";
 import { API_HEADERS, json, methodNotAllowed, notFound, readJson, safeDecode } from "./routes/shared";
 export { MAX_BODY_BYTES } from "./routes/shared";
 import { groupsRoute, sessionGroupRoute } from "./routes/groups";
-import { attachmentRoute, closeRoute, inputRoute, sessionTarget, setModeRoute, suggestionRoute } from "./routes/session-actions";
+import { attachmentRoute, closeRoute, inputRoute, renameRoute, sessionTarget, setModeRoute, suggestionRoute } from "./routes/session-actions";
 export { MODE_REDRAW_MS, PERMISSION_MODES } from "./routes/session-actions";
 
 export interface TerminalDeps {
@@ -55,6 +55,8 @@ export interface HttpDeps {
   terminal?: TerminalDeps;
   /** Wait between Shift+Tab and reading the footer back; tests set 0. */
   modeRedrawMs?: number;
+  /** How long rename waits for Claude to save the name (tests shorten it). */
+  renameWaitMs?: number;
   /** Open terminals; pass one in to close them all on shutdown. */
   terminals?: Set<TerminalHandle>;
   log?: (message: string) => void;
@@ -369,6 +371,7 @@ const API_ROUTES: readonly ApiRoute[] = [
   ["POST", /^\/api\/sessions\/([^/]+)\/input$/, (req, _url, ctx, match) => withId(match, (id) => inputRoute(req, ctx, id))],
   ["POST", /^\/api\/sessions\/([^/]+)\/attachments$/, (req, url, ctx, match) => withId(match, (id) => attachmentRoute(req, url, ctx, id))],
   ["POST", /^\/api\/sessions\/([^/]+)\/mode$/, (req, _url, ctx, match) => withId(match, (id) => setModeRoute(req, ctx, id))],
+  ["POST", /^\/api\/sessions\/([^/]+)\/rename$/, (req, _url, ctx, match) => withId(match, (id) => renameRoute(req, ctx, id))],
   ["POST", /^\/api\/sessions\/([^/]+)\/group$/, (req, _url, ctx, match) => withId(match, (id) => sessionGroupRoute(req, ctx, id))],
   ["POST", /^\/api\/sessions\/([^/]+)\/resume$/, (_req, _url, ctx, match) => withId(match, (id) => resumeRoute(ctx, id))],
   ["GET", /^\/api\/sessions$/, (_req, url, ctx) => sessionsRoute(url, ctx.deps.store)],

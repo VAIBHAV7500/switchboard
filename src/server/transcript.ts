@@ -5,6 +5,7 @@
  */
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
 import { join } from "node:path";
+import { SESSION_NAME_MAX } from "../core/story";
 import { getPath, isRecord, str } from "../core/json";
 import { notificationEnds } from "../core/background";
 import { clip, oneLine } from "../core/text";
@@ -14,7 +15,7 @@ import { plainText } from "../core/presentation";
 /** One read never takes more than this; a first read of a big transcript starts this far from the end. */
 export const TRANSCRIPT_READ_MAX = 256 * 1024;
 export const NARRATION_MAX = 200;
-export const TITLE_MAX = 200;
+export const TITLE_MAX = SESSION_NAME_MAX;
 
 export interface TranscriptScan {
   offset: number;

@@ -243,6 +243,11 @@ export function closeSession(sessionId: string, fetchImpl: Fetch = fetch): Promi
   return postJson(`/api/sessions/${encodeURIComponent(sessionId)}/close`, undefined, fetchImpl);
 }
 
+/** Renames a session: the server types /rename into it. `pending`: sent, but Claude hasn't saved the name yet. */
+export function renameSession(sessionId: string, name: string, fetchImpl: Fetch = fetch): Promise<{ session?: SessionState; pending?: true }> {
+  return postJson(`/api/sessions/${encodeURIComponent(sessionId)}/rename`, { name }, fetchImpl);
+}
+
 /**
  * Types a message into the session's prompt and presses Enter, as if written in its terminal. `attachments` are
  * paths `uploadAttachment` answered: images go in as Claude's own [Image #N], other files as `@` mentions.
