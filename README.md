@@ -123,7 +123,7 @@ Away from your desk, AFK mode messages you on Slack or Telegram whenever a sessi
 ### Terminal in the dashboard
 Any session running in tmux can be opened as a live terminal in its Terminal section (in the modal, or full height on its page). Type into it from the browser and from your own terminal at the same time.
 - **Open terminal** attaches to that session's tmux pane.
-  - Your own terminal isn't resized and its active pane doesn't change: each browser tab gets its own grouped tmux session (`sbweb-…`, `ignore-size,active-pane`).
+  - Each browser tab gets its own grouped tmux session (`sbweb-…`), so your own terminal's active pane doesn't change. The window takes the size of whichever terminal you used last (tmux's `window-size latest`), so the browser fills its area while you use it and your own terminal snaps back when you type there.
   - Closing the panel or the tab removes it.
 - **Keys:** while the terminal has focus, every key goes to Claude, including Esc (interrupt) and Tab. **Ctrl+]** moves focus out of the terminal; Esc then closes the panel.
 - **New session** (header) or `sb new` starts `claude` in tmux on your default tmux server, so `tmux ls` and `tmux attach -t '=sb-<name>'` work as usual.

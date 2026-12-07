@@ -17,7 +17,7 @@ import { authenticate, newSession, offersAppProtocol, redeemTicket, safeEqual, s
 import type { Store } from "./db";
 import { LaunchError, randomSessionName, resumeArgs, resumeName, type LaunchErrorCode, type LaunchRequest, type LaunchResult } from "./launcher";
 import type { OpenTerminal, TerminalHandle } from "./terminal";
-import { attachArgs, checkSocket, clampSize, isPaneId, nativeGrid, paneLocation, webSessionName, type GridSize, type TmuxRun } from "./tmux";
+import { attachArgs, checkSocket, clampSize, isPaneId, paneLocation, webSessionName, type TmuxRun } from "./tmux";
 import { detectArtifacts } from "./detect-artifacts";
 import { PickerBusyError, type FolderPicker } from "./folder-picker";
 import { sessionSkills } from "./skills";
@@ -35,8 +35,6 @@ export interface TerminalDeps {
   env: Record<string, string>;
   /** Owner the tmux socket must have; defaults to the current user. */
   uid?: number;
-  /** How often an open terminal re-checks whether a native client sets the window size (ms). */
-  sizeSyncMs?: number;
 }
 
 export interface HttpDeps {
@@ -94,11 +92,6 @@ export interface TermTarget {
   pane: string;
   label: string;
 }
-/**
- * `cols`/`rows` are what the browser asked for; `applied` is the PTY's size. While a native client
- * views the window (`mirror`), the PTY takes that client's grid instead, and the browser is told to
- * draw that grid ({type: "size", cols, rows, mirror}) rather than fill its own.
- */
 type TermData = {
   kind: "term";
   credential: Credential;
@@ -106,10 +99,6 @@ type TermData = {
   cols: number;
   rows: number;
   handle?: TerminalHandle;
-  windowId?: string;
-  applied?: GridSize;
-  mirror?: boolean;
-  sync?: ReturnType<typeof setInterval>;
 };
 export type WsData = { kind: "stream"; credential: Credential } | TermData;
 
@@ -135,7 +124,6 @@ const contexts = new WeakMap<object, Ctx>();
 export const MAX_TERMINALS = 8;
 const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
 const LAUNCHES_KEPT = 32;
-const SIZE_SYNC_MS = 1500;
 const TERMINAL_RE = /^\/api\/(sessions|launches)\/([^/]+)\/terminal$/;
 const APPROVAL_RE = /^\/api\/approvals\/([0-9a-f]{16})$/;
 const INTEGRATION_RE = /^\/api\/integrations\/([a-z]+)(?:\/(disconnect|test|check))?$/;
@@ -471,30 +459,23 @@ function startTerminal(ws: ServerWebSocket<WsData>, data: TermData, ctx: Ctx): v
   } catch {
     return closeQuietly(ws, 1011, "tmux pane not found");
   }
-  data.windowId = location.windowId;
-  const native = nativeGrid(t.run, sock, location.windowId);
-  const size = native ?? { cols: data.cols, rows: data.rows };
+  const web = webSessionName();
   try {
     const handle = t.open({
-      argv: ["tmux", ...attachArgs({ sock, pane, web: webSessionName(), ...location })],
+      argv: ["tmux", ...attachArgs({ sock, pane, web, ...location })],
       env: t.env,
-      cols: size.cols,
-      rows: size.rows,
+      cols: data.cols,
+      rows: data.rows,
       onData: (bytes) => {
         if (ws.send(bytes) === -1 && ws.getBufferedAmount() > MAX_BUFFERED_BYTES) closeQuietly(ws, 1013, "client too slow");
       },
       onExit: (code) => {
-        clearInterval(data.sync);
         ctx.terminals.delete(handle);
         ctx.deps.log?.(`sb: terminal closed for ${label} (tmux exit ${code})`);
         closeQuietly(ws, 1000, `terminal ended (tmux exit ${code})`);
       },
     });
     data.handle = handle;
-    data.applied = size;
-    data.mirror = !!native;
-    if (native) sendSize(ws, size, true);
-    data.sync = setInterval(() => syncSize(ws, data, t), t.sizeSyncMs ?? SIZE_SYNC_MS);
     ctx.terminals.add(handle);
     ctx.deps.log?.(`sb: terminal opened for ${label} (${pane})`);
   } catch (e) {
@@ -503,25 +484,8 @@ function startTerminal(ws: ServerWebSocket<WsData>, data: TermData, ctx: Ctx): v
   }
 }
 
-function sendSize(ws: ServerWebSocket<WsData>, size: GridSize, mirror: boolean): void {
-  ws.send(JSON.stringify({ type: "size", cols: size.cols, rows: size.rows, mirror }));
-}
-
-/** Native client viewing the window → mirror its grid; otherwise the browser's own size drives the window. */
-function syncSize(ws: ServerWebSocket<WsData>, data: TermData, t: TerminalDeps): void {
-  if (!data.handle || !data.windowId) return;
-  const native = nativeGrid(t.run, data.target.sock, data.windowId);
-  const next = native ?? { cols: data.cols, rows: data.rows };
-  const mirror = !!native;
-  const resized = next.cols !== data.applied?.cols || next.rows !== data.applied?.rows;
-  if (resized) data.handle.resize(next.cols, next.rows);
-  if ((resized && mirror) || mirror !== data.mirror) sendSize(ws, next, mirror);
-  data.applied = next;
-  data.mirror = mirror;
-}
-
 /** Binary frames are keystrokes; text frames are JSON control messages ({type: "resize", cols, rows}). */
-function terminalInput(ws: ServerWebSocket<WsData>, data: TermData, message: string | Uint8Array, ctx: Ctx): void {
+function terminalInput(data: TermData, message: string | Uint8Array): void {
   const handle = data.handle;
   if (!handle) return;
   if (typeof message !== "string") return handle.write(message);
@@ -531,14 +495,13 @@ function terminalInput(ws: ServerWebSocket<WsData>, data: TermData, message: str
   } catch {
     return;
   }
-  if (!isRecord(control) || control.type !== "resize" || !ctx.deps.terminal) return;
+  if (!isRecord(control) || control.type !== "resize") return;
   data.cols = clampSize(control.cols, data.cols);
   data.rows = clampSize(control.rows, data.rows);
-  syncSize(ws, data, ctx.deps.terminal);
+  handle.resize(data.cols, data.rows);
 }
 
 function stopTerminal(data: TermData, ctx: Ctx): void {
-  clearInterval(data.sync);
   if (!data.handle) return;
   data.handle.close();
   ctx.terminals.delete(data.handle);
@@ -589,7 +552,7 @@ export function createServer(deps: HttpDeps) {
         else startTerminal(ws, ws.data, ctx);
       },
       message(ws, message) {
-        if (ws.data.kind === "term") terminalInput(ws, ws.data, message, ctx);
+        if (ws.data.kind === "term") terminalInput(ws.data, message);
       },
       close(ws) {
         ctx.sockets.delete(ws);
