@@ -58,6 +58,32 @@ describe("sweep", () => {
     expect(store.getCounter(7)).toBeDefined();
   });
 
+  test("a stalled ingest never drops a counter early", () => {
+    const db = openDb(join(tmp(), "switchboard.db"));
+    migrate(db);
+    const store = createStore(db);
+    const p: ProcessProbe = { alive: (pid) => pid === 8, startTime: () => undefined };
+    const later = new Date(Date.parse(NOW) + 60 * 60 * 1000).toISOString();
+    store.putCounter(6, { sessionId: "dead", lastCost: 1, lastTs: at(-2) });
+    sweep(store, p, later);
+    expect(store.getCounter(6)).toBeDefined();
+    store.putCounter(8, { sessionId: "live", lastCost: 2, lastTs: NOW });
+    sweep(store, p, later);
+    expect(store.getCounter(6)).toBeUndefined();
+    expect(store.getCounter(8)).toBeDefined();
+  });
+
+  test("legacy pid-1 counters are dropped even though pid 1 looks alive", () => {
+    const db = openDb(join(tmp(), "switchboard.db"));
+    migrate(db);
+    const store = createStore(db);
+    store.putCounter(1, { sessionId: "legacy", lastCost: 1, lastTs: at(-2) });
+    store.putCounter(8, { sessionId: "live", lastCost: 2, lastTs: NOW });
+    sweep(store, probe(true), NOW);
+    expect(store.getCounter(1)).toBeUndefined();
+    expect(store.getCounter(8)).toBeDefined();
+  });
+
   test("persists changes and returns only the changed session ids", () => {
     const db = openDb(join(tmp(), "switchboard.db"));
     migrate(db);

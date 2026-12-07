@@ -67,14 +67,22 @@ function statusSamples(spoolDir: string): StatusLine[] {
 /** Independent recomputation of total spend from the raw samples: per process, sum of counter steps within a session. */
 function expectedSpend(samples: StatusLine[]): number {
   const counters = new Map<number, { sessionId: string; lastCost: number; lastTs: string }>();
+  const sessionTs = new Map<string, string>();
   let total = 0;
   for (const s of samples) {
     const cost = s.payload.cost?.total_cost_usd;
     const sessionId = s.payload.session_id;
-    if (typeof cost !== "number" || !sessionId || s.pid <= 1) continue;
+    if (!sessionId || s.pid <= 1) continue;
+    const lastTs = sessionTs.get(sessionId);
+    if (lastTs !== undefined && s.ts < lastTs) continue;
+    if (typeof cost !== "number" || !Number.isFinite(cost) || cost < 0) {
+      sessionTs.set(sessionId, s.ts);
+      continue;
+    }
     const { delta, stale } = costDelta(counters.get(s.pid), cost, s.ts, sessionId);
     if (stale) continue;
     total += delta;
+    sessionTs.set(sessionId, s.ts);
     counters.set(s.pid, { sessionId, lastCost: cost, lastTs: s.ts });
   }
   return total;
@@ -108,6 +116,8 @@ async function main(): Promise<number> {
     await waitForValue<boolean>(cdp, `document.querySelector('[data-connection]')?.dataset.connection === 'live'`, 10_000);
 
     const s = await startClaude({ id: "p3-cost", runDir, settingsFile, pluginDir: PLUGIN_DIR, env: { SWITCHBOARD_HOME: appHome } });
+    const starting = await until(async () => (await sessions()).find((x) => x.usage !== undefined), 20_000);
+    record("a starting sample lands before any spend, and books nothing", starting?.usage !== undefined && starting.usage.costUsd === 0, starting?.usage ? `cost ${starting.usage.costUsd}` : "no usage");
     await submitPrompt(s, OK_PROMPT);
     await waitFor(() => eventsFor(s).find((e) => e.event === "Stop"), { timeoutMs: 60_000 });
     const first = await until(async () => (await sessions()).find((x) => (x.usage?.costUsd ?? 0) > 0), 20_000);
@@ -136,6 +146,8 @@ async function main(): Promise<number> {
     await submitPrompt(s, "/clear");
     const cleared = await until(() => eventsFor(s).find((e) => e.event === "SessionStart" && (e.payload as { source?: string }).source === "clear"), 20_000);
     const b = (cleared?.payload as { session_id?: string } | undefined)?.session_id;
+    const clearedStarting = b ? await until(async () => (await sessions()).find((x) => x.sessionId === b && x.usage !== undefined), 20_000) : undefined;
+    record("after /clear a starting sample lands for the new session before its first prompt", clearedStarting?.usage !== undefined && clearedStarting.usage.costUsd === 0, clearedStarting?.usage ? `cost ${clearedStarting.usage.costUsd}` : "no usage");
     await submitPrompt(s, OK_PROMPT);
     await until(() => eventsFor(s).filter((e) => e.event === "Stop").length >= 2, 60_000);
     const second = b ? await until(async () => (await sessions()).find((x) => x.sessionId === b && (x.usage?.costUsd ?? 0) > 0), 20_000) : undefined;

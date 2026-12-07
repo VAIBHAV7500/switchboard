@@ -45,6 +45,7 @@ export interface Store {
   transitionsSince(sinceIso: string): Transition[];
   getCounter(pid: number): CostCounter | undefined;
   putCounter(pid: number, counter: CostCounter): void;
+  latestCounterTs(): string | undefined;
   idleCounterPids(beforeIso: string): number[];
   deleteCounter(pid: number): void;
   addDailyCost(day: string, sessionId: string, deltaUsd: number): void;
@@ -322,6 +323,7 @@ export function createStore(db: Database): Store {
     transitionsSince: db.query<Transition, { since: string }>(
       "SELECT session_id AS sessionId, from_status AS \"from\", to_status AS \"to\", ts FROM transitions WHERE ts >= $since ORDER BY ts, id",
     ),
+    latestCounterTs: db.query<{ ts: string | null }, []>("SELECT MAX(last_ts) AS ts FROM cost_counters"),
     idleCounterPids: db.query<{ pid: number }, { before: string }>("SELECT pid FROM cost_counters WHERE last_ts < $before"),
     deleteCounter: db.query("DELETE FROM cost_counters WHERE pid = $pid"),
     getCounter: db.query<CostCounter, { pid: number }>("SELECT session_id AS sessionId, last_cost AS lastCost, last_ts AS lastTs FROM cost_counters WHERE pid = $pid"),
@@ -448,6 +450,7 @@ export function createStore(db: Database): Store {
     putCounter: (pid, c) => {
       q.putCounter.run({ pid, sessionId: c.sessionId, lastCost: c.lastCost, lastTs: c.lastTs });
     },
+    latestCounterTs: () => q.latestCounterTs.get()?.ts ?? undefined,
     idleCounterPids: (before) => q.idleCounterPids.all({ before }).map((r) => r.pid),
     deleteCounter: (pid) => {
       q.deleteCounter.run({ pid });
