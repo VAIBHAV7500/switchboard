@@ -1,4 +1,5 @@
 import { FitAddon } from "@xterm/addon-fit";
+import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import { Maximize2, Minimize2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -16,6 +17,8 @@ interface Props {
 
 const FONT = 'ui-monospace, SFMono-Regular, Menlo, Monaco, "Cascadia Mono", monospace';
 export const BASE_FONT = 13;
+/** Lines kept above the viewport. 1000 (xterm's default) fills fast in a long Claude session; 10k keeps more history scrollable without a meaningful memory cost on the GPU renderer. */
+const SCROLLBACK = 10_000;
 /** Browsers hide HTTP refusals of a WebSocket upgrade (409, 429, 404) behind code 1006. */
 export function closeReason(code: number, reason: string, opened = true): string {
   if (reason) return reason;
@@ -100,10 +103,22 @@ export function TerminalView({ target, label }: Props) {
     const panel = el.closest("[data-panel], [data-session-page]");
     setStatus({ state: "connecting" });
     const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-    const term = new Terminal({ fontFamily: FONT, fontSize: BASE_FONT, cursorBlink: !reduceMotion });
+    const term = new Terminal({ fontFamily: FONT, fontSize: BASE_FONT, cursorBlink: !reduceMotion, scrollback: SCROLLBACK });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(el);
+    // GPU renderer: the DOM renderer reflows every cell on scroll, which lags in a long session. Dispose on
+    // context loss (OOM/sleep) → xterm falls back to the DOM renderer, so the terminal keeps working.
+    try {
+      const webgl = new WebglAddon();
+      webgl.onContextLoss(() => webgl.dispose());
+      term.loadAddon(webgl);
+    } catch {
+      // No WebGL2 (hardware acceleration off, or the GPU is blocklisted) → stay on xterm's DOM renderer,
+      // which reflows cells on scroll and lags in a long session. Warn so this is diagnosable: the fix is
+      // to enable hardware acceleration in the browser (chrome://gpu should show WebGL2 as hardware accelerated).
+      console.warn("Switchboard terminal: WebGL2 unavailable, using the slower DOM renderer. Enable hardware acceleration in your browser for smooth scrolling.");
+    }
     term.textarea?.setAttribute("aria-describedby", hintId);
     fit.fit();
     let opened = false;
