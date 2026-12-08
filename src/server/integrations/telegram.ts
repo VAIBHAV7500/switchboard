@@ -47,7 +47,7 @@ export function telegramApi(token: string, deps: HttpDeps = {}): TelegramApi {
 export type TelegramEvent =
   /** `/start <code>`, sent by the pairing link. */
   | { kind: "start"; code: string; chatId: number; userId: number; isPrivate: boolean }
-  | { kind: "text"; text: string; chatId: number; userId: number; isPrivate: boolean; replyTo?: number }
+  | { kind: "text"; text: string; chatId: number; userId: number; isPrivate: boolean; replyTo?: number; sentAt?: number }
   | { kind: "press"; queryId: string; data: string; chatId: number; userId: number; messageId: number };
 
 const START_RE = /^\/start(?:@\w+)?\s+([A-Za-z0-9_-]{1,64})$/;
@@ -63,7 +63,7 @@ export function parseUpdate(update: unknown): TelegramEvent | undefined {
     if (!num(userId) || !num(chatId)) return undefined;
     if (code) return { kind: "start", code, chatId, userId, isPrivate: type === "private" };
     const replyTo = isRecord(message.reply_to_message) && num(message.reply_to_message.message_id) ? message.reply_to_message.message_id : undefined;
-    return type === "private" ? { kind: "text", text: message.text, chatId, userId, isPrivate: true, ...(replyTo !== undefined ? { replyTo } : {}) } : undefined;
+    return type === "private" ? { kind: "text", text: message.text, chatId, userId, isPrivate: true, ...(num(message.date) ? { sentAt: message.date * 1000 } : {}), ...(replyTo !== undefined ? { replyTo } : {}) } : undefined;
   }
   if (isRecord(query) && typeof query.id === "string" && typeof query.data === "string" && isRecord(query.from) && isRecord(query.message) && isRecord(query.message.chat)) {
     const { id: userId } = query.from;

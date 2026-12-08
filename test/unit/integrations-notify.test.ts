@@ -1,3 +1,4 @@
+import { decodeCommandAction } from "../../src/server/integrations/commands";
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import type { SessionState, SessionStatus } from "../../src/core/types";
@@ -32,7 +33,7 @@ function setup(afkOver: Partial<AfkState> = {}) {
     },
   };
   const afk: AfkState = { on: true, channel: "telegram", notifyOn: ["needs_approval", "waiting_for_input", "error"], ...afkOver };
-  const notifier = createStatusNotifier({ store, afk: () => afk, afkReplies: () => state.replies, remember: (kind, ref, id, statusTs) => remembered.push({ kind, ref, id, statusTs }), channel: (kind) => ({ ...channel, kind, post: async (message) => { channels.push(kind); return channel.post(message); } }), log: (m) => logs.push(m), now: () => clock.now, later: () => ({ cancel() {} }) });
+  const notifier = createStatusNotifier({ store, afk: () => afk, textGate: () => afk.on && state.replies ? undefined : "off", remember: (kind, ref, id, statusTs) => remembered.push({ kind, ref, id, statusTs }), channel: (kind) => ({ ...channel, kind, post: async (message) => { channels.push(kind); return channel.post(message); } }), log: (m) => logs.push(m), now: () => clock.now, later: () => ({ cancel() {} }) });
   /** Puts the session in `status` now (or at `at`) and tells the notifier, as the server does on every update. */
   const set = (status: SessionStatus, over: Partial<SessionState> = {}, at = clock.now) => {
     const s = session({ sessionId: "s1", project: "repo-a", status, statusTs: iso(at), ...over });
@@ -50,6 +51,7 @@ function setup(afkOver: Partial<AfkState> = {}) {
 describe("rendering", () => {
   test("reply buttons appear only for eligible statuses and valid session IDs", () => {
     for (const status of ["waiting_for_input", "error", "idle"] as const) expect(renderStatus(session({ sessionId: "s1", status }), true).rows).toEqual([[{ label: "💬 Reply", data: "sb:s:s1:p" }]]);
+    expect(decodeCommandAction(renderStatus(session({ sessionId: "s1", status: "idle" }), true).rows[0]![0]!.data)).toEqual({ kind: "reply", id: "s1" });
     for (const status of ["working", "needs_approval", "ended"] as const) expect(renderStatus(session({ sessionId: "s1", status }), true).rows).toEqual([]);
     expect(renderStatus(session({ sessionId: "bad id", status: "idle" }), true).rows).toEqual([]);
     expect(renderStatus(session({ sessionId: "s1", status: "idle" })).rows).toEqual([]);
@@ -64,6 +66,11 @@ describe("rendering", () => {
     expect(renderStatus({ ...turn, sessionId: "bad id" }, true).text).toContain("Reply in its terminal or on the dashboard.");
     expect(renderStatus(session({ sessionId: "s1", status: "idle" }), true).text).toContain("waiting for its first prompt");
   });
+  test("Your turn keeps numbered list markers", () => {
+    const m = renderStatus(session({ status: "waiting_for_input", lastMessage: "1. Add a guard\n2. [x] Run tests\n- Review" }));
+    expect(m.text).toContain("1. Add a guard\n2. Run tests\n• Review");
+  });
+
   test("Your turn: the session, what you asked, and Claude's last message (invisible characters shown, long ones shortened)", () => {
     const m = renderStatus(session({ project: "repo-a", customTitle: "Fix login", status: "waiting_for_input", currentPrompt: "fix the login\nbug please", lastMessage: "Done.‮ Tests pass." }));
     expect(m.text).toStartWith("💬 Your turn · repo-a: Fix login");
@@ -172,6 +179,14 @@ describe("sending", () => {
     const t = setup();
     t.store.putApproval({ id: "0123456789abcdef", sessionId: "s1", toolName: "Bash", summary: "Bash: ls", input: { command: "ls" }, createdAt: iso(T0), waitUntil: iso(T0 + 600_000) });
     t.set("needs_approval");
+    await t.tick(APPROVAL_GRACE_MS);
+    expect(t.posts).toEqual([]);
+  });
+
+  test("a pending plan review suppresses the terminal-only status message", async () => {
+    const t = setup();
+    t.store.putApproval({ id: "0123456789abcdef", sessionId: "s1", toolName: "ExitPlanMode", summary: "Plan review", input: { plan: "Plan" }, createdAt: iso(T0), waitUntil: iso(T0 + 600_000) });
+    t.set("needs_approval", { pendingPermission: { toolName: "ExitPlanMode", summary: "Plan review", since: iso(T0) } });
     await t.tick(APPROVAL_GRACE_MS);
     expect(t.posts).toEqual([]);
   });

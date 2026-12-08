@@ -89,6 +89,9 @@ describe("labels and lines", () => {
 });
 
 describe("readableText", () => {
+  test("keeps ordered markers and strips task checkboxes", () => {
+    expect(readableText("1. Add a guard\n2) [x] Run tests\n- [ ] Review\n+ Done")).toBe("1. Add a guard\n2) Run tests\n• Review\n• Done");
+  });
   test("keeps readable lines and verbatim code while removing markdown", () => {
     expect(readableText("## Done\n\n- **Fix** `a_b`\n- [Docs](https://example.com)\n\n| A | B |\n|---|---|\n> quoted\n\n```ts\n  const x = **2**;\n  next();\n```"))
       .toBe("Done\n\n• Fix a_b\n• Docs\n\nA · B\n\nquoted\n\n  const x = **2**;\n  next();");

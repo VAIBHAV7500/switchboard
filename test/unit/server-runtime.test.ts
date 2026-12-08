@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { applyApprovalRecord } from "../../src/server/approvals";
 import { hashSecret, IDLE_MS, newSession } from "../../src/server/auth";
 import { createStore, openDb } from "../../src/server/db";
-import { routeIntegrationPress, runServer } from "../../src/server/main";
+import { runServer } from "../../src/server/main";
+import { routeIntegrationPress } from "../../src/server/integrations/wire";
 import { readCredentials, writeCredentials } from "../../src/server/integrations/credentials";
 import { BunWebSocket, tmp } from "../helpers";
 

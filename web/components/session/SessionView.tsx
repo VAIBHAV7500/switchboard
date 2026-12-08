@@ -26,6 +26,7 @@ export interface SessionViewProps {
   onResume(): void;
   /** The session's permission request waiting for an answer from the dashboard, if any. */
   approval?: Approval;
+  webApprovals?: boolean;
   canLoadMoreEvents?: boolean;
   onMoreEvents?(): void;
   /** Modal only. */
@@ -136,7 +137,7 @@ export function SessionView(p: Props) {
       />
       {/* Whatever the open section, a waiting request stays in view; empty (and hidden) when nothing waits. */}
       <div className={cn("shrink-0 overflow-y-auto empty:hidden", p.layout === "modal" ? "max-h-[40%] border-b px-6 py-4" : "mb-4 max-h-[40vh]")} data-approval-strip>
-        <ApprovalSection key={s.sessionId} session={s} approval={p.approval} canOpenTerminal={terminalAvailability(s) === "open"} />
+        <ApprovalSection key={s.sessionId} session={s} approval={p.approval} webApprovals={p.webApprovals} canOpenTerminal={terminalAvailability(s) === "open"} />
       </div>
       {sessionLayout === "page-wide" ? (
         <div className={cn("grid min-h-0 flex-1 gap-6", columns)}>

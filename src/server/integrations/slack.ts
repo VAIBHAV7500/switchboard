@@ -282,12 +282,12 @@ export function slackChannel(api: SlackApi, dmChannel: string): Channel {
       if (!prompt.trigger) return undefined;
       await api("views.open", { trigger_id: prompt.trigger, view: {
         type: "modal", callback_id: "sb:reply", private_metadata: prompt.metadata,
-        title: { type: "plain_text", text: "Reply to Claude" },
+        title: { type: "plain_text", text: (prompt.title ?? "Reply to Claude").slice(0, 24) },
         submit: { type: "plain_text", text: "Send" },
         close: { type: "plain_text", text: "Cancel" },
         blocks: [
           { type: "section", text: { type: "plain_text", text: prompt.text.slice(0, 3000) } },
-          { type: "input", block_id: "sb-reply", label: { type: "plain_text", text: "Reply" }, element: { type: "plain_text_input", action_id: "text", multiline: true, max_length: 4000, placeholder: { type: "plain_text", text: prompt.placeholder.slice(0, 150) } } },
+          { type: "input", block_id: "sb-reply", label: { type: "plain_text", text: "Reply" }, element: { type: "plain_text_input", action_id: "text", multiline: true, max_length: Math.max(1, Math.min(prompt.maxLength ?? 4000, 3000)), placeholder: { type: "plain_text", text: prompt.placeholder.slice(0, 150) } } },
         ],
       } });
       return undefined;

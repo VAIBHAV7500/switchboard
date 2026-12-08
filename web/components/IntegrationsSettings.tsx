@@ -82,7 +82,7 @@ function AfkCard({ server, connected, onAfk, problem, placeholder }: Pick<Integr
         <>
           <p className="text-sm text-pretty" data-afk-how>
             Turn AFK mode on with the <strong className="font-medium">AFK</strong> button on the board, or <Code>sb afk on</Code>. It messages {label} when a session needs you (choose when below):
-            permission requests and Claude’s questions come with buttons to answer them, and it turns on web approvals too. The terminal and the dashboard keep working, and the first answer wins.
+            permission requests include their reason and available folder and branch, and Claude’s questions come with buttons to answer them. It turns on web approvals too. The terminal and the dashboard keep working, and the first answer wins.
           </p>
           {connected.length > 1 ? (
             <SettingRow title="Send requests to" description="Both are connected; AFK mode uses one." group>
@@ -101,14 +101,14 @@ function AfkCard({ server, connected, onAfk, problem, placeholder }: Pick<Integr
               )}
             </SettingRow>
           ) : null}
-          <SettingRow title="Let me reply to sessions from Slack or Telegram" description="What you send is typed into the session as if you typed it. Works only while AFK mode is on, from you only. Messages starting with !, / or # are refused.">
+          <SettingRow title="Let me reply to sessions from Slack or Telegram" description="What you send is typed into the session as if you typed it. Works only while AFK mode is on, from you only. Messages starting with !, / or # are refused. Someone with access to your paired account can instruct sessions. Enable Telegram two-step verification or Slack two-factor authentication. Telegram bot chats are not end-to-end encrypted. Screen commands may show secrets. The typing guard does not verify that Claude still occupies the pane; session liveness is checked every five seconds.">
             {({ controlId, descriptionId }) => (
               <Switch id={controlId} checked={server.afkReplies ?? false} onCheckedChange={(afkReplies) => onAfk({ afkReplies })} aria-describedby={descriptionId} data-setting="afkReplies" />
             )}
           </SettingRow>
           <StatusChips title="Message me when a session is" name="afkNotifyOn" selected={server.afkNotifyOn} onChange={(afkNotifyOn) => onAfk({ afkNotifyOn })} />
           <p className="text-xs text-pretty text-muted-foreground" data-afk-privacy>
-            While AFK mode is on, each request’s tool and input (shortened) are sent to {label}
+            While AFK mode is on, each request’s tool, input (shortened), Claude’s Why narration, folder and branch are sent to {label}
             {server.afkNotifyOn.includes("waiting_for_input") ? ", and so is Claude’s last message when it’s your turn" : ""}. Requests wait 10 minutes; after that only the terminal can answer them.
             SwitchBoard has to be running. {server.afkReplies ? "Your replies are typed into the session." : ""}
           </p>

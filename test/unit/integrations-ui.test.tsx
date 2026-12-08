@@ -121,7 +121,7 @@ describe("<IntegrationsSettings>", () => {
       expectNoSwitch(html);
       expect(html).toMatch(/data-afk-how[^>]*>Turn AFK mode on with the <strong[^>]*>AFK<\/strong> button on the board, or <code[^>]*>sb afk on<\/code>/);
       expect(html).toMatch(/It messages (<!-- -->)?Telegram(<!-- -->)? when a session needs you/);
-      expect(html).toMatch(/data-afk-privacy[^>]*>While AFK mode is on, each request’s tool and input \(shortened\) are sent to (<!-- -->)?Telegram/);
+      expect(html).toMatch(/data-afk-privacy[^>]*>While AFK mode is on, each request’s tool, input \(shortened\), Claude’s Why narration, folder and branch are sent to (<!-- -->)?Telegram/);
     }
     const html = render({ initialIntegrations: telegramOnly, server: server({ afk: true, webApprovals: true, afkChannel: "telegram" }) });
     const telegram = card(html, "telegram");

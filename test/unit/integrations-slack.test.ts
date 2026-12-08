@@ -176,9 +176,11 @@ describe("slackChannel", () => {
     const fake = fakeFetch(() => ({ ok: true }));
     const channel = slackChannel(slackApi("xoxb-1", { fetch: fake.fetch }), "D1");
     await channel.ask!({ text: "Session", placeholder: "Type here", metadata: "m", trigger: "t" });
-    expect(fake.calls[0]).toMatchObject({ method: "views.open", body: { trigger_id: "t", view: { callback_id: "sb:reply", private_metadata: "m", blocks: [{ type: "section" }, { block_id: "sb-reply", element: { action_id: "text", multiline: true, max_length: 4000 } }] } } });
+    expect(fake.calls[0]).toMatchObject({ method: "views.open", body: { trigger_id: "t", view: { callback_id: "sb:reply", private_metadata: "m", blocks: [{ type: "section" }, { block_id: "sb-reply", element: { action_id: "text", multiline: true, max_length: 3000 } }] } } });
+    await channel.ask!({ text: "Reason", placeholder: "Type here", metadata: "m", trigger: "t", title: "Deny reason", maxLength: 2000 });
+    expect(fake.calls[1]).toMatchObject({ body: { view: { title: { text: "Deny reason" }, blocks: [{}, { element: { max_length: 2000 } }] } } });
     await channel.ask!({ text: "Session", placeholder: "Type here", metadata: "m" });
-    expect(fake.calls).toHaveLength(1);
+    expect(fake.calls).toHaveLength(2);
   });
   test("posts plain text and buttons to the direct message, and edits by timestamp", async () => {
     const fake = fakeFetch((method) => (method === "chat.postMessage" ? { ok: true, channel: "D1", ts: "9.9" } : { ok: true }));

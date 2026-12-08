@@ -78,7 +78,7 @@ export interface Channel {
   readonly kind: ChannelKind;
   post(message: OutMessage): Promise<MessageRef>;
   edit(ref: MessageRef, message: OutMessage): Promise<void>;
-  ask?(prompt: { text: string; placeholder: string; metadata: string; trigger?: string }): Promise<MessageRef | undefined>;
+  ask?(prompt: { text: string; placeholder: string; metadata: string; trigger?: string; title?: string; maxLength?: number }): Promise<MessageRef | undefined>;
 }
 
 export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));

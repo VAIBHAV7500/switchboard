@@ -28,10 +28,11 @@ import { createFolderPicker } from "./folder-picker";
 import { createAfkRelay, type AfkRelay } from "./integrations/afk";
 import { createStatusNotifier, type StatusNotifier } from "./integrations/notify";
 import { createIntegrations } from "./integrations/manager";
-import { createCommands, isCommandData } from "./integrations/commands";
+import { createCommands } from "./integrations/commands";
+import { routeIntegrationPress, routeIntegrationText } from "./integrations/wire";
 import { createReplies, createReplyRegistry } from "./integrations/reply";
 import { buildMessage } from "./integrations/channel";
-import { typeMessage } from "./routes/session-actions";
+import { typeMessage, readScreen } from "./session-input";
 import type { Press } from "./integrations/channel";
 import type { ChannelKind } from "../core/types";
 import { backfillRepos, ingestOnce, settleBackground, type IngestResult } from "./ingest";
@@ -39,7 +40,7 @@ import { launchConfig, launchSession } from "./launcher";
 import { pruneCounters, realProbe, sweep } from "./liveness";
 import { reconcile } from "./reconcile";
 import { openTerminal, type TerminalHandle } from "./terminal";
-import { captureCommand, checkSocket, isPaneId, terminalEnv, tmuxRunner } from "./tmux";
+import { terminalEnv, tmuxRunner } from "./tmux";
 import { usageSummary } from "./usage";
 
 /** Days of totals pushed to dashboards with each usage update. */
@@ -141,11 +142,6 @@ export function ingestAndPublish(store: Store, spoolDir: string, enrich: Enriche
   return result;
 }
 
-/** Keep command buttons separate from approval decisions. */
-export function routeIntegrationPress(kind: ChannelKind, press: Press, commands: { handlePress(kind: ChannelKind, press: Press): Promise<void> }, relay: { handlePress(kind: ChannelKind, press: Press): Promise<void> }): void {
-  void (isCommandData(press.data) ? commands : relay).handlePress(kind, press);
-}
-
 export async function runServer(env: Env = process.env): Promise<RunningServer> {
   const sessionMessages = createReplyRegistry();
   const paths = appPaths(env);
@@ -170,19 +166,26 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
   // Another Bot API / Web API server: a self-hosted Telegram Bot API, or the fakes the AFK end-to-end test runs.
   const telegramApiBase = env.SWITCHBOARD_TELEGRAM_API;
   const slackApiBase = env.SWITCHBOARD_SLACK_API;
+  const runTmux = tmuxRunner(env);
   const integrations = createIntegrations({
     path: paths.integrations,
     onPress: (kind, press) => {
       if (commands && relay) routeIntegrationPress(kind, press, commands, relay);
       else press.done("Switchboard is starting; try again.");
     },
-    onText: (kind, text, context) => {
-      if (!context?.replyTo || text.startsWith("/")) { void commands?.handleText(kind, text); return; }
-      const target = sessionMessages.lookup(kind, context.replyTo);
-      if (target) void replies?.send(kind, target, text);
-      else void integrations.channel(kind)?.post(buildMessage(["I don’t know which session that message is about any more. Use reply <n> <text>, or the Reply button on a newer message."])).catch(() => {});
+    onText: (kind, text, context) => routeIntegrationText(kind, text, context, {
+      lookup: sessionMessages.lookup,
+      command: (app, value) => { void commands?.handleText(app, value); },
+      reply: (app, target, value) => {
+        if (target.type === "approval") void relay?.handleText(app, target, value);
+        else if (target.type === "session") void replies?.send(app, target, value);
+      },
+      notice: (app, message) => { void integrations.channel(app)?.post(buildMessage([message])).catch(() => {}); },
+    }),
+    onReplySubmit: (kind, target, text) => {
+      if (target.type === "approval") void relay?.handleText(kind, target, text);
+      else if (target.type === "session") void replies?.send(kind, target, text);
     },
-    onReplySubmit: (kind, target, text) => void replies?.send(kind, target, text),
     ...(telegramApiBase ? { telegramApiBase } : {}),
     ...(slackApiBase ? { slackApiBase } : {}),
     log: (message) => console.log(message),
@@ -242,7 +245,7 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
     ...(process.platform === "darwin" ? { pickFolder: createFolderPicker({ home: launch.home }) } : {}),
     approvalsDir: paths.approvalsDir,
     uploadsDir: paths.uploads,
-    terminal: { run: tmuxRunner(env), open: openTerminal, env: terminalEnv(env) },
+    terminal: { run: runTmux, open: openTerminal, env: terminalEnv(env) },
     terminals,
     log: (message) => console.log(message),
     settings: {
@@ -277,13 +280,15 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
     store,
     approvalsDir: paths.approvalsDir,
     afk: afkState,
+    textGate: (kind) => replies!.gate(kind),
+    rememberText: (kind, ref, target) => sessionMessages.remember(kind, ref, target),
     channel: (kind) => integrations.channel(kind),
     publish: (approval) => publishApprovals(server, [approval]),
     log: (message) => console.log(message),
   });
-  const runTmux = tmuxRunner(env);
   replies = createReplies({
     store, afk: afkState, afkReplies: () => runtimeSettings().afkReplies,
+    sharedSlack: () => !!integrations.status().find((status) => status.kind === "slack")?.warning,
     channel: (kind) => integrations.channel(kind),
     type: (id, text) => typeMessage({ store, terminal: { run: runTmux, uid: process.getuid?.() } }, id, text),
     log: (message) => console.log(message),
@@ -293,6 +298,7 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
     channel: (kind) => integrations.channel(kind),
     afk: afkState,
     afkReplies: () => runtimeSettings().afkReplies,
+    textGate: (kind) => replies!.gate(kind),
     remember: sessionMessages.remember,
     lookup: sessionMessages.lookup,
     sendReply: (kind, target, text) => replies!.send(kind, target, text),
@@ -300,17 +306,11 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
       const result = applySettings(on ? { afk: true, afkChannel: kind } : { afk: false });
       return typeof result === "string" ? result : undefined;
     },
-    screen: (session) => {
-      const { tmuxPane, tmuxSocket } = session;
-      if (!isPaneId(tmuxPane) || !tmuxSocket) return { ok: false, error: "This session isn’t running in tmux, so its screen can’t be read." };
-      if (!checkSocket(tmuxSocket).ok) return { ok: false, error: "The session’s tmux socket is unavailable or invalid." };
-      const result = runTmux(captureCommand(tmuxSocket, tmuxPane));
-      return result.code === 0 ? { ok: true, text: result.stdout } : { ok: false, error: "Could not read the session’s screen from tmux." };
-    },
+    screen: (session) => readScreen({ terminal: { run: runTmux, uid: process.getuid?.() } }, session),
     log: (message) => console.log(message),
   });
   const afk = relay;
-  const statusMessages = createStatusNotifier({ store, afk: afkState, afkReplies: () => runtimeSettings().afkReplies, remember: sessionMessages.remember, channel: (kind) => integrations.channel(kind), log: (message) => console.log(message) });
+  const statusMessages = createStatusNotifier({ store, afk: afkState, textGate: (kind) => replies!.gate(kind), remember: sessionMessages.remember, channel: (kind) => integrations.channel(kind), log: (message) => console.log(message) });
   afkStatus = statusMessages;
   integrations.start();
   const notifier = createMacNotifier(notifierOpts);

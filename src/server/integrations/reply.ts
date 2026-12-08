@@ -7,7 +7,7 @@ import type { Store } from "../db";
 import { STATUS_DATA } from "../../core/status";
 import { INVISIBLE_RE } from "../../core/presentation";
 import { oneLine } from "../../core/text";
-import { sessionLine } from "./message";
+import { sessionLine } from "../../core/story";
 import { cleanInput } from "../tmux";
 import { buildMessage, type Channel, type MessageRef } from "./channel";
 
@@ -29,7 +29,24 @@ export function replyProblem(raw: string): string | undefined {
 }
 
 /** A session and, for message-specific replies, the status that produced the message. */
-export interface ReplyTarget { sessionId: string; statusTs?: string }
+export interface SessionReplyTarget { type: "session"; sessionId: string; statusTs?: string }
+export interface ApprovalReplyTarget { type: "approval"; approvalId: string; purpose: "deny_note" | "plan_note" | "other"; q?: number }
+export type ReplyTarget = SessionReplyTarget | ApprovalReplyTarget;
+
+/** Encode modal metadata without relying on delimiters that may occur in IDs. */
+export function encodeReplyTarget(target: ReplyTarget): string { return JSON.stringify(target); }
+
+/** Reject malformed or ambiguous metadata before it can route text. */
+export function decodeReplyTarget(raw: string): ReplyTarget | undefined {
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+    const v = value as Record<string, unknown>;
+    if (v.type === "session" && typeof v.sessionId === "string" && v.sessionId && (typeof v.statusTs === "string" && v.statusTs)) return { type: "session", sessionId: v.sessionId, statusTs: v.statusTs as string };
+    if (v.type === "approval" && typeof v.approvalId === "string" && v.approvalId && (v.purpose === "deny_note" || v.purpose === "plan_note" || v.purpose === "other") && (v.q === undefined || (Number.isSafeInteger(v.q) && (v.q as number) >= 0))) return { type: "approval", approvalId: v.approvalId, purpose: v.purpose, ...(v.q !== undefined ? { q: v.q as number } : {}) };
+  } catch { /* Invalid metadata is ignored. */ }
+  return undefined;
+}
 
 /** A bounded, process-local mapping of messages to the session state that produced them. */
 export function createReplyRegistry() {
@@ -37,10 +54,10 @@ export function createReplyRegistry() {
   // JSON encoding avoids collisions even when a provider's IDs contain separators.
   const key = (kind: ChannelKind, ref: MessageRef) => JSON.stringify([kind, ref.chat, ref.id]);
   return {
-    remember(kind: ChannelKind, ref: MessageRef, sessionId: string, statusTs: string): void {
+    remember(kind: ChannelKind, ref: MessageRef, target: string | ReplyTarget, statusTs?: string): void {
       const k = key(kind, ref);
       entries.delete(k);
-      entries.set(k, { sessionId, statusTs });
+      entries.set(k, typeof target === "string" ? { type: "session", sessionId: target, ...(statusTs !== undefined ? { statusTs } : {}) } : { ...target });
       if (entries.size > 500) entries.delete(entries.keys().next().value!);
     },
     lookup(kind: ChannelKind, ref: MessageRef): ReplyTarget | undefined {
@@ -58,22 +75,30 @@ export interface RepliesDeps {
   channel(kind: ChannelKind): Channel | undefined;
   type(sessionId: string, text: string): { ok: true } | { ok: false; error: string } | Promise<{ ok: true } | { ok: false; error: string }>;
   log(message: string): void;
+  sharedSlack?(): boolean;
+}
+
+/** The shared opt-in and AFK channel gate for remote text. */
+export function textGate(deps: Pick<RepliesDeps, "afk" | "afkReplies" | "sharedSlack">, kind: ChannelKind): string | undefined {
+  if (kind === "slack" && deps.sharedSlack?.()) return "This Slack app is shared with another program, so typed text could reach it: create a Slack app just for Switchboard.";
+  if (!deps.afkReplies()) return "Replying from chat is off: turn it on in Settings → Integrations on your computer.";
+  const state = deps.afk();
+  if (!state.on || !state.channel) return "Replies work while AFK mode is on. Turn it on from the dashboard or with sb afk on on your computer.";
+  if (state.channel !== kind) return `AFK mode is using ${CHANNEL_LABELS[state.channel]}; reply there, or switch apps on your computer.`;
 }
 
 /** Deliver a reply only after rechecking authorization and session state. */
 export function createReplies(deps: RepliesDeps) {
-  async function send(kind: ChannelKind, target: ReplyTarget, raw: string): Promise<void> {
+  async function send(kind: ChannelKind, target: SessionReplyTarget, raw: string): Promise<void> {
     try {
       const channel = deps.channel(kind);
       if (!channel) return;
       let outcome: string;
-      const state = deps.afk();
       const text = cleanInput(raw);
       const problem = replyProblem(raw);
       const session = deps.store.getSession(target.sessionId);
-      if (!deps.afkReplies()) outcome = "Replying from chat is off: turn it on in Settings → Integrations on your computer.";
-      else if (!state.on || !state.channel) outcome = "Replies work while AFK mode is on. Send afk on, then reply again.";
-      else if (state.channel !== kind) outcome = `AFK mode is using ${CHANNEL_LABELS[state.channel]}; reply there, or send afk on here first.`;
+      const gate = textGate(deps, kind);
+      if (gate) outcome = gate;
       else if (problem) outcome = problem;
       else if (!session || session.status === "ended") outcome = "That session has ended or is unavailable.";
       else if (!REPLYABLE.includes(session.status)) outcome = `${sessionLine(session)} is ${STATUS_DATA[session.status].label} now; reply when it's your turn.`;
@@ -92,5 +117,5 @@ export function createReplies(deps: RepliesDeps) {
       try { deps.log(`sb: could not handle a reply from ${kind}`); } catch { /* Logging must not reject the handler. */ }
     }
   }
-  return { send };
+  return { send, gate: (kind: ChannelKind) => textGate(deps, kind) };
 }

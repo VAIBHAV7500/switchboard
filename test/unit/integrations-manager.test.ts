@@ -5,6 +5,7 @@ import type { ChannelKind } from "../../src/core/types";
 import type { MessageRef, Press } from "../../src/server/integrations/channel";
 import { readCredentials, writeCredentials } from "../../src/server/integrations/credentials";
 import { CONNECTED_TEXT, createIntegrations, NOT_YOURS, PAIRING_EXPIRED, sharedSlackText, slackCheckedText, telegramCheckedText, TEST_TEXT, type Integrations } from "../../src/server/integrations/manager";
+import { encodeReplyTarget } from "../../src/server/integrations/reply";
 import type { SocketLike } from "../../src/server/integrations/slack";
 import { tmp } from "../helpers";
 
@@ -236,7 +237,7 @@ describe("Telegram", () => {
     t.apis.queue(msg("/list", 7, 7, "group"));
     await until(() => t.texts.length === 1);
     await Bun.sleep(15);
-    expect(t.texts).toEqual([{ kind: "telegram", text: "/list" }]);
+    expect(t.texts).toEqual([{ kind: "telegram", text: "/list", context: {} }]);
     expect(t.apis.calls.filter((c) => c.method === "setMyCommands")).toHaveLength(1);
   });
 
@@ -342,11 +343,19 @@ describe("Slack", () => {
     await until(() => t.live().length === 1);
     const socket = t.live()[0]!;
     const submit = (user: string, metadata: string) => ({ type: "interactive", envelope_id: user + metadata, payload: { type: "view_submission", user: { id: user }, view: { callback_id: "sb:reply", private_metadata: metadata, state: { values: { "sb-reply": { text: { value: "answer" } } } } } } });
-    socket.deliver(submit("U9999", "session|timestamp"));
+    const sessionMeta = encodeReplyTarget({ type: "session", sessionId: "session", statusTs: "timestamp" });
+    socket.deliver(submit("U9999", sessionMeta));
     socket.deliver(submit(SLACK.userId, "invalid"));
-    socket.deliver(submit(SLACK.userId, "session|timestamp"));
-    expect(t.replies).toEqual([{ kind: "slack", target: { sessionId: "session", statusTs: "timestamp" }, text: "answer" }]);
-    await t.integrations.channel("slack")!.ask!({ text: "Session", placeholder: "Reply", metadata: "session|timestamp", trigger: "trigger" });
+    socket.deliver(submit(SLACK.userId, sessionMeta));
+    expect(t.replies).toEqual([{ kind: "slack", target: { type: "session", sessionId: "session", statusTs: "timestamp" }, text: "answer" }]);
+    const meta = encodeReplyTarget({ type: "approval", approvalId: "abc", purpose: "other", q: 1 });
+    socket.deliver(submit("U9999", meta));
+    socket.deliver(submit(SLACK.userId, JSON.stringify({ a: "abc", p: "unknown" })));
+    socket.deliver(submit(SLACK.userId, JSON.stringify({ a: "abc", p: "other", q: -1 })));
+    socket.deliver(submit(SLACK.userId, meta));
+    expect(t.replies).toHaveLength(2);
+    expect(t.replies[1]).toEqual({ kind: "slack", target: { type: "approval", approvalId: "abc", purpose: "other", q: 1 }, text: "answer" });
+    await t.integrations.channel("slack")!.ask!({ text: "Session", placeholder: "Reply", metadata: sessionMeta, trigger: "trigger" });
     expect(t.apis.calls.some((call) => call.method === "views.open")).toBe(true);
   });
 

@@ -118,8 +118,8 @@ const api = async (path: string, body?: unknown) => {
 type Status = { kind: string; state: string; pairLink?: string };
 const integration = async (kind: string) => ((await api("/api/integrations")).data.integrations as Status[]).find((s) => s.kind === kind);
 
-function runHook(sessionId: string, toolName: string, toolInput: unknown) {
-  const payload = { session_id: sessionId, hook_event_name: "PermissionRequest", tool_name: toolName, tool_input: toolInput, cwd: home, permission_mode: "default" };
+function runHook(sessionId: string, toolName: string, toolInput: unknown, permissionSuggestions?: unknown[]) {
+  const payload = { session_id: sessionId, hook_event_name: "PermissionRequest", tool_name: toolName, tool_input: toolInput, cwd: home, permission_mode: "default", ...(permissionSuggestions ? { permission_suggestions: permissionSuggestions } : {}) };
   const proc = Bun.spawn(["bun", "--no-env-file", HOOK], { env: { ...process.env, SWITCHBOARD_HOME: home }, stdin: new Blob([JSON.stringify(payload)]), stdout: "pipe", stderr: "ignore" });
   return { proc, output: new Response(proc.stdout).text() };
 }
@@ -196,6 +196,31 @@ try {
   const followed = await until(() => lastTg("editMessageText", (c) => String(c.body.text).includes("Denied on the dashboard")));
   record("the Telegram message says it was denied on the dashboard", !!followed);
 
+  // A real hook advertises a reusable rule: the full rule is visible and its decision is session-scoped.
+  const rule = { type: "addRules", behavior: "allow", destination: "userSettings", rules: [{ toolName: "Bash", ruleContent: "npm run e2e:afk" }] };
+  const always = runHook("e2e-afk-always", "Bash", { command: "npm run e2e:afk" }, [rule]);
+  const alwaysMessage = await until(() => lastTg("sendMessage", (c) => String(c.body.text).includes("Always allow for this session: Bash(npm run e2e:afk)")));
+  const alwaysButton = buttons(alwaysMessage).find((b) => b.text === "Always: Bash(npm run e2e:afk)");
+  record("Always allow shows the full rule and its session scope", !!alwaysMessage && !!alwaysButton);
+  if (alwaysButton) tgPress(alwaysButton.callback_data, ME, tg.nextMessage - 1);
+  const alwaysOutput = await settle(always.output);
+  let alwaysResult: { hookSpecificOutput?: { decision?: { updatedPermissions?: unknown } } } | undefined;
+  try { alwaysResult = JSON.parse(alwaysOutput); } catch { /* reported below */ }
+  record("Always allow sends the full session-scoped permission to the hook", JSON.stringify(alwaysResult?.hookSpecificOutput?.decision?.updatedPermissions) === JSON.stringify([{ ...rule, destination: "session" }]), alwaysOutput.trim());
+
+  // Short plans can be reviewed in chat; accepting edits returns both plan input and the session mode.
+  const planInput = { plan: "Run the tests, then update the documentation." };
+  const plan = runHook("e2e-afk-plan", "ExitPlanMode", planInput);
+  const planMessage = await until(() => lastTg("sendMessage", (c) => String(c.body.text).includes(planInput.plan) && buttons(c).some((b) => b.text === "Approve, auto-accept edits")));
+  const planButton = buttons(planMessage).find((b) => b.text === "Approve, auto-accept edits");
+  record("a short plan arrives with its full text and auto-accept option", !!planButton);
+  if (planButton) tgPress(planButton.callback_data, ME, tg.nextMessage - 1);
+  const planOutput = await settle(plan.output);
+  let planResult: { hookSpecificOutput?: { decision?: { updatedInput?: unknown; updatedPermissions?: unknown } } } | undefined;
+  try { planResult = JSON.parse(planOutput); } catch { /* reported below */ }
+  const planDecision = planResult?.hookSpecificOutput?.decision;
+  record("approving a plan with auto-accept edits returns the plan and session mode", JSON.stringify(planDecision?.updatedInput) === JSON.stringify(planInput) && JSON.stringify(planDecision?.updatedPermissions) === JSON.stringify([{ type: "setMode", mode: "acceptEdits", destination: "session" }]), planOutput.trim());
+
   // 4b. A session finishes its turn: "Your turn" with what Claude said; its next prompt closes the message out.
   const spool = join(home, "spool");
   mkdirSync(spool, { recursive: true });
@@ -208,7 +233,7 @@ try {
   const turnText = String(turn?.body.text ?? "");
   record("a finished turn arrives as \"Your turn\", with the prompt and Claude's reply", turnText.split("\n")[0]?.endsWith(": Run the tests and fix what fails") === true && turnText.includes("\nAll 42 tests pass now; I fixed the flaky date test."), turnText.split("\n")[0] ?? "nothing sent");
   const turnId = tg.nextMessage - 1;
-  const replyToTurn = (text: string) => queueTg({ message: { message_id: tg.nextUpdate + 1000, text, from: { id: ME }, chat: { id: ME, type: "private" }, reply_to_message: { message_id: turnId } } });
+  const replyToTurn = (text: string) => queueTg({ message: { message_id: tg.nextUpdate + 1000, text, date: Math.floor(Date.now() / 1000), from: { id: ME }, chat: { id: ME, type: "private" }, reply_to_message: { message_id: turnId } } });
   replyToTurn("Please continue");
   const offReply = await until(() => lastTg("sendMessage", (c) => String(c.body.text).includes("Replying from chat is off")));
   record("replying is refused until enabled in settings", !!offReply);

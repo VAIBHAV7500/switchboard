@@ -229,6 +229,11 @@ export async function decideApproval(id: string, decision: Exclude<ApprovalOutco
   return (await postJson<{ approval: Approval }>(`/api/approvals/${encodeURIComponent(id)}`, { decision }, fetchImpl)).approval;
 }
 
+/** Answers a plan review, including the permission mode or optional revision feedback. */
+export async function decidePlan(id: string, decision: { decision: "allow"; mode: "default" | "acceptEdits" } | { decision: "deny"; message?: string }, fetchImpl: Fetch = fetch): Promise<Approval> {
+  return (await postJson<{ approval: Approval }>(`/api/approvals/${encodeURIComponent(id)}`, decision, fetchImpl)).approval;
+}
+
 /** Answers a waiting AskUserQuestion: one answer per question, in order. */
 export async function answerQuestion(id: string, answers: string[], fetchImpl: Fetch = fetch): Promise<Approval> {
   return (await postJson<{ approval: Approval }>(`/api/approvals/${encodeURIComponent(id)}`, { decision: "answer", answers }, fetchImpl)).approval;

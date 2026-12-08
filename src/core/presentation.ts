@@ -3,11 +3,17 @@ import { oneLine } from "./text";
 import { STATUS_DATA } from "./status";
 
 export const LINE_MAX = 160;
+/** Maximum readable plan length that may be approved from chat. */
+export const PLAN_CHAT_MAX = 2400;
 export const NOTIFY_FRESH_MS = 60_000;
 
 /** Holds a code span's text aside while the markdown around it is stripped, so code keeps every character. */
 const STASH = "\u0000";
 const STASHED = /\u0000(\d+)\u0000/g;
+/** Restore nested code placeholders as well as the outer span. */
+function unstash(text: string, code: string[]): string {
+  return text.replace(STASHED, (_, i: string) => unstash(code[Number(i)] ?? "", code));
+}
 const HEADING = /^\s{0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$/;
 const LIST_ITEM = /^\s*(?:[-*+]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?(.*)$/;
 const TABLE_ROW = /^\s*\|(.*)\|\s*$/;
@@ -26,7 +32,8 @@ interface Block {
 
 function block(line: string): Block {
   if (RULE.test(line)) return { text: "", kind: "text" };
-  const heading = HEADING.exec(line);
+  // Avoid pathological backtracking on unbounded transcript lines.
+  const heading = line.length <= 1000 ? HEADING.exec(line) : null;
   if (heading) return { text: heading[1] ?? "", kind: "heading" };
   const row = TABLE_ROW.exec(line);
   if (row) return { text: (row[1] ?? "").split("|").map((cell) => cell.trim()).filter(Boolean).join(" · "), kind: "item" };
@@ -36,9 +43,9 @@ function block(line: string): Block {
 }
 
 /** Links and images keep their text; bold and stray backticks (a cut can leave one) go. Single `*` and `_` stay: `a * b`, snake_case. */
-function inline(text: string): string {
+function inline(text: string, keepLinks = false): string {
   // Link text excludes `[`, so a run of unmatched brackets is scanned once, not once per bracket.
-  return text.replace(/!\[([^[\]]*)\]\([^)\s]*\)/g, "$1").replace(/\[([^[\]]+)\]\([^)\s]*\)/g, "$1").replace(BOLD_OPEN, "$1").replace(BOLD_CLOSE, "").replaceAll("`", "").trim();
+  return text.replace(/!?\[([^\[\]]*)\]\(([^)\s\[]{0,2048})\)/g, (_, label: string, url: string) => keepLinks ? `${label}${label ? " " : ""}(${url})` : label).replace(BOLD_OPEN, "$1").replace(BOLD_CLOSE, "").replaceAll("`", "").trim();
 }
 
 /** How a line runs into the next once its line break is gone: items stay a list, and a bare heading or last item ends a sentence. */
@@ -65,24 +72,27 @@ export function plainText(markdown: string | undefined): string {
     .map((b) => ({ ...b, text: inline(b.text) }))
     .filter((b) => b.text);
   const joined = blocks.map((b, i) => b.text + joint(b, blocks[i + 1])).join("");
-  return joined.replace(STASHED, (_, i: string) => code[Number(i)] ?? "").replace(/\s+/g, " ").trim();
+  return unstash(joined, code).replace(/\s+/g, " ").trim();
 }
 
 /** Markdown as readable multiline text for chat messages. Code keeps its contents verbatim. */
-export function readableText(markdown: string | undefined): string {
+export function readableText(markdown: string | undefined, options: { keepLinks?: boolean } = {}): string {
   const code: string[] = [];
   const stash = (body: string) => `${STASH}${code.push(body) - 1}${STASH}`;
   const source = (markdown ?? "")
     .replaceAll(STASH, "")
-    .replace(/```[^\n`]*\n?([\s\S]*?)(?:```|$)/g, (_, body: string) => stash(body.replace(/\n$/, "")))
+    .replace(/```([^\n`]*)\n?([\s\S]*?)(?:```|$)/g, (_, info: string, body: string) => stash([options.keepLinks ? info : "", body.replace(/\n$/, "")].filter(Boolean).join("\n")))
     .replace(/`([^`\n]+)`/g, (_, body: string) => stash(body));
   const lines = source.split("\n").map((line) => {
     if (RULE.test(line)) return "";
     const item = LIST_ITEM.exec(line);
-    if (item) return `• ${inline(item[1] ?? "")}`;
-    return inline(block(line).text);
+    if (item) {
+      const number = /^\s*(\d{1,3}[.)])\s+/.exec(line)?.[1];
+      return `${number ?? "•"} ${inline(item[1] ?? "", options.keepLinks)}`;
+    }
+    return inline(block(line).text, options.keepLinks);
   });
-  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim().replace(STASHED, (_, i: string) => code[Number(i)] ?? "");
+  return unstash(lines.join("\n").replace(/\n{3,}/g, "\n\n").trim(), code);
 }
 
 /**
@@ -154,3 +164,6 @@ export const INVISIBLE_RE = /[\p{Cf}\u{E0000}-\u{E007F}\u115F\u1160\u3164\uFFA0]
 export function revealInvisible(text: string): string {
   return text.replace(INVISIBLE_RE, (c) => `⟨U+${c.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0")}⟩`);
 }
+
+/** Detect characters that are visually hidden or change text direction. */
+export const hasInvisible = (text: string): boolean => new RegExp(INVISIBLE_RE.source, "u").test(text);

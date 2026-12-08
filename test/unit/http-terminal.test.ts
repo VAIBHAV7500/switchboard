@@ -7,7 +7,7 @@ import { createStore, migrate, openDb, type Store } from "../../src/server/db";
 import { createServer, MAX_BODY_BYTES, MAX_TERMINALS, type AppServer, type HttpDeps } from "../../src/server/http";
 import { LaunchError, type LaunchRequest, type LaunchResult } from "../../src/server/launcher";
 import type { OpenTerminal, OpenTerminalOptions, TerminalHandle } from "../../src/server/terminal";
-import { typeMessage } from "../../src/server/routes/session-actions";
+import { typeMessage } from "../../src/server/session-input";
 import { MAX_INPUT_CHARS, type TmuxRun } from "../../src/server/tmux";
 import { BunWebSocket, session, signedIn, tmp } from "../helpers";
 

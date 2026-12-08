@@ -70,6 +70,10 @@ describe("parseUpdate", () => {
 });
 
 describe("startPolling", () => {
+  test("preserves the Telegram message date for replay protection", () => {
+    expect(parseUpdate({ message: { text: "hello", date: 123, from: { id: 1 }, chat: { id: 2, type: "private" } } })).toMatchObject({ sentAt: 123000 });
+  });
+
   test("hands over each update once, confirming it by offset; a failed poll is reported and retried", async () => {
     let polls = 0;
     const fake = fakeFetch((method) => {

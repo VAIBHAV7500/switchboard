@@ -2,15 +2,17 @@
 /**
  * Switchboard PermissionRequest hook: lets the dashboard answer a permission prompt.
  *
- * Off unless $SWITCHBOARD_HOME/config.json has `"webApprovals": true` (`sb approvals on`): it then exits at once
+ * When $SWITCHBOARD_HOME/config.json does not have `"webApprovals": true` (`sb approvals on`), it exits at once
  * with no output, and Claude's own dialog is the only way to answer, exactly as without sb.
  *
  * When on, and a Switchboard server is running (fresh heartbeat), it records the request to the spool and waits
  * up to 10 minutes for $SWITCHBOARD_HOME/approvals/<request id>.json, which the server writes when you click
- * Approve or Deny. Claude's terminal dialog stays usable meanwhile: whichever answers first wins.
+ * Approve or Deny, including supported answers, denial notes, and session-scoped permission updates.
+ * Claude's terminal dialog stays usable meanwhile: whichever answers first wins.
  *
  * Self-contained (node:* + the sibling hook shim). Prints at most one decision line (the hook
- * protocol) and nothing else. Always exits 0.
+ * protocol) and nothing else. Always exits 0. See src/server/integrations/DESIGN.md,
+ * "Hook protocol and compatibility", for the server and hook protocol.
  */
 import { randomBytes } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -29,13 +31,19 @@ export const DENY_MESSAGE = "Denied from Switchboard by the user.";
 const SESSION_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 /**
  * Tools whose "permission dialog" is really an interaction the dashboard can't complete: a plan review
- * has more than yes/no. These are answered in the terminal only. (AskUserQuestion is answered with
- * `answers`, below: a plain allow leaves the question unanswered.)
+ * has more than yes/no. Legacy servers handle these in the terminal; capable servers can handle plans.
+ * AskUserQuestion uses `answers`, below: a plain allow leaves the question unanswered.
  */
 export const TERMINAL_ONLY_TOOLS = new Set(["ExitPlanMode"]);
 export const QUESTION_TOOL = "AskUserQuestion";
-const ANSWER_MAX = 1000;
+export const ANSWER_MAX = 1000;
+export const DENY_NOTE_MAX = 2000;
+export const PERMISSION_RULES_MAX = 8;
+export const PERMISSION_TOOL_NAME_MAX = 200;
+export const PERMISSION_RULE_CONTENT_MAX = 1000;
+export const PERMISSION_SUGGESTIONS_MAX = 4;
 const TEXT_MAX = 1000;
+export const PLAN_MAX = 30_000;
 
 export type Behavior = "allow" | "deny" | "none";
 export type Outcome = "allow" | "deny" | "resolved" | "timeout" | "no-server" | "cancelled";
@@ -63,10 +71,45 @@ export function serverAlive(home: string, nowMs: number): boolean {
   }
 }
 
+export type PermissionUpdate = { type: "addRules"; behavior: "allow"; destination: "session"; rules: Array<{ toolName: string; ruleContent?: string }> } | { type: "setMode"; mode: "default" | "acceptEdits"; destination: "session" };
+
+function exactKeys(value: Json, keys: string[]): boolean {
+  return Object.keys(value).every((key) => keys.includes(key));
+}
+
+function validRules(value: unknown, strict = false): value is Array<{ toolName: string; ruleContent?: string }> {
+  return Array.isArray(value) && value.length > 0 && value.length <= PERMISSION_RULES_MAX && value.every((r) => isObj(r) && (!strict || exactKeys(r, ["toolName", "ruleContent"])) && typeof r.toolName === "string" && r.toolName.length > 0 && r.toolName.length <= PERMISSION_TOOL_NAME_MAX && (r.ruleContent === undefined || (typeof r.ruleContent === "string" && r.ruleContent.length <= PERMISSION_RULE_CONTENT_MAX)));
+}
+
+function validPermissions(value: unknown): value is PermissionUpdate[] {
+  return Array.isArray(value) && value.length <= PERMISSION_SUGGESTIONS_MAX && value.every((p) => isObj(p) && p.destination === "session" && ((p.type === "addRules" && exactKeys(p, ["type", "behavior", "destination", "rules"]) && p.behavior === "allow" && validRules(p.rules, true)) || (p.type === "setMode" && exactKeys(p, ["type", "mode", "destination"]) && (p.mode === "default" || p.mode === "acceptEdits"))));
+}
+
+function suggestions(value: unknown): unknown[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const destinations = ["userSettings", "projectSettings", "localSettings", "session", "cliArg"];
+  const items: unknown[] = [];
+  for (const p of value) {
+    if (!isObj(p) || p.type !== "addRules" || p.behavior !== "allow" || typeof p.destination !== "string" || !destinations.includes(p.destination) || !validRules(p.rules)) continue;
+    items.push({ type: "addRules", behavior: "allow", destination: p.destination, rules: p.rules.map((r) => ({ toolName: r.toolName, ...(r.ruleContent !== undefined ? { ruleContent: r.ruleContent } : {}) })) });
+    if (items.length === PERMISSION_SUGGESTIONS_MAX) break;
+  }
+  return items.length ? items : undefined;
+}
+
+export function serverSupportsPlan(home: string): boolean {
+  try {
+    const heartbeat: unknown = JSON.parse(readFileSync(join(approvalsDirOf(home), HEARTBEAT), "utf8"));
+    return isObj(heartbeat) && typeof heartbeat.v === "number" && heartbeat.v >= 2 && Array.isArray(heartbeat.caps) && heartbeat.caps.includes("plan");
+  } catch { return false; }
+}
+
 export interface Decision {
   behavior: Behavior;
   /** AskUserQuestion's answers, by question position (allow only). */
   answers?: string[];
+  message?: string;
+  permissions?: PermissionUpdate[];
 }
 
 const isAnswers = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every((a) => typeof a === "string" && a.trim() !== "" && a.length <= ANSWER_MAX);
@@ -83,10 +126,12 @@ export function readDecision(path: string): Decision | undefined {
   try {
     const decision: unknown = JSON.parse(raw);
     if (!isObj(decision)) return undefined;
-    const { behavior, answers } = decision;
+    const { behavior, answers, message, permissions } = decision;
     if (behavior !== "allow" && behavior !== "deny" && behavior !== "none") return undefined;
-    if (answers === undefined) return { behavior };
-    return behavior === "allow" && isAnswers(answers) ? { behavior, answers } : undefined;
+    if (answers !== undefined && (behavior !== "allow" || !isAnswers(answers))) return undefined;
+    if (message !== undefined && (behavior !== "deny" || typeof message !== "string" || message.trim().length === 0 || message.trim().length > DENY_NOTE_MAX)) return undefined;
+    if (permissions !== undefined && (behavior !== "allow" || !validPermissions(permissions))) return undefined;
+    return { behavior, ...(answers !== undefined ? { answers } : {}), ...(message !== undefined ? { message: message.trim() } : {}), ...(permissions !== undefined ? { permissions } : {}) };
   } catch {
     return undefined;
   }
@@ -103,6 +148,8 @@ export interface WaitOptions {
 export interface WaitResult {
   outcome: Outcome;
   answers?: string[];
+  message?: string;
+  permissions?: PermissionUpdate[];
 }
 
 /** Polls for this request's decision until it arrives, the server goes away, or the deadline passes. */
@@ -113,7 +160,7 @@ export async function waitForDecision(o: WaitOptions): Promise<WaitResult> {
   for (;;) {
     const decision = readDecision(file);
     if (decision?.behavior === "none") return { outcome: "resolved" };
-    if (decision) return { outcome: decision.behavior, ...(decision.answers ? { answers: decision.answers } : {}) };
+    if (decision) return { outcome: decision.behavior, ...(decision.answers ? { answers: decision.answers } : {}), ...(decision.message ? { message: decision.message } : {}), ...(decision.permissions ? { permissions: decision.permissions } : {}) };
     if (!serverAlive(o.home, now())) return { outcome: "no-server" };
     if (now() >= o.deadlineMs) return { outcome: "timeout" };
     await sleep(POLL_MS);
@@ -132,13 +179,21 @@ export interface Waiting {
   toolInput: unknown;
   cwd: string;
   waitUntil: string;
+  permissionSuggestions?: unknown;
 }
 
 /** The request, as one spool line; an input too big for a line is dropped rather than the line. */
 export function waitingLine(w: Waiting, ts: string, env: Env): string {
-  const payload = { event: "waiting", request_id: w.id, session_id: w.sessionId, tool_name: text(w.toolName, 200), tool_input: truncateStrings(w.toolInput), cwd: text(w.cwd), wait_until: w.waitUntil };
+  const permissionSuggestions = suggestions(w.permissionSuggestions);
+  const input = w.toolName === "ExitPlanMode" && isObj(w.toolInput) && typeof w.toolInput.plan === "string"
+    ? { ...(truncateStrings(w.toolInput) as Json), plan: truncateStrings(w.toolInput.plan, PLAN_MAX) }
+    : truncateStrings(w.toolInput);
+  const payload = { hook_caps: ["deny_message", "permissions", "plan"], ...(permissionSuggestions ? { permission_suggestions: permissionSuggestions } : {}), event: "waiting", request_id: w.id, session_id: w.sessionId, tool_name: text(w.toolName, 200), tool_input: input, cwd: text(w.cwd), wait_until: w.waitUntil };
   const line = envelope(ts, env, payload);
-  return Buffer.byteLength(line) <= MAX_LINE_BYTES ? line : envelope(ts, env, { ...payload, tool_input: {}, input_dropped: true });
+  if (Buffer.byteLength(line) <= MAX_LINE_BYTES) return line;
+  const { permission_suggestions: _dropped, ...withoutSuggestions } = payload;
+  const smaller = envelope(ts, env, withoutSuggestions);
+  return Buffer.byteLength(smaller) <= MAX_LINE_BYTES ? smaller : envelope(ts, env, { ...withoutSuggestions, tool_input: {}, input_dropped: true });
 }
 
 export function endedLine(id: string, sessionId: string, outcome: Outcome, ts: string, env: Env): string {
@@ -157,8 +212,8 @@ export function answeredInput(toolInput: unknown, answers: string[]): Json | und
 }
 
 /** The documented PermissionRequest decision, as the single stdout line. */
-export function decisionOutput(behavior: "allow" | "deny", updatedInput?: Json): string {
-  const decision = behavior === "deny" ? { behavior, message: DENY_MESSAGE } : updatedInput ? { behavior, updatedInput } : { behavior };
+export function decisionOutput(behavior: "allow" | "deny", updatedInput?: Json, message?: string, permissions?: PermissionUpdate[]): string {
+  const decision = behavior === "deny" ? { behavior, message: message ?? DENY_MESSAGE } : { behavior, ...(updatedInput ? { updatedInput } : {}), ...(permissions ? { updatedPermissions: permissions } : {}) };
   return `${JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } })}\n`;
 }
 
@@ -175,13 +230,15 @@ async function main(env: Env): Promise<void> {
   if (!approvalsEnabled(home)) return;
   const p = isObj(payload) ? payload : {};
   const sessionId = typeof p.session_id === "string" && SESSION_RE.test(p.session_id) ? p.session_id : undefined;
-  if (!sessionId || p.hook_event_name !== "PermissionRequest" || TERMINAL_ONLY_TOOLS.has(text(p.tool_name))) return;
+  if (!sessionId || p.hook_event_name !== "PermissionRequest") return;
   const startMs = Date.now();
-  if (!serverAlive(home, startMs)) return;
+  if (!serverAlive(home, startMs) || (p.tool_name === "ExitPlanMode" && !serverSupportsPlan(home))) return;
 
   const id = randomBytes(8).toString("hex");
   const waitUntil = new Date(startMs + WAIT_MS).toISOString();
-  append(env, waitingLine({ id, sessionId, toolName: text(p.tool_name), toolInput: p.tool_input ?? null, cwd: text(p.cwd), waitUntil }, new Date(startMs).toISOString(), env));
+  const line = waitingLine({ id, sessionId, toolName: text(p.tool_name), toolInput: p.tool_input ?? null, cwd: text(p.cwd), waitUntil, permissionSuggestions: p.permission_suggestions }, new Date(startMs).toISOString(), env);
+  const sentSuggestions = (JSON.parse(line) as { payload: { permission_suggestions?: unknown[] } }).payload.permission_suggestions;
+  append(env, line);
   let finished = false;
   const finish = (outcome: Outcome) => {
     if (finished) return;
@@ -199,23 +256,29 @@ async function main(env: Env): Promise<void> {
       process.exit(0);
     });
   }
-  const { outcome, answers } = await waitForDecision({ home, id, deadlineMs: startMs + WAIT_MS });
+  const { outcome, answers, message, permissions } = await waitForDecision({ home, id, deadlineMs: startMs + WAIT_MS });
   finish(outcome);
-  const line = output(outcome, text(p.tool_name), p.tool_input, answers);
+  const decisionLine = output(outcome, text(p.tool_name), p.tool_input, answers, message, permissions, sentSuggestions);
   // Awaited so the decision is fully written before process.exit.
-  if (line) await Bun.write(Bun.stdout, line);
+  if (decisionLine) await Bun.write(Bun.stdout, decisionLine);
 }
 
 /**
  * What to print for an outcome. A question is only ever allowed with its answers: a plain allow would leave
  * it unanswered, so without fitting answers nothing is printed and the terminal dialog decides.
  */
-export function output(outcome: Outcome, toolName: string, toolInput: unknown, answers?: string[]): string | undefined {
-  if (outcome === "deny") return decisionOutput("deny");
+export function output(outcome: Outcome, toolName: string, toolInput: unknown, answers?: string[], message?: string, permissions?: PermissionUpdate[], sentSuggestions?: unknown[]): string | undefined {
+  if (outcome === "deny") return decisionOutput("deny", undefined, message);
   if (outcome !== "allow") return undefined;
-  if (toolName !== QUESTION_TOOL) return decisionOutput("allow");
+  if (permissions?.some((p) => toolName === "ExitPlanMode" ? p.type !== "setMode" : p.type !== "addRules")) return undefined;
+  if (permissions?.some((p) => p.type === "addRules" && (p.destination !== "session" || !sentSuggestions?.some((s) => {
+    if (!isObj(s) || s.type !== p.type || s.behavior !== p.behavior || !validRules(s.rules)) return false;
+    return s.rules.length === p.rules.length && s.rules.every((r, i) => r.toolName === p.rules[i]?.toolName && r.ruleContent === p.rules[i]?.ruleContent);
+  })))) return undefined;
+  if (toolName === "ExitPlanMode") return decisionOutput("allow", isObj(toolInput) ? toolInput : {}, undefined, permissions);
+  if (toolName !== QUESTION_TOOL) return decisionOutput("allow", undefined, undefined, permissions);
   const updatedInput = answers ? answeredInput(toolInput, answers) : undefined;
-  return updatedInput ? decisionOutput("allow", updatedInput) : undefined;
+  return updatedInput ? decisionOutput("allow", updatedInput, undefined, permissions) : undefined;
 }
 
 if (import.meta.main) {

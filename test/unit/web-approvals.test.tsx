@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { Approval } from "../../src/core/types";
 import { ApprovalSection } from "../../web/components/ApprovalSection";
 import { SessionModal } from "../../web/components/SessionModal";
-import { answerQuestion, decideApproval, fetchApprovals } from "../../web/lib/api";
+import { answerQuestion, decideApproval, decidePlan, fetchApprovals } from "../../web/lib/api";
 import { parseMessage } from "../../web/lib/live";
 import { initialState, reducer } from "../../web/lib/store";
 import { hasInvisible, inputText, isShortened, pendingApprovalFor, revealInvisible } from "../../web/lib/view";
@@ -77,10 +77,37 @@ describe("the approval section", () => {
   test("a plan review points at the terminal, not at turning approvals on; a question (approvals off) points at turning them on", () => {
     const plan = { ...S, pendingPermission: { toolName: "ExitPlanMode", summary: "ExitPlanMode", since: at(1) } };
     const html = renderToStaticMarkup(<ApprovalSection session={plan} canOpenTerminal />);
-    expect(html).toContain("the dashboard can&#x27;t give it");
+    expect(html).toContain("To enable dashboard plan reviews");
     expect(html).not.toContain("sb approvals on");
+    const off = renderToStaticMarkup(<ApprovalSection session={plan} canOpenTerminal webApprovals={false} />);
+    expect(off).toContain("Turn on web approvals");
+    expect(off).not.toContain("sb install");
+    const on = renderToStaticMarkup(<ApprovalSection session={plan} canOpenTerminal webApprovals={true} />);
+    expect(on).toContain("Run sb install and restart this session");
     const question = { ...S, pendingPermission: { toolName: "AskUserQuestion", summary: "AskUserQuestion", since: at(1) } };
     expect(renderToStaticMarkup(<ApprovalSection session={question} canOpenTerminal />)).toContain("sb approvals on");
+  });
+
+  test("a waiting plan renders markdown and its review actions", () => {
+    const html = renderToStaticMarkup(<ApprovalSection session={S} approval={approval({ toolName: "ExitPlanMode", input: { plan: "# Proposal\n\n**Build** it" } })} canOpenTerminal />);
+    expect(html).toContain("data-plan-review");
+    expect(html).toContain("<strong>Build</strong>");
+    expect(html).toContain("Approve plan");
+    expect(html).toContain("Approve, auto-accept edits");
+    expect(html).toContain("What should change? (optional)");
+    expect(html).toContain("Keep planning");
+    expect(html).not.toContain("data-approval-input");
+  });
+
+  test("warns about invisible characters in every plan field while retaining approval", () => {
+    for (const input of [{ plan: "a\u200bb" }, { plan: "safe", planFilePath: "/tmp/a\u200b" }, { plan: "safe", extra: "a\u200bb" }]) {
+      const html = renderToStaticMarkup(<ApprovalSection session={S} approval={approval({ toolName: "ExitPlanMode", input })} canOpenTerminal />);
+      expect(html).toContain('role="alert"');
+      expect(html).toContain("data-approval-invisible");
+      expect(html).toContain("⟨U+200B⟩");
+      expect(html).toContain("Approve plan");
+      expect(html).not.toContain("disabled=");
+    }
   });
 
   describe("a waiting question", () => {
@@ -148,6 +175,17 @@ describe("api", () => {
     expect(calls[1]?.init?.method).toBe("POST");
     expect(calls[1]?.init?.body).toBe(JSON.stringify({ decision: "allow" }));
     await expect(decideApproval("0123456789abcdef", "deny", reply(409, { error: "this request was already answered (terminal)" }))).rejects.toThrow("already answered (terminal)");
+  });
+
+  test("plan decisions send the chosen mode or feedback", async () => {
+    const calls: Array<RequestInit | undefined> = [];
+    const reply = async (_url: string, init?: RequestInit) => (calls.push(init), Response.json({ approval: approval() }));
+    await decidePlan("0123456789abcdef", { decision: "allow", mode: "default" }, reply);
+    await decidePlan("0123456789abcdef", { decision: "allow", mode: "acceptEdits" }, reply);
+    await decidePlan("0123456789abcdef", { decision: "deny", message: "Change the tests" }, reply);
+    expect(calls.map((call) => JSON.parse(String(call?.body)))).toEqual([
+      { decision: "allow", mode: "default" }, { decision: "allow", mode: "acceptEdits" }, { decision: "deny", message: "Change the tests" },
+    ]);
   });
 
   test("answering a question posts the answers in order", async () => {

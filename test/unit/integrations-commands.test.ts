@@ -11,6 +11,7 @@ describe("chat commands", () => {
     expect(parseCommand("ls").name).toBe("list");
     expect(parseCommand("/start").name).toBe("help");
     expect(parseCommand("").name).toBe("help");
+    for (const name of ["constructor", "toString", "__proto__"]) expect(parseCommand(name).name).toBe("unknown");
   });
   test("selects sorted live parent sessions by number, id and name", () => {
     const waiting = { ...base, sessionId: "fedc1234", status: "waiting_for_input" as const, project: "other" };
@@ -37,7 +38,7 @@ describe("chat commands", () => {
   });
   test("posts commands and acknowledges every press, including ended sessions", async () => {
     const posts: string[] = [], edits: string[] = [], answers: Array<string | undefined> = [];
-    const commands = createCommands({ store: { listSessions: () => [base] } as unknown as Store, channel: () => ({ kind: "telegram", post: async (m) => { posts.push(m.text); return { chat: "1", id: "1" }; }, edit: async (_ref, m) => { edits.push(m.text); } }), screen: () => ({ ok: true, text: "screen" }), afk: () => ({ on: false, channel: null }), setAfk: () => undefined, log: () => {}, now: () => now });
+    const commands = createCommands({ textGate: () => "off", store: { listSessions: () => [base] } as unknown as Store, channel: () => ({ kind: "telegram", post: async (m) => { posts.push(m.text); return { chat: "1", id: "1" }; }, edit: async (_ref, m) => { edits.push(m.text); } }), screen: () => ({ ok: true, text: "screen" }), afk: () => ({ on: false, channel: null }), setAfk: () => undefined, log: () => {}, now: () => now });
     await commands.handleText("telegram", "/list");
     await commands.handlePress("telegram", { data: encodeCommandAction({ kind: "detail", id: base.sessionId }), ref: { chat: "1", id: "1" }, done: (note) => answers.push(note) });
     await commands.handlePress("telegram", { data: encodeCommandAction({ kind: "refresh", id: "missing" }), ref: { chat: "1", id: "1" }, done: (note) => answers.push(note) });
@@ -99,13 +100,13 @@ describe("chat commands", () => {
   test("command failures are logged and every press is acknowledged once", async () => {
     const logs: string[] = [], replies: Array<string | undefined> = [], messages: string[] = [];
     const channel = { kind: "slack" as const, post: async (m: { text: string }) => { messages.push(m.text); throw new Error("offline"); }, edit: async () => { throw new Error("offline"); } };
-    const commands = createCommands({ store: { listSessions: () => [base, { ...base, sessionId: "abcd9999" }] } as unknown as Store, channel: () => channel, screen: () => ({ ok: false, error: "No terminal" }), afk: () => ({ on: false, channel: null }), setAfk: () => "AFK unavailable", log: (line) => logs.push(line), now: () => now });
+    const commands = createCommands({ textGate: () => "off", store: { listSessions: () => [base, { ...base, sessionId: "abcd9999" }] } as unknown as Store, channel: () => channel, screen: () => ({ ok: false, error: "No terminal" }), afk: () => ({ on: false, channel: null }), setAfk: () => "AFK unavailable", log: (line) => logs.push(line), now: () => now });
     await commands.handleText("slack", "status abcd");
     await commands.handleText("slack", "screen 1");
     await commands.handleText("slack", "afk on");
     expect(messages[0]).toContain("Which one?");
     expect(messages[1]).toContain("No terminal");
-    expect(messages[2]).toContain("AFK unavailable");
+    expect(messages[2]).toContain("dashboard");
     for (const data of ["bad", "sb:l", "sb:s:abcd1234:d", "sb:s:missing:r"]) {
       let calls = 0;
       await commands.handlePress("slack", { data, ref: { chat: "1", id: "2" }, done: (note) => { calls++; replies.push(note); } });
@@ -113,6 +114,8 @@ describe("chat commands", () => {
     }
     expect(replies[0]).toContain("unavailable");
     expect(replies.slice(1).every((note) => note?.includes("Couldn’t"))).toBe(true);
+    expect(logs).toContain("sb: Slack command: screen");
+    expect(logs.some((line) => line.includes("screen 1"))).toBe(false);
     expect(logs.length).toBeGreaterThanOrEqual(6);
   });
 
@@ -122,26 +125,18 @@ describe("chat commands", () => {
     let state: { on: boolean; channel: "telegram" | "slack" | null } = { on: false, channel: null };
     let error: string | undefined;
     const commands = createCommands({
-      store: { listSessions: () => [] } as unknown as Store,
+      textGate: () => "off", store: { listSessions: () => [] } as unknown as Store,
       channel: () => ({ kind: "telegram", post: async (m) => { posts.push(m.text); return { chat: "1", id: "1" }; }, edit: async () => {} }),
       screen: () => ({ ok: true, text: "" }), afk: () => state,
       setAfk: (on, kind) => { calls.push([on, kind]); return error; }, log: () => {}, now: () => now,
     });
-    await commands.handleText("telegram", "afk on");
-    expect(calls).toEqual([[true, "telegram"]]);
-    expect(posts).toEqual([]);
-    state = { on: true, channel: "telegram" };
-    await commands.handleText("telegram", "afk on");
-    expect(posts.pop()).toBe("🟢 AFK mode is already on here.");
-    expect(calls).toHaveLength(1);
-    state = { on: true, channel: "slack" };
-    await commands.handleText("telegram", "afk on");
-    expect(calls).toHaveLength(2);
-    expect(posts).toEqual([]);
+    for (const current of [{ on: false, channel: null }, { on: true, channel: "telegram" }, { on: true, channel: "slack" }] as const) {
+      state = current;
+      await commands.handleText("telegram", "afk on");
+      expect(posts.pop()).toContain("dashboard");
+    }
+    expect(calls).toEqual([]);
     state = { on: false, channel: null };
-    error = "Cannot enable AFK";
-    await commands.handleText("telegram", "afk on");
-    expect(posts.pop()).toBe(error);
     error = undefined;
     await commands.handleText("telegram", "afk off");
     expect(calls.at(-1)).toEqual([false, "telegram"]);
@@ -158,7 +153,7 @@ describe("chat commands", () => {
   test("ended detail and screen presses preserve the list; refresh presses edit it", async () => {
     const edits: string[] = [];
     const commands = createCommands({
-      store: { listSessions: () => [] } as unknown as Store,
+      textGate: () => "off", store: { listSessions: () => [] } as unknown as Store,
       channel: () => ({ kind: "telegram", post: async () => { throw new Error("unexpected post"); },
         edit: async (_ref, m) => { edits.push(m.text); } }),
       screen: () => ({ ok: true, text: "" }), afk: () => ({ on: false, channel: null }),
@@ -177,7 +172,7 @@ describe("chat commands", () => {
 
   test("empty status and screen show the empty list", async () => {
     const posts: string[] = [];
-    const commands = createCommands({ store: { listSessions: () => [] } as unknown as Store,
+    const commands = createCommands({ textGate: () => "off", store: { listSessions: () => [] } as unknown as Store,
       channel: () => ({ kind: "telegram", post: async (m) => { posts.push(m.text); return { chat: "1", id: "1" }; }, edit: async () => {} }),
       screen: () => ({ ok: true, text: "" }), afk: () => ({ on: false, channel: null }), setAfk: () => undefined, log: () => {}, now: () => now });
     await commands.handleText("telegram", "status");
@@ -217,11 +212,11 @@ describe("chat commands", () => {
   test("reply command and buttons require unambiguous targets and current state", async () => {
     const current = { ...base, status: "waiting_for_input" as const };
     const posts: string[] = [], sent: string[] = [], notes: Array<string | undefined> = [];
-    let target = { sessionId: current.sessionId, statusTs: current.statusTs };
+    let target = { type: "session" as const, sessionId: current.sessionId, statusTs: current.statusTs };
     let on = true;
     let metadata = "";
     const commands = createCommands({
-      store: { listSessions: () => [current] } as unknown as Store,
+      textGate: () => on ? undefined : "off", store: { listSessions: () => [current] } as unknown as Store,
       channel: () => ({ kind: "telegram", post: async (m) => { posts.push(m.text); return { chat: "1", id: "2" }; }, edit: async () => {}, ask: async (p) => { metadata = p.metadata; return { chat: "1", id: "3" }; } }),
       screen: () => ({ ok: true, text: "" }), afk: () => ({ on, channel: "telegram" }), afkReplies: () => true,
       setAfk: () => undefined, log: () => {}, now: () => now,
@@ -235,12 +230,73 @@ describe("chat commands", () => {
     expect(renderDetail(base, now, "/home/me", true).rows.flat().some((b) => b.label === "💬 Reply")).toBe(false);
     const press = () => commands.handlePress("telegram", { data: encodeCommandAction({ kind: "reply", id: current.sessionId }), ref: { chat: "1", id: "2" }, done: (note) => notes.push(note) });
     await press();
-    expect(metadata).toBe(`${current.sessionId}|${current.statusTs}`);
+    expect(JSON.parse(metadata)).toEqual(target);
     target = { ...target, statusTs: "old" };
     await press();
     on = false;
     await press();
     expect(notes).toEqual([undefined, "That message is out of date: repo has moved on. Use status to see it now.", "Replying from chat is off or unavailable."]);
+  });
+
+  test("numbered replies use the latest channel list snapshot and reject expired or changed sessions", async () => {
+    let time = now;
+    let items = [{ ...base, status: "waiting_for_input" as const }, { ...base, sessionId: "other1234", status: "idle" as const }];
+    const sent: string[] = [], posts: string[] = [];
+    const commands = createCommands({
+      textGate: () => "off", store: { listSessions: () => items } as unknown as Store,
+      channel: () => ({ kind: "telegram", post: async (m) => { posts.push(m.text); return { chat: "1", id: "1" }; }, edit: async () => {} }),
+      screen: () => ({ ok: true, text: "" }), afk: () => ({ on: true, channel: "telegram" }),
+      setAfk: () => undefined, log: () => {}, now: () => time,
+      sendReply: async (_kind, target) => { sent.push(`${target.sessionId}:${target.statusTs}`); },
+    });
+    await commands.handleText("telegram", "reply 1 hello");
+    expect(sent).toEqual([]);
+    await commands.handleText("telegram", "status");
+    await commands.handleText("telegram", "reply 1 hello");
+    expect(sent).toHaveLength(1);
+    sent.length = 0;
+    await commands.handleText("telegram", "list");
+    const first = liveSessions({ listSessions: () => items } as unknown as Store, time)[0]!;
+    items = items.map((s) => s.sessionId === first.sessionId ? s : { ...s, status: "waiting_for_input" as const });
+    await commands.handleText("telegram", "reply 1 hello");
+    expect(sent).toEqual([`${first.sessionId}:${first.statusTs}`]);
+    await commands.handleText("slack", "reply 1 hello");
+    expect(sent).toHaveLength(1);
+    items = items.map((s) => s.sessionId === first.sessionId ? { ...s, statusTs: "new" } : s);
+    await commands.handleText("telegram", "reply 1 hello");
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toBe(`${first.sessionId}:${first.statusTs}`);
+    await commands.handleText("telegram", "list");
+    time += 15 * 60_000 + 1;
+    await commands.handleText("telegram", "reply 1 hello");
+    expect(sent).toHaveLength(2);
+    expect(posts.at(-1)).toBe("Send list first, then reply <n> <text> — or use the Reply button.");
+  });
+
+  test("status and screen numbers follow the latest fresh list for each channel", async () => {
+    let time = now;
+    let items: SessionState[] = [{ ...base, status: "waiting_for_input" }, { ...base, sessionId: "other", project: "other", status: "idle" }];
+    const screens: string[] = [], posts: string[] = [];
+    const commands = createCommands({
+      store: { listSessions: () => items } as unknown as Store,
+      channel: () => ({ kind: "telegram", post: async (m) => { posts.push(m.text); return { chat: "1", id: "1" }; }, edit: async () => {} }),
+      screen: (s) => { screens.push(s.sessionId); return { ok: true, text: "screen" }; },
+      afk: () => ({ on: false, channel: null }), textGate: () => "off", setAfk: () => undefined, log: () => {}, now: () => time,
+    });
+    await commands.handleText("telegram", "list");
+    items = items.map((s) => s.sessionId === "other" ? { ...s, status: "needs_approval" } : s);
+    await commands.handleText("telegram", "screen 1");
+    expect(screens.pop()).toBe(base.sessionId);
+    await commands.handleText("telegram", "status 1");
+    expect(posts.at(-1)).toContain("repo");
+    await commands.handleText("slack", "screen 1");
+    expect(screens.pop()).toBe("other");
+    items = items.filter((s) => s.sessionId !== base.sessionId);
+    await commands.handleText("telegram", "screen 1");
+    expect(posts.at(-1)).toContain("No live session matches");
+    time += 15 * 60_000 + 1;
+    await commands.handleText("telegram", "screen 1");
+    expect(screens.pop()).toBe("other");
   });
 
 });

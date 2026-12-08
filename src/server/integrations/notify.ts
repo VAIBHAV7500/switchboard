@@ -11,8 +11,10 @@ import { oneLine } from "../../core/text";
 import { STATUS_DATA } from "../../core/status";
 import { formatCost } from "../../core/usage";
 import { buildMessage, clampMarks, errorText, type Channel, type MessageRef, type OutMessage } from "./channel";
-import { clip, sessionLine, TEXT_MAX } from "./message";
+import { clip, TEXT_MAX } from "./message";
+import { sessionLine } from "../../core/story";
 import { REPLYABLE } from "./reply";
+import { encodeCommandAction, isSessionId } from "./commands";
 
 /** How long a Needs approval waits for the approval hook's request (whose own message then covers it). */
 export const APPROVAL_GRACE_MS = 3_000;
@@ -89,7 +91,7 @@ function statusBody(s: SessionState, canReply: boolean): string[] {
 
 /** The message for a session that just entered `s.status`. */
 export function renderStatus(s: SessionState, repliesEnabled = false): OutMessage {
-  const rows = repliesEnabled && REPLYABLE.includes(s.status) && /^[A-Za-z0-9_-]{1,48}$/.test(s.sessionId) ? [[{ label: "💬 Reply", data: `sb:s:${s.sessionId}:p` }]] : [];
+  const rows = repliesEnabled && REPLYABLE.includes(s.status) && isSessionId(s.sessionId) ? [[{ label: "💬 Reply", data: encodeCommandAction({ kind: "reply", id: s.sessionId }) }]] : [];
   return {
     ...buildMessage([{ text: `${TITLE[s.status] ?? STATUS_DATA[s.status].label} · ${sessionLine(s)}`, bold: true }, ...statusBody(s, rows.length > 0)], rows),
     ...(["ended", "idle"].includes(s.status) ? { silent: true } : {}),
@@ -130,7 +132,7 @@ export interface StatusNotifierDeps {
   /** AFK mode's current state; read on every call, so the dashboard and `sb afk` apply at once. */
   afk(): AfkState;
   channel(kind: ChannelKind): Channel | undefined;
-  afkReplies?(): boolean;
+  textGate(kind: ChannelKind): string | undefined;
   remember?(kind: ChannelKind, ref: MessageRef, sessionId: string, statusTs: string): void;
   log(message: string): void;
   now?: () => number;
@@ -232,7 +234,7 @@ export function createStatusNotifier(deps: StatusNotifierDeps): StatusNotifier {
       open.delete(id);
       await edit(older, closed(older.message, older.closeWith ?? SUPERSEDED_LINE));
     }
-    const message = renderStatus(s, afk.on && deps.afkReplies?.() === true);
+    const message = renderStatus(s, !deps.textGate(kind));
     try {
       const ref = await channel.post(message);
       deps.remember?.(kind, ref, s.sessionId, s.statusTs);
