@@ -26,7 +26,10 @@ sb-approve hook ──spool "waiting"──▶ ingest ──▶ approvals table
 | Decision | Why |
 |---|---|
 | Commands are pull-only, check the paired identity, and always answer in the private chat or DM | Session information is sent only when the paired person requests it, even when a Slack command is issued elsewhere |
-| Terminal screen content is sent only on request; typing is not offered yet | Reading a screen is distinct from controlling a session |
+| Replies require an explicit dashboard opt-in and AFK mode to be on | Typing into a session is a separate capability from reading its screen or receiving notifications |
+| Only the paired person can reply; messages beginning with `!`, `/` or `#` are refused | Identity and prefix checks prevent accidental commands and ambiguous chat messages from reaching a session |
+| Replies use the dashboard’s existing session typing path and reject stale message references | The same session checks apply and an old notification must not direct text to an unintended session |
+| The reply message registry is kept in memory and lost on restart | Old messages cannot retain a potentially stale route into a session after restart |
 | Foreign Slack slash commands are left unacknowledged | Another connection using the shared app can receive them |
 | Presses go through `decideApproval`, the dashboard's own path | The hook needs nothing new (no reinstall), and every check (still waiting, not too large, before the deadline, answers well formed) applies unchanged |
 | Outbound only: Telegram long polling, Slack Socket Mode | Nothing on the internet connects to this computer; the server still binds 127.0.0.1 |

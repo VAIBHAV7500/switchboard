@@ -7,6 +7,7 @@ import { Card, SettingRow, StatusChips } from "./SettingsParts";
 import { Badge } from "./ui/badge";
 import { Button, buttonVariants } from "./ui/button";
 import { Segmented } from "./ui/segmented";
+import { Switch } from "./ui/switch";
 
 export interface IntegrationsApi {
   load(): Promise<IntegrationStatus[]>;
@@ -35,7 +36,7 @@ export interface IntegrationsSettingsProps {
   /** The server's settings (where AFK mode sends requests); undefined while they load. */
   server?: ServerSettings;
   /** Picks where AFK mode sends messages, and what about. Turning it on and off isn't done here. */
-  onAfk(patch: { afkChannel?: ChannelKind; afkNotifyOn?: SessionStatus[] }): void;
+  onAfk(patch: { afkChannel?: ChannelKind; afkNotifyOn?: SessionStatus[]; afkReplies?: boolean }): void;
   /** A failed save or load of the server's settings, with a way to retry. */
   problem: ReactNode;
   /** Shown instead of AFK mode's settings until the server's settings arrive. */
@@ -100,11 +101,16 @@ function AfkCard({ server, connected, onAfk, problem, placeholder }: Pick<Integr
               )}
             </SettingRow>
           ) : null}
+          <SettingRow title="Let me reply to sessions from Slack or Telegram" description="What you send is typed into the session as if you typed it. Works only while AFK mode is on, from you only. Messages starting with !, / or # are refused.">
+            {({ controlId, descriptionId }) => (
+              <Switch id={controlId} checked={server.afkReplies ?? false} onCheckedChange={(afkReplies) => onAfk({ afkReplies })} aria-describedby={descriptionId} data-setting="afkReplies" />
+            )}
+          </SettingRow>
           <StatusChips title="Message me when a session is" name="afkNotifyOn" selected={server.afkNotifyOn} onChange={(afkNotifyOn) => onAfk({ afkNotifyOn })} />
           <p className="text-xs text-pretty text-muted-foreground" data-afk-privacy>
             While AFK mode is on, each request’s tool and input (shortened) are sent to {label}
             {server.afkNotifyOn.includes("waiting_for_input") ? ", and so is Claude’s last message when it’s your turn" : ""}. Requests wait 10 minutes; after that only the terminal can answer them.
-            SwitchBoard has to be running.
+            SwitchBoard has to be running. {server.afkReplies ? "Your replies are typed into the session." : ""}
           </p>
         </>
       ) : (

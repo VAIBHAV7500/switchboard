@@ -214,4 +214,33 @@ describe("chat commands", () => {
     } finally { db.close(); }
   });
 
+  test("reply command and buttons require unambiguous targets and current state", async () => {
+    const current = { ...base, status: "waiting_for_input" as const };
+    const posts: string[] = [], sent: string[] = [], notes: Array<string | undefined> = [];
+    let target = { sessionId: current.sessionId, statusTs: current.statusTs };
+    let on = true;
+    let metadata = "";
+    const commands = createCommands({
+      store: { listSessions: () => [current] } as unknown as Store,
+      channel: () => ({ kind: "telegram", post: async (m) => { posts.push(m.text); return { chat: "1", id: "2" }; }, edit: async () => {}, ask: async (p) => { metadata = p.metadata; return { chat: "1", id: "3" }; } }),
+      screen: () => ({ ok: true, text: "" }), afk: () => ({ on, channel: "telegram" }), afkReplies: () => true,
+      setAfk: () => undefined, log: () => {}, now: () => now,
+      lookup: () => target, remember: () => {}, sendReply: async (_kind, t, text) => { sent.push(`${t.sessionId}:${text}`); },
+    });
+    await commands.handleText("telegram", "reply repo hello");
+    expect(sent).toEqual([]);
+    await commands.handleText("telegram", "reply abcd hello world");
+    expect(sent).toEqual(["abcd1234:hello world"]);
+    expect(renderDetail(current, now, "/home/me", true).rows.flat().some((b) => b.label === "💬 Reply")).toBe(true);
+    expect(renderDetail(base, now, "/home/me", true).rows.flat().some((b) => b.label === "💬 Reply")).toBe(false);
+    const press = () => commands.handlePress("telegram", { data: encodeCommandAction({ kind: "reply", id: current.sessionId }), ref: { chat: "1", id: "2" }, done: (note) => notes.push(note) });
+    await press();
+    expect(metadata).toBe(`${current.sessionId}|${current.statusTs}`);
+    target = { ...target, statusTs: "old" };
+    await press();
+    on = false;
+    await press();
+    expect(notes).toEqual([undefined, "That message is out of date: repo has moved on. Use status to see it now.", "Replying from chat is off or unavailable."]);
+  });
+
 });

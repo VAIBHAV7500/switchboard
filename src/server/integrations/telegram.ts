@@ -47,7 +47,7 @@ export function telegramApi(token: string, deps: HttpDeps = {}): TelegramApi {
 export type TelegramEvent =
   /** `/start <code>`, sent by the pairing link. */
   | { kind: "start"; code: string; chatId: number; userId: number; isPrivate: boolean }
-  | { kind: "text"; text: string; chatId: number; userId: number; isPrivate: boolean }
+  | { kind: "text"; text: string; chatId: number; userId: number; isPrivate: boolean; replyTo?: number }
   | { kind: "press"; queryId: string; data: string; chatId: number; userId: number; messageId: number };
 
 const START_RE = /^\/start(?:@\w+)?\s+([A-Za-z0-9_-]{1,64})$/;
@@ -62,7 +62,8 @@ export function parseUpdate(update: unknown): TelegramEvent | undefined {
     const { id: chatId, type } = message.chat;
     if (!num(userId) || !num(chatId)) return undefined;
     if (code) return { kind: "start", code, chatId, userId, isPrivate: type === "private" };
-    return type === "private" ? { kind: "text", text: message.text, chatId, userId, isPrivate: true } : undefined;
+    const replyTo = isRecord(message.reply_to_message) && num(message.reply_to_message.message_id) ? message.reply_to_message.message_id : undefined;
+    return type === "private" ? { kind: "text", text: message.text, chatId, userId, isPrivate: true, ...(replyTo !== undefined ? { replyTo } : {}) } : undefined;
   }
   if (isRecord(query) && typeof query.id === "string" && typeof query.data === "string" && isRecord(query.from) && isRecord(query.message) && isRecord(query.message.chat)) {
     const { id: userId } = query.from;
@@ -125,6 +126,10 @@ const entities = (message: OutMessage) => message.marks?.map((mark) => ({
 export function telegramChannel(api: TelegramApi, chatId: number): Channel {
   return {
     kind: "telegram",
+    async ask(prompt) {
+      const sent = await api<{ message_id: number }>("sendMessage", { chat_id: chatId, text: prompt.text, reply_markup: { force_reply: true, input_field_placeholder: prompt.placeholder.slice(0, 64) } });
+      return { chat: String(chatId), id: String(sent.message_id) };
+    },
     async post(message) {
       const sent = await api<{ message_id: number }>("sendMessage", { chat_id: chatId, text: message.text, ...(message.marks?.length ? { entities: entities(message) } : {}), ...(message.silent ? { disable_notification: true } : {}), ...(message.rows.length ? { reply_markup: keyboard(message.rows) } : {}) });
       return { chat: String(chatId), id: String(sent.message_id) };

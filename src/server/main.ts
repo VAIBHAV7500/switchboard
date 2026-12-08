@@ -29,6 +29,9 @@ import { createAfkRelay, type AfkRelay } from "./integrations/afk";
 import { createStatusNotifier, type StatusNotifier } from "./integrations/notify";
 import { createIntegrations } from "./integrations/manager";
 import { createCommands, isCommandData } from "./integrations/commands";
+import { createReplies, createReplyRegistry } from "./integrations/reply";
+import { buildMessage } from "./integrations/channel";
+import { typeMessage } from "./routes/session-actions";
 import type { Press } from "./integrations/channel";
 import type { ChannelKind } from "../core/types";
 import { backfillRepos, ingestOnce, settleBackground, type IngestResult } from "./ingest";
@@ -144,6 +147,7 @@ export function routeIntegrationPress(kind: ChannelKind, press: Press, commands:
 }
 
 export async function runServer(env: Env = process.env): Promise<RunningServer> {
+  const sessionMessages = createReplyRegistry();
   const paths = appPaths(env);
   mkdirSync(paths.spoolDir, { recursive: true, mode: 0o700 });
   mkdirSync(paths.approvalsDir, { recursive: true, mode: 0o700 });
@@ -162,6 +166,7 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
   let relay: AfkRelay | undefined;
   let afkStatus: StatusNotifier | undefined;
   let commands: ReturnType<typeof createCommands> | undefined;
+  let replies: ReturnType<typeof createReplies> | undefined;
   // Another Bot API / Web API server: a self-hosted Telegram Bot API, or the fakes the AFK end-to-end test runs.
   const telegramApiBase = env.SWITCHBOARD_TELEGRAM_API;
   const slackApiBase = env.SWITCHBOARD_SLACK_API;
@@ -171,7 +176,13 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
       if (commands && relay) routeIntegrationPress(kind, press, commands, relay);
       else press.done("Switchboard is starting; try again.");
     },
-    onText: (kind, text) => void commands?.handleText(kind, text),
+    onText: (kind, text, context) => {
+      if (!context?.replyTo || text.startsWith("/")) { void commands?.handleText(kind, text); return; }
+      const target = sessionMessages.lookup(kind, context.replyTo);
+      if (target) void replies?.send(kind, target, text);
+      else void integrations.channel(kind)?.post(buildMessage(["I don’t know which session that message is about any more. Use reply <n> <text>, or the Reply button on a newer message."])).catch(() => {});
+    },
+    onReplySubmit: (kind, target, text) => void replies?.send(kind, target, text),
     ...(telegramApiBase ? { telegramApiBase } : {}),
     ...(slackApiBase ? { slackApiBase } : {}),
     log: (message) => console.log(message),
@@ -271,10 +282,20 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
     log: (message) => console.log(message),
   });
   const runTmux = tmuxRunner(env);
+  replies = createReplies({
+    store, afk: afkState, afkReplies: () => runtimeSettings().afkReplies,
+    channel: (kind) => integrations.channel(kind),
+    type: (id, text) => typeMessage({ store, terminal: { run: runTmux, uid: process.getuid?.() } }, id, text),
+    log: (message) => console.log(message),
+  });
   commands = createCommands({
     store,
     channel: (kind) => integrations.channel(kind),
     afk: afkState,
+    afkReplies: () => runtimeSettings().afkReplies,
+    remember: sessionMessages.remember,
+    lookup: sessionMessages.lookup,
+    sendReply: (kind, target, text) => replies!.send(kind, target, text),
     setAfk: (on, kind) => {
       const result = applySettings(on ? { afk: true, afkChannel: kind } : { afk: false });
       return typeof result === "string" ? result : undefined;
@@ -289,7 +310,7 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
     log: (message) => console.log(message),
   });
   const afk = relay;
-  const statusMessages = createStatusNotifier({ store, afk: afkState, channel: (kind) => integrations.channel(kind), log: (message) => console.log(message) });
+  const statusMessages = createStatusNotifier({ store, afk: afkState, afkReplies: () => runtimeSettings().afkReplies, remember: sessionMessages.remember, channel: (kind) => integrations.channel(kind), log: (message) => console.log(message) });
   afkStatus = statusMessages;
   integrations.start();
   const notifier = createMacNotifier(notifierOpts);

@@ -306,6 +306,8 @@ export interface ServerSettings {
   afkChannels: ChannelKind[];
   /** The statuses AFK mode messages you about; Needs approval covers the requests themselves. */
   afkNotifyOn: SessionStatus[];
+  /** Opt-in to typing replies into sessions while AFK; absent on older servers means off. */
+  afkReplies?: boolean;
   macNotificationsForcedOff: boolean;
 }
 

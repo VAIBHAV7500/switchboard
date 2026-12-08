@@ -52,6 +52,12 @@ describe("parseUpdate", () => {
     for (const text of ["hello", "/start"]) expect(parseUpdate({ message: { text, from: { id: 1 }, chat: { id: 2, type: "private" } } })).toEqual({ kind: "text", text, userId: 1, chatId: 2, isPrivate: true });
   });
 
+  test("retains the replied-to message id only when valid", () => {
+    const message = { text: "answer", from: { id: 1 }, chat: { id: 2, type: "private" }, reply_to_message: { message_id: 12 } };
+    expect(parseUpdate({ message })).toMatchObject({ kind: "text", replyTo: 12 });
+    expect(parseUpdate({ message: { ...message, reply_to_message: { message_id: "12" } } })).not.toHaveProperty("replyTo");
+  });
+
   test("a button press", () => {
     const u = { update_id: 2, callback_query: { id: "q1", data: "sb:x", from: { id: 7 }, message: { message_id: 11, chat: { id: 7 } } } };
     expect(parseUpdate(u)).toEqual({ kind: "press", queryId: "q1", data: "sb:x", chatId: 7, userId: 7, messageId: 11 });
@@ -113,6 +119,12 @@ describe("startPolling", () => {
 });
 
 describe("telegramChannel", () => {
+  test("asks for a reply with a bounded placeholder", async () => {
+    const fake = fakeFetch(() => ({ message_id: 99 }));
+    const channel = telegramChannel(telegramApi(TOKEN, { fetch: fake.fetch }), 42);
+    expect(await channel.ask!({ text: "Reply", placeholder: "x".repeat(70), metadata: "m" })).toEqual({ chat: "42", id: "99" });
+    expect(fake.calls[0]?.body).toEqual({ chat_id: 42, text: "Reply", reply_markup: { force_reply: true, input_field_placeholder: "x".repeat(64) } });
+  });
   test("formats UTF-16 entities and sends silent notifications only on post", async () => {
     const fake = fakeFetch((method) => (method === "sendMessage" ? { message_id: 99 } : true));
     const channel = telegramChannel(telegramApi(TOKEN, { fetch: fake.fetch }), 42);

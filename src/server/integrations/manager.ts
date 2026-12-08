@@ -6,7 +6,8 @@
 import { randomBytes } from "node:crypto";
 import { isRecord } from "../../core/json";
 import type { ChannelKind } from "../../core/types";
-import { errorText, type Channel, type Press } from "./channel";
+import { errorText, type Channel, type MessageRef, type Press } from "./channel";
+import type { ReplyTarget } from "./reply";
 import { connectedKinds, readCredentials, writeCredentials, type Credentials, type SlackCredentials, type TelegramCredentials } from "./credentials";
 import { APP_TOKEN_RE, BOT_TOKEN_RE, countConnections, MEMBER_ID_RE, replyEphemeral, slackApi, slackChannel, startSocket, type SlackPress, type SocketFactory } from "./slack";
 import { startPolling, telegramApi, telegramChannel, TOKEN_RE, type TelegramApi, type TelegramEvent } from "./telegram";
@@ -47,7 +48,8 @@ export interface IntegrationsDeps {
   /** integrations.json */
   path: string;
   onPress(kind: ChannelKind, press: Press): void;
-  onText?(kind: ChannelKind, text: string): void;
+  onText?(kind: ChannelKind, text: string, context?: { replyTo?: MessageRef }): void;
+  onReplySubmit?(kind: ChannelKind, target: ReplyTarget, text: string): void;
   fetch?: typeof fetch;
   telegramApiBase?: string;
   slackApiBase?: string;
@@ -125,7 +127,7 @@ export function createIntegrations(deps: IntegrationsDeps): Integrations {
     }
     if (event.kind === "text") {
       const c = creds.telegram;
-      if (c && event.isPrivate && event.userId === c.userId && event.chatId === c.chatId) deps.onText?.("telegram", event.text);
+      if (c && event.isPrivate && event.userId === c.userId && event.chatId === c.chatId) deps.onText?.("telegram", event.text, event.replyTo !== undefined ? { replyTo: { chat: String(event.chatId), id: String(event.replyTo) } } : undefined);
       return;
     }
     let answered = false;
@@ -197,10 +199,16 @@ export function createIntegrations(deps: IntegrationsDeps): Integrations {
       (press) => {
         // Only the connected member's direct messages carry these buttons; anything else is ignored.
         if (press.userId !== creds.slack?.userId) return;
-        deps.onPress("slack", { data: press.data, ref: { chat: press.channel, id: press.ts }, done: slackDone(press) });
+        deps.onPress("slack", { data: press.data, ref: { chat: press.channel, id: press.ts }, ...(press.trigger ? { trigger: press.trigger } : {}), done: slackDone(press) });
       },
       {
         onError: (message) => noteError("slack", message),
+        onReply: (reply) => {
+          if (!creds.slack || reply.userId !== creds.slack.userId) return;
+          const separator = reply.metadata.indexOf("|");
+          if (separator <= 0 || separator === reply.metadata.length - 1) return;
+          deps.onReplySubmit?.("slack", { sessionId: reply.metadata.slice(0, separator), statusTs: reply.metadata.slice(separator + 1) }, reply.text);
+        },
         onCommand: (command) => {
           const c = creds.slack;
           if (!c) return;
@@ -335,7 +343,7 @@ export function createIntegrations(deps: IntegrationsDeps): Integrations {
         throw e;
       }
     };
-    return { kind: channel.kind, post: (message) => track(channel.post(message)), edit: (ref, message) => track(channel.edit(ref, message)) };
+    return { kind: channel.kind, post: (message) => track(channel.post(message)), edit: (ref, message) => track(channel.edit(ref, message)), ...(channel.ask ? { ask: (prompt) => track(channel.ask!(prompt)) } : {}) };
   }
 
   function statusOf(kind: ChannelKind): IntegrationStatus {

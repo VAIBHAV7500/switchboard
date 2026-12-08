@@ -1,4 +1,4 @@
-/** Read-only, pull-only chat commands: they never type into a session. */
+/** Pull-only chat commands and opt-in session replies. */
 import { homedir } from "node:os";
 import { cardLine, readableText, revealInvisible } from "../../core/presentation";
 import { sortForStatus, STATUS_DATA } from "../../core/status";
@@ -7,18 +7,19 @@ import { relative } from "../../core/time";
 import type { ChannelKind, SessionState, SessionStatus } from "../../core/types";
 import { formatCost } from "../../core/usage";
 import type { Store } from "../db";
-import { buildMessage, errorText, TEXT_MAX, type Channel, type OutMessage, type Press } from "./channel";
+import { buildMessage, errorText, TEXT_MAX, type Channel, type OutMessage, type Press, type MessageRef } from "./channel";
+import { REPLYABLE, type ReplyTarget } from "./reply";
 import { contextLines, LABEL_MAX, sessionLine } from "./message";
 
 /** Commands understood by both chat apps. */
-export type CommandName = "list" | "status" | "screen" | "afk" | "help" | "unknown";
+export type CommandName = "list" | "status" | "screen" | "afk" | "reply" | "help" | "unknown";
 /** Normalize a chat command without interpreting its argument. */
 export function parseCommand(text: string): { name: CommandName; arg: string } {
   const [, first = "", rest = ""] = /^(\S*)(?:\s+([\s\S]*))?$/.exec(text.trim()) ?? [];
   const name = first.replace(/^\//, "").replace(/@[^@\s]+$/, "").toLowerCase();
   const names: Record<string, CommandName> = {
     "": "help", start: "help", help: "help", list: "list", ls: "list", sessions: "list",
-    status: "status", s: "status", screen: "screen", peek: "screen", afk: "afk",
+    status: "status", s: "status", screen: "screen", peek: "screen", afk: "afk", reply: "reply",
   };
   return { name: name === "start" && rest.trim() ? "unknown" : names[name] ?? "unknown", arg: rest.trim() };
 }
@@ -51,9 +52,9 @@ export const STATUS_EMOJI: Record<SessionStatus, string> = {
 
 const ID_RE = /^[A-Za-z0-9_-]{1,48}$/;
 /** Actions carried by command buttons. */
-export type CommandAction = { kind: "list" } | { kind: "detail" | "refresh" | "screen" | "refreshScreen"; id: string };
-const CODES = { detail: "d", refresh: "r", screen: "x", refreshScreen: "xr" } as const;
-const KINDS = { d: "detail", r: "refresh", x: "screen", xr: "refreshScreen" } as const;
+export type CommandAction = { kind: "list" } | { kind: "detail" | "refresh" | "screen" | "refreshScreen" | "reply"; id: string };
+const CODES = { detail: "d", refresh: "r", screen: "x", refreshScreen: "xr", reply: "p" } as const;
+const KINDS = { d: "detail", r: "refresh", x: "screen", xr: "refreshScreen", p: "reply" } as const;
 
 /** Keep button data within Telegram’s limit and separate from approvals. */
 export function encodeCommandAction(action: CommandAction): string {
@@ -65,7 +66,7 @@ export function encodeCommandAction(action: CommandAction): string {
 /** Decode only our command buttons. */
 export function decodeCommandAction(data: string): CommandAction | undefined {
   if (data === "sb:l") return { kind: "list" };
-  const match = /^sb:s:([A-Za-z0-9_-]{1,48}):(d|r|x|xr)$/.exec(data);
+  const match = /^sb:s:([A-Za-z0-9_-]{1,48}):(d|r|x|xr|p)$/.exec(data);
   if (!match) return undefined;
   return { id: match[1]!, kind: KINDS[match[2] as keyof typeof KINDS] };
 }
@@ -91,7 +92,7 @@ export function renderList(sessions: SessionState[], now = Date.now(), heading?:
 }
 
 /** Show the session’s current state without offering terminal input. */
-export function renderDetail(s: SessionState, now = Date.now(), home = homedir()): OutMessage {
+export function renderDetail(s: SessionState, now = Date.now(), home = homedir(), canReply = false): OutMessage {
   const lines: string[] = [];
   if (s.status === "waiting_for_input") lines.push(clip(readableText(s.lastMessage) || "Claude finished its turn.", 1200));
   else if (s.status === "error") lines.push(clip(readableText(s.lastMessage) || "It stopped with an error.", 1200));
@@ -121,6 +122,7 @@ export function renderDetail(s: SessionState, now = Date.now(), home = homedir()
     button("↻ Refresh", { kind: "refresh", id: s.sessionId }),
     button("🖥 Screen", { kind: "screen", id: s.sessionId }), button("📋 List", { kind: "list" }),
   ]] : [[button("📋 List", { kind: "list" })]];
+  if (canReply && REPLYABLE.includes(s.status) && sessionButtons(s)) rows.push([button("💬 Reply", { kind: "reply", id: s.sessionId })]);
   return buildMessage([{ text: `${STATUS_EMOJI[s.status]} ${STATUS_DATA[s.status].label} · ${sessionLine(s)}`, bold: true }, ...lines], rows);
 }
 
@@ -145,13 +147,13 @@ export function renderScreen(s: SessionState, screen: string): OutMessage {
 }
 
 /** Show the app-specific command syntax. */
-export function renderHelp(kind: ChannelKind, unknown = false): OutMessage {
+export function renderHelp(kind: ChannelKind, unknown = false, replies = false): OutMessage {
   const prefix = kind === "slack" ? "/sb " : "/";
   return buildMessage([
     ...(unknown ? ["I didn’t understand that.", ""] : []), { text: "Commands", bold: true },
     `${prefix}list — live sessions`, `${prefix}status <n|name> — session details`,
     `${prefix}screen <n|name> — terminal screen`, `${prefix}afk on|off — change AFK mode`,
-    `${prefix}help — this help`, "Replying to a session from here isn't available yet: use its terminal or the dashboard.",
+    `${prefix}help — this help`, ...(replies ? [`${prefix}reply <n> <text> — or reply to a session’s message`] : ["Replying from chat is off: turn it on in Settings → Integrations on your computer (it works while AFK mode is on)."]),
   ]);
 }
 
@@ -163,6 +165,10 @@ export interface CommandsDeps {
   afk(): { on: boolean; channel: ChannelKind | null };
   setAfk(on: boolean, kind: ChannelKind): string | undefined;
   log(message: string): void;
+  afkReplies?(): boolean;
+  remember?(kind: ChannelKind, ref: MessageRef, id: string, ts: string): void;
+  lookup?(kind: ChannelKind, ref: MessageRef): ReplyTarget | undefined;
+  sendReply?(kind: ChannelKind, target: ReplyTarget, text: string): Promise<void>;
   now?: () => number;
   home?: string;
 }
@@ -170,17 +176,19 @@ export interface CommandsDeps {
 export function createCommands(deps: CommandsDeps) {
   const now = deps.now ?? Date.now;
   const sessions = () => liveSessions(deps.store, now());
-  const detail = (s: SessionState) => renderDetail(s, now(), deps.home);
+  const enabled = (kind: ChannelKind) => deps.afkReplies?.() === true && deps.afk().on && deps.afk().channel === kind;
+  const detail = (s: SessionState, kind: ChannelKind) => renderDetail(s, now(), deps.home, enabled(kind));
+  const remember = (kind: ChannelKind, ref: MessageRef, s: SessionState) => deps.remember?.(kind, ref, s.sessionId, s.statusTs);
   const screen = (s: SessionState) => {
     const result = deps.screen(s);
     return result.ok ? renderScreen(s, result.text) : buildMessage([result.error]);
   };
 
-  function sessionReply(command: "status" | "screen", arg: string): OutMessage {
+  function sessionReply(command: "status" | "screen", arg: string, kind: ChannelKind): { message: OutMessage; session?: SessionState } {
     const result = resolveSession(arg, sessions());
-    if ("session" in result) return command === "status" ? detail(result.session) : screen(result.session);
-    if ("matches" in result) return renderList(result.matches, now(), result.matches.length ? "📋 Which one?" : undefined);
-    return buildMessage([`No live session matches “${arg}”.`, "Use list to see live sessions."]);
+    if ("session" in result) return { message: command === "status" ? detail(result.session, kind) : screen(result.session), session: result.session };
+    if ("matches" in result) return { message: renderList(result.matches, now(), result.matches.length ? "📋 Which one?" : undefined) };
+    return { message: buildMessage([`No live session matches “${arg}”.`, "Use list to see live sessions."]) };
   }
 
   function afkReply(arg: string, kind: ChannelKind): OutMessage | undefined {
@@ -202,11 +210,25 @@ export function createCommands(deps: CommandsDeps) {
       if (!channel) return;
       const { name, arg } = parseCommand(text);
       let message: OutMessage | undefined;
+      let session: SessionState | undefined;
       if (name === "list") message = renderList(sessions(), now());
-      else if (name === "status" || name === "screen") message = sessionReply(name, arg);
+      else if (name === "status" || name === "screen") ({ message, session } = sessionReply(name, arg, kind));
+      else if (name === "reply") {
+        const match = /^(\S+)\s+([\s\S]+)$/.exec(arg);
+        if (!match) message = buildMessage(["Use reply <n|id> <text>."]);
+        else {
+          const query = match[1]!.toLowerCase();
+          const all = sessions();
+          const exact = all.filter((s) => s.sessionId.toLowerCase() === query);
+          const matches = /^\d+$/.test(query) ? (all[Number(query) - 1] ? [all[Number(query) - 1]!] : []) : exact.length ? exact : query.length >= 4 ? all.filter((s) => s.sessionId.toLowerCase().startsWith(query)) : [];
+          if (matches.length !== 1) message = buildMessage(["Choose one live session by number or ID. Use list to see sessions."]);
+          else if (!deps.sendReply) message = buildMessage(["Replies are unavailable."]);
+          else { await deps.sendReply(kind, { sessionId: matches[0]!.sessionId }, match[2]!); return; }
+        }
+      }
       else if (name === "afk") message = afkReply(arg, kind);
-      else message = renderHelp(kind, name === "unknown");
-      if (message) await channel.post(message);
+      else message = renderHelp(kind, name === "unknown", deps.afkReplies?.() === true);
+      if (message) { const ref = await channel.post(message); if (session) remember(kind, ref, session); }
     } catch (e) { deps.log(`sb: command failed: ${errorText(e)}`); }
   }
 
@@ -224,9 +246,18 @@ export function createCommands(deps: CommandsDeps) {
         if (refresh) await channel.edit(press.ref, buildMessage(["⏹ That session has ended."]));
         return;
       }
-      const message = action.kind === "screen" || action.kind === "refreshScreen" ? screen(s) : detail(s);
-      if (refresh) await channel.edit(press.ref, message);
-      else await channel.post(message);
+      if (action.kind === "reply") {
+        const target = deps.lookup?.(kind, press.ref);
+        if (!enabled(kind) || !channel.ask) { note = "Replying from chat is off or unavailable."; return; }
+        if (!target || target.sessionId !== s.sessionId || target.statusTs !== s.statusTs) { note = `That message is out of date: ${sessionLine(s)} has moved on. Use status to see it now.`; return; }
+        if (!REPLYABLE.includes(s.status)) { note = `${sessionLine(s)} is ${STATUS_DATA[s.status].label} now; reply when it's your turn.`; return; }
+        const ref = await channel.ask({ text: `💬 Reply to ${sessionLine(s)}: type your message.`, placeholder: "Type your reply", metadata: `${s.sessionId}|${s.statusTs}`, trigger: press.trigger });
+        if (ref) remember(kind, ref, s);
+        return;
+      }
+      const message = action.kind === "screen" || action.kind === "refreshScreen" ? screen(s) : detail(s, kind);
+      if (refresh) { await channel.edit(press.ref, message); remember(kind, press.ref, s); }
+      else { const ref = await channel.post(message); remember(kind, ref, s); }
     } catch (e) { note = "Couldn’t complete that command."; deps.log(`sb: command failed: ${errorText(e)}`); }
     finally { press.done(note); }
   }

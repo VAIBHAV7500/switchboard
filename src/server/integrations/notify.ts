@@ -12,6 +12,7 @@ import { STATUS_DATA } from "../../core/status";
 import { formatCost } from "../../core/usage";
 import { buildMessage, clampMarks, errorText, type Channel, type MessageRef, type OutMessage } from "./channel";
 import { clip, sessionLine, TEXT_MAX } from "./message";
+import { REPLYABLE } from "./reply";
 
 /** How long a Needs approval waits for the approval hook's request (whose own message then covers it). */
 export const APPROVAL_GRACE_MS = 3_000;
@@ -50,7 +51,7 @@ function footer(s: SessionState): string {
   return parts.join(" · ");
 }
 
-function statusBody(s: SessionState): string[] {
+function statusBody(s: SessionState, canReply: boolean): string[] {
   switch (s.status) {
     case "waiting_for_input": {
       const result = readableText(s.lastMessage);
@@ -63,13 +64,17 @@ function statusBody(s: SessionState): string[] {
         ...(asked ? [`You asked: ${oneLine(s.currentPrompt, PROMPT_MAX)}`] : []),
         ...(details ? [details] : []),
         ...(asked || details ? [""] : []),
-        "Reply in its terminal or on the dashboard.",
+        canReply ? "Reply here (button or reply to this message), in its terminal or on the dashboard." : "Reply in its terminal or on the dashboard.",
       ];
     }
     case "error": {
       const result = readableText(s.lastMessage);
       const details = footer(s);
-      return [result ? shown(result, LAST_MESSAGE_MAX) : "It stopped with an error.", "", ...(details ? [details, ""] : []), "It has stopped: carry on in its terminal or on the dashboard."];
+      return [
+        result ? shown(result, LAST_MESSAGE_MAX) : "It stopped with an error.", "", ...(details ? [details, ""] : []),
+        canReply ? "It has stopped: reply here, or carry on in its terminal or on the dashboard."
+          : "It has stopped: carry on in its terminal or on the dashboard.",
+      ];
     }
     case "ended":
       return [`${endedText(s.endReason)}.`];
@@ -83,8 +88,12 @@ function statusBody(s: SessionState): string[] {
 }
 
 /** The message for a session that just entered `s.status`. */
-export function renderStatus(s: SessionState): OutMessage {
-  return { ...buildMessage([{ text: `${TITLE[s.status] ?? STATUS_DATA[s.status].label} · ${sessionLine(s)}`, bold: true }, ...statusBody(s)]), ...(["ended", "idle"].includes(s.status) ? { silent: true } : {}) };
+export function renderStatus(s: SessionState, repliesEnabled = false): OutMessage {
+  const rows = repliesEnabled && REPLYABLE.includes(s.status) && /^[A-Za-z0-9_-]{1,48}$/.test(s.sessionId) ? [[{ label: "💬 Reply", data: `sb:s:${s.sessionId}:p` }]] : [];
+  return {
+    ...buildMessage([{ text: `${TITLE[s.status] ?? STATUS_DATA[s.status].label} · ${sessionLine(s)}`, bold: true }, ...statusBody(s, rows.length > 0)], rows),
+    ...(["ended", "idle"].includes(s.status) ? { silent: true } : {}),
+  };
 }
 
 /** How a status message ends, given where its session went. */
@@ -121,6 +130,8 @@ export interface StatusNotifierDeps {
   /** AFK mode's current state; read on every call, so the dashboard and `sb afk` apply at once. */
   afk(): AfkState;
   channel(kind: ChannelKind): Channel | undefined;
+  afkReplies?(): boolean;
+  remember?(kind: ChannelKind, ref: MessageRef, sessionId: string, statusTs: string): void;
   log(message: string): void;
   now?: () => number;
   /** Runs `fn` after `ms` (setTimeout by default). */
@@ -221,9 +232,10 @@ export function createStatusNotifier(deps: StatusNotifierDeps): StatusNotifier {
       open.delete(id);
       await edit(older, closed(older.message, older.closeWith ?? SUPERSEDED_LINE));
     }
-    const message = renderStatus(s);
+    const message = renderStatus(s, afk.on && deps.afkReplies?.() === true);
     try {
       const ref = await channel.post(message);
+      deps.remember?.(kind, ref, s.sessionId, s.statusTs);
       due.delete(id);
       lastSent.set(id, now());
       if (!FINAL.includes(s.status)) open.set(id, { status: s.status, statusTs: s.statusTs, kind, message, ref });

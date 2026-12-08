@@ -70,6 +70,7 @@ export interface MessageRef {
 export interface Press {
   data: string;
   ref: MessageRef;
+  trigger?: string;
   done(note?: string, quiet?: boolean): void;
 }
 
@@ -77,6 +78,7 @@ export interface Channel {
   readonly kind: ChannelKind;
   post(message: OutMessage): Promise<MessageRef>;
   edit(ref: MessageRef, message: OutMessage): Promise<void>;
+  ask?(prompt: { text: string; placeholder: string; metadata: string; trigger?: string }): Promise<MessageRef | undefined>;
 }
 
 export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));

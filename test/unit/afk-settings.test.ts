@@ -98,6 +98,20 @@ describe("what AFK mode messages you about (afkNotifyOn)", () => {
   });
 });
 
+describe("AFK replies preference", () => {
+  test("defaults off, persists explicit boolean changes, and rejects other values", () => {
+    const p = join(tmp(), "config.json");
+    expect(readSettings(p, {}).afkReplies).toBe(false);
+    expect(updateSettings(p, { afkReplies: true }, {})).toMatchObject({ afkReplies: true });
+    expect(readSettings(p, {}).afkReplies).toBe(true);
+    for (const value of ["true", 1, null]) expect(updateSettings(p, { afkReplies: value }, {})).toBe("afkReplies must be true or false");
+    expect(readSettings(p, {}).afkReplies).toBe(true);
+    expect(updateSettings(p, { afkReplies: false }, {})).toMatchObject({ afkReplies: false });
+    writeFileSync(p, JSON.stringify({ afkReplies: "true" }));
+    expect(readSettings(p, {}).afkReplies).toBe(false);
+  });
+});
+
 describe("integrations.json", () => {
   test("round-trips, mode 0600; a missing or unreadable file is no apps", () => {
     const path = join(tmp(), "integrations.json");

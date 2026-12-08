@@ -18,7 +18,8 @@ function setup(afkOver: Partial<AfkState> = {}) {
   const edits: { ref: MessageRef; message: OutMessage }[] = [];
   const channels: string[] = [];
   const logs: string[] = [];
-  const state = { failPosts: false };
+  const state = { failPosts: false, replies: false };
+  const remembered: unknown[] = [];
   const channel: Channel = {
     kind: "telegram",
     async post(message) {
@@ -31,7 +32,7 @@ function setup(afkOver: Partial<AfkState> = {}) {
     },
   };
   const afk: AfkState = { on: true, channel: "telegram", notifyOn: ["needs_approval", "waiting_for_input", "error"], ...afkOver };
-  const notifier = createStatusNotifier({ store, afk: () => afk, channel: (kind) => ({ ...channel, kind, post: async (message) => { channels.push(kind); return channel.post(message); } }), log: (m) => logs.push(m), now: () => clock.now, later: () => ({ cancel() {} }) });
+  const notifier = createStatusNotifier({ store, afk: () => afk, afkReplies: () => state.replies, remember: (kind, ref, id, statusTs) => remembered.push({ kind, ref, id, statusTs }), channel: (kind) => ({ ...channel, kind, post: async (message) => { channels.push(kind); return channel.post(message); } }), log: (m) => logs.push(m), now: () => clock.now, later: () => ({ cancel() {} }) });
   /** Puts the session in `status` now (or at `at`) and tells the notifier, as the server does on every update. */
   const set = (status: SessionStatus, over: Partial<SessionState> = {}, at = clock.now) => {
     const s = session({ sessionId: "s1", project: "repo-a", status, statusTs: iso(at), ...over });
@@ -43,10 +44,26 @@ function setup(afkOver: Partial<AfkState> = {}) {
     clock.now += ms;
     await notifier.sync();
   };
-  return { store, clock, posts, edits, logs, state, afk, notifier, set, tick, channels };
+  return { store, clock, posts, edits, logs, state, afk, notifier, set, tick, channels, remembered };
 }
 
 describe("rendering", () => {
+  test("reply buttons appear only for eligible statuses and valid session IDs", () => {
+    for (const status of ["waiting_for_input", "error", "idle"] as const) expect(renderStatus(session({ sessionId: "s1", status }), true).rows).toEqual([[{ label: "💬 Reply", data: "sb:s:s1:p" }]]);
+    for (const status of ["working", "needs_approval", "ended"] as const) expect(renderStatus(session({ sessionId: "s1", status }), true).rows).toEqual([]);
+    expect(renderStatus(session({ sessionId: "bad id", status: "idle" }), true).rows).toEqual([]);
+    expect(renderStatus(session({ sessionId: "s1", status: "idle" })).rows).toEqual([]);
+  });
+  test("status instructions reflect whether the reply button is shown", () => {
+    const turn = session({ sessionId: "s1", status: "waiting_for_input" });
+    const error = session({ sessionId: "s1", status: "error" });
+    expect(renderStatus(turn, true).text).toContain("Reply here (button or reply to this message), in its terminal or on the dashboard.");
+    expect(renderStatus(turn, false).text).toContain("Reply in its terminal or on the dashboard.");
+    expect(renderStatus(error, true).text).toContain("It has stopped: reply here, or carry on in its terminal or on the dashboard.");
+    expect(renderStatus(error, false).text).toContain("It has stopped: carry on in its terminal or on the dashboard.");
+    expect(renderStatus({ ...turn, sessionId: "bad id" }, true).text).toContain("Reply in its terminal or on the dashboard.");
+    expect(renderStatus(session({ sessionId: "s1", status: "idle" }), true).text).toContain("waiting for its first prompt");
+  });
   test("Your turn: the session, what you asked, and Claude's last message (invisible characters shown, long ones shortened)", () => {
     const m = renderStatus(session({ project: "repo-a", customTitle: "Fix login", status: "waiting_for_input", currentPrompt: "fix the login\nbug please", lastMessage: "Done.‮ Tests pass." }));
     expect(m.text).toStartWith("💬 Your turn · repo-a: Fix login");
@@ -98,6 +115,17 @@ describe("rendering", () => {
 });
 
 describe("sending", () => {
+  test("uses the current reply setting at send time and records the posted status", async () => {
+    const t = setup();
+    const s = t.set("waiting_for_input");
+    t.state.replies = true;
+    await t.tick();
+    expect(t.posts[0]?.rows).toEqual([[{ label: "💬 Reply", data: "sb:s:s1:p" }]]);
+    expect(t.remembered).toEqual([{ kind: "telegram", ref: { chat: "7", id: "1" }, id: "s1", statusTs: s.statusTs }]);
+    t.set("working", {}, T0 + 1);
+    await t.tick(1);
+    expect(t.edits[0]?.message.rows).toEqual([]);
+  });
   test("nothing while AFK mode is off, for a status you didn't choose, or for an old change (a restart's backfill)", async () => {
     const off = setup({ on: false });
     off.set("waiting_for_input");

@@ -22,7 +22,7 @@ describe("server settings in config.json", () => {
       webApprovals: false,
       afk: false,
       afkChannel: null,
-      afkNotifyOn: ["needs_approval", "waiting_for_input", "error"],
+      afkReplies: false, afkNotifyOn: ["needs_approval", "waiting_for_input", "error"],
       macNotificationsForcedOff: false,
     });
   });

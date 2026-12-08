@@ -207,6 +207,18 @@ try {
   const turn = await until(() => lastTg("sendMessage", (c) => String(c.body.text).startsWith("💬 Your turn")));
   const turnText = String(turn?.body.text ?? "");
   record("a finished turn arrives as \"Your turn\", with the prompt and Claude's reply", turnText.split("\n")[0]?.endsWith(": Run the tests and fix what fails") === true && turnText.includes("\nAll 42 tests pass now; I fixed the flaky date test."), turnText.split("\n")[0] ?? "nothing sent");
+  const turnId = tg.nextMessage - 1;
+  const replyToTurn = (text: string) => queueTg({ message: { message_id: tg.nextUpdate + 1000, text, from: { id: ME }, chat: { id: ME, type: "private" }, reply_to_message: { message_id: turnId } } });
+  replyToTurn("Please continue");
+  const offReply = await until(() => lastTg("sendMessage", (c) => String(c.body.text).includes("Replying from chat is off")));
+  record("replying is refused until enabled in settings", !!offReply);
+  const enabled = await api("/api/settings", { afkReplies: true });
+  replyToTurn("Please continue");
+  const noTmux = await until(() => lastTg("sendMessage", (c) => String(c.body.text).includes("the session is not running in tmux")));
+  record("an enabled reply reaches the dashboard tmux guard", enabled.status === 200 && !!noTmux);
+  replyToTurn("!danger");
+  const prefix = await until(() => lastTg("sendMessage", (c) => String(c.body.text).includes("Replies cannot start")));
+  record("a reply starting with ! is refused", !!prefix);
   hookEvent({ hook_event_name: "UserPromptSubmit", prompt: "Now update the changelog" });
   const back = await until(() => lastTg("editMessageText", (c) => String(c.body.text).startsWith("💬 Your turn") && String(c.body.text).endsWith("✓ Back to work.")));
   record("its next prompt closes the message out (\"Back to work\")", !!back);
