@@ -199,7 +199,7 @@ export function toolPreview(toolName: string, input: unknown): PreviewLine[] {
 
 const finish = (lines: MessageLine[], rows: Button[][] = [], note?: string): OutMessage => buildMessage([...lines, ...(note ? ["", `⚠️ ${note}`] : [])], rows);
 
-function contextLines(session: SessionState | undefined, home: string): string[] {
+export function contextLines(session: SessionState | undefined, home: string): string[] {
   if (!session) return [];
   const why = oneLine(plainText(session.narration), 300);
   const cwd = session.cwd === home ? "~" : session.cwd.startsWith(`${home}/`) ? `~${session.cwd.slice(home.length)}` : session.cwd;

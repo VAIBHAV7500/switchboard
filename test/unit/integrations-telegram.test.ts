@@ -48,13 +48,17 @@ describe("parseUpdate", () => {
     expect(parseUpdate({ ...u, message: { ...u.message, chat: { id: -9, type: "group" } } })).toMatchObject({ isPrivate: false });
   });
 
+  test("private text and bare start become text events", () => {
+    for (const text of ["hello", "/start"]) expect(parseUpdate({ message: { text, from: { id: 1 }, chat: { id: 2, type: "private" } } })).toEqual({ kind: "text", text, userId: 1, chatId: 2, isPrivate: true });
+  });
+
   test("a button press", () => {
     const u = { update_id: 2, callback_query: { id: "q1", data: "sb:x", from: { id: 7 }, message: { message_id: 11, chat: { id: 7 } } } };
     expect(parseUpdate(u)).toEqual({ kind: "press", queryId: "q1", data: "sb:x", chatId: 7, userId: 7, messageId: 11 });
   });
 
   test("anything else is ignored", () => {
-    for (const u of [null, {}, { message: { text: "hello", from: { id: 1 }, chat: { id: 1 } } }, { message: { text: "/start", from: { id: 1 }, chat: { id: 1 } } }, { callback_query: { id: "q", from: { id: 1 } } }])
+    for (const u of [null, {}, { message: { text: "hello", from: { id: 1 }, chat: { id: 1, type: "group" } } }, { callback_query: { id: "q", from: { id: 1 } } }])
       expect(parseUpdate(u)).toBeUndefined();
   });
 });

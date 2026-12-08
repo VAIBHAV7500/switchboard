@@ -16,6 +16,7 @@ function setup(afkOver: Partial<AfkState> = {}) {
   const clock = { now: T0 };
   const posts: OutMessage[] = [];
   const edits: { ref: MessageRef; message: OutMessage }[] = [];
+  const channels: string[] = [];
   const logs: string[] = [];
   const state = { failPosts: false };
   const channel: Channel = {
@@ -30,7 +31,7 @@ function setup(afkOver: Partial<AfkState> = {}) {
     },
   };
   const afk: AfkState = { on: true, channel: "telegram", notifyOn: ["needs_approval", "waiting_for_input", "error"], ...afkOver };
-  const notifier = createStatusNotifier({ store, afk: () => afk, channel: () => channel, log: (m) => logs.push(m), now: () => clock.now, later: () => ({ cancel() {} }) });
+  const notifier = createStatusNotifier({ store, afk: () => afk, channel: (kind) => ({ ...channel, kind, post: async (message) => { channels.push(kind); return channel.post(message); } }), log: (m) => logs.push(m), now: () => clock.now, later: () => ({ cancel() {} }) });
   /** Puts the session in `status` now (or at `at`) and tells the notifier, as the server does on every update. */
   const set = (status: SessionStatus, over: Partial<SessionState> = {}, at = clock.now) => {
     const s = session({ sessionId: "s1", project: "repo-a", status, statusTs: iso(at), ...over });
@@ -42,7 +43,7 @@ function setup(afkOver: Partial<AfkState> = {}) {
     clock.now += ms;
     await notifier.sync();
   };
-  return { store, clock, posts, edits, logs, state, afk, notifier, set, tick };
+  return { store, clock, posts, edits, logs, state, afk, notifier, set, tick, channels };
 }
 
 describe("rendering", () => {
@@ -230,6 +231,17 @@ describe("sending", () => {
 });
 
 describe("the AFK summary", () => {
+  test("switching the active app sends one summary to the new app", async () => {
+    const t = setup();
+    await t.tick();
+    t.afk.channel = "slack";
+    await t.tick();
+    await t.tick();
+    expect(t.channels).toEqual(["slack"]);
+    expect(t.posts).toHaveLength(1);
+    expect(t.posts[0]?.text).toStartWith("🟢 AFK mode is on");
+  });
+
   test("turning AFK mode on sends one summary of what already waits; a start with it already on doesn't", async () => {
     const t = setup({ on: false });
     t.store.putSession(session({ sessionId: "a", project: "repo-a", status: "waiting_for_input", statusTs: iso(T0) }));

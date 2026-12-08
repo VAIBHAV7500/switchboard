@@ -25,6 +25,9 @@ sb-approve hook ──spool "waiting"──▶ ingest ──▶ approvals table
 
 | Decision | Why |
 |---|---|
+| Commands are pull-only, check the paired identity, and always answer in the private chat or DM | Session information is sent only when the paired person requests it, even when a Slack command is issued elsewhere |
+| Terminal screen content is sent only on request; typing is not offered yet | Reading a screen is distinct from controlling a session |
+| Foreign Slack slash commands are left unacknowledged | Another connection using the shared app can receive them |
 | Presses go through `decideApproval`, the dashboard's own path | The hook needs nothing new (no reinstall), and every check (still waiting, not too large, before the deadline, answers well formed) applies unchanged |
 | Outbound only: Telegram long polling, Slack Socket Mode | Nothing on the internet connects to this computer; the server still binds 127.0.0.1 |
 | AFK mode requires (and turns on) web approvals; web approvals off turns it off | The hook waits for a decision only when web approvals are on |

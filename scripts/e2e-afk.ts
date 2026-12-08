@@ -211,6 +211,20 @@ try {
   const back = await until(() => lastTg("editMessageText", (c) => String(c.body.text).startsWith("💬 Your turn") && String(c.body.text).endsWith("✓ Back to work.")));
   record("its next prompt closes the message out (\"Back to work\")", !!back);
 
+  // Commands are available to the paired Telegram user, including the session menu.
+  const beforeStranger = tg.calls.filter((c) => c.method === "sendMessage").length;
+  queueTg({ message: { message_id: 2, text: "/list", from: { id: 999 }, chat: { id: 999, type: "private" } } });
+  await Bun.sleep(1500);
+  record("a stranger's Telegram /list gets no message", tg.calls.filter((c) => c.method === "sendMessage").length === beforeStranger);
+  queueTg({ message: { message_id: 3, text: "/list", from: { id: ME }, chat: { id: ME, type: "private" } } });
+  const list = await until(() => lastTg("sendMessage", (c) => String(c.body.text).startsWith("📋 Sessions")));
+  const sessionButton = buttons(list).find((b) => b.callback_data.includes("e2e-afk-turn"));
+  record("Telegram /list shows a session menu", !!list && !!sessionButton);
+  const beforeDetails = tg.calls.length;
+  if (sessionButton) tgPress(sessionButton.callback_data, ME, tg.nextMessage - 1);
+  const details = await until(() => tg.calls.slice(beforeDetails).find((c) => (c.method === "sendMessage" || c.method === "editMessageText") && String(c.body.text).includes("Now update the changelog")));
+  record("a Telegram session button shows details", !!details);
+
   // 5. Slack, on an app 3 other programs also connect to: Test tokens (a test message, nothing saved, a warning about the
   //    sharing), connect, other programs' traffic left alone, send there, answer a question, a repeated press told why.
   slack.others = 3;
@@ -233,6 +247,10 @@ try {
   }
   await Bun.sleep(500);
   record("other programs' events and buttons aren't acknowledged (so they aren't swallowed)", slack.acks.length === before);
+  const beforeSlash = slack.calls.length;
+  for (const ws of slack.sockets) ws.send(JSON.stringify({ envelope_id: "sb-list", type: "slash_commands", payload: { command: "/sb", text: "list", user_id: SLACK.userId, channel_id: "C1", response_url: `${FAKE}/respond/sb-list` } }));
+  const slashList = await until(() => slack.calls.slice(beforeSlash).find((c) => c.method === "chat.postMessage" && c.body.channel === "D1" && String(c.body.text).startsWith("📋 Sessions")));
+  record("Slack /sb list sends the session menu to the connected member's DM", !!slashList);
   const moved = await api("/api/settings", { afkChannel: "slack" });
   record("AFK mode can send to Slack instead", (moved.data.settings as { afkChannel?: string }).afkChannel === "slack");
   const questions = [{ question: "Which database?", header: "DB", multiSelect: false, options: [{ label: "Postgres", description: "Relational" }, { label: "SQLite" }] }];
@@ -241,13 +259,14 @@ try {
   const posted = await until(() => [...slack.calls].reverse().find((c) => c.method === "chat.postMessage" && JSON.stringify(c.body.blocks ?? []).includes("Which database?")));
   const options = ((posted?.body.blocks as Block[] | undefined) ?? []).flatMap((b) => b.elements ?? []);
   record("Claude's question arrives in Slack with its options", options.map((o) => o.text.text).join() === "Postgres,SQLite,Decline", options.map((o) => o.text.text).join());
+  const repliesBeforePress = slack.replies.length;
   const envelope = slackPress(options.find((o) => o.text.text === "SQLite")?.value ?? "", `${slack.nextTs - 1}.000`);
   const out3 = await settle(third.output);
   record("picking SQLite in Slack answers the question", out3.includes('"behavior":"allow"') && out3.includes('"Which database?":"SQLite"'), out3.trim());
   record("the press was acknowledged to Slack", slack.acks.includes(envelope));
   const updated = await until(() => slack.calls.find((c) => c.method === "chat.update" && String(c.body.text).includes("Answered from Slack")));
   record("the Slack message shows the answer", !!updated && String(updated.body.text).includes("Which database? → SQLite"));
-  record("a press that settles the request isn't echoed (the edited message says it)", slack.replies.length === 0);
+  record("a press that settles the request isn't echoed (the edited message says it)", slack.replies.length === repliesBeforePress);
   slackPress(options.find((o) => o.text.text === "Postgres")?.value ?? "", `${slack.nextTs - 1}.000`);
   const reply = await until(() => slack.replies.find((r) => r.text === "Already answered."), 5000);
   record("pressing an answered request's button again gets a reply only you see", !!reply && reply.response_type === "ephemeral" && reply.replace_original === false);

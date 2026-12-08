@@ -47,6 +47,7 @@ export interface IntegrationsDeps {
   /** integrations.json */
   path: string;
   onPress(kind: ChannelKind, press: Press): void;
+  onText?(kind: ChannelKind, text: string): void;
   fetch?: typeof fetch;
   telegramApiBase?: string;
   slackApiBase?: string;
@@ -122,6 +123,11 @@ export function createIntegrations(deps: IntegrationsDeps): Integrations {
       if (pairing && event.isPrivate && event.code === pairing.code && now() < pairing.expiresAt) completePairing(pairing, event);
       return;
     }
+    if (event.kind === "text") {
+      const c = creds.telegram;
+      if (c && event.isPrivate && event.userId === c.userId && event.chatId === c.chatId) deps.onText?.("telegram", event.text);
+      return;
+    }
     let answered = false;
     const answer = (text?: string) => {
       if (answered) return;
@@ -136,6 +142,7 @@ export function createIntegrations(deps: IntegrationsDeps): Integrations {
   function startTelegram(token: string): void {
     stopReceiver("telegram");
     const api = tgApi(token);
+    if (creds.telegram) setTelegramCommands(api);
     receivers.telegram = startPolling(api, (event) => onTelegram(api, event), {
       onError: (message) => noteError("telegram", message),
       onOk: () => delete errors.telegram,
@@ -143,10 +150,22 @@ export function createIntegrations(deps: IntegrationsDeps): Integrations {
     });
   }
 
+  function setTelegramCommands(api: TelegramApi): void {
+    const commands = [
+      { command: "list", description: "List sessions" },
+      { command: "status", description: "Show session status" },
+      { command: "screen", description: "Show session screen" },
+      { command: "afk", description: "Control AFK mode" },
+      { command: "help", description: "Show commands" },
+    ];
+    api("setMyCommands", { commands }).catch((e: unknown) => log(`sb: telegram: couldn’t set commands: ${errorText(e)}`));
+  }
+
   function completePairing(p: Pairing, event: Extract<TelegramEvent, { kind: "start" }>): void {
     endPairing();
     const telegram: TelegramCredentials = { botToken: p.token, botUsername: p.username, chatId: event.chatId, userId: event.userId };
     save({ ...creds, telegram });
+    setTelegramCommands(p.api);
     log(`sb: Telegram paired with @${p.username}`);
     p.api("sendMessage", { chat_id: event.chatId, text: CONNECTED_TEXT }).catch((e: unknown) => noteError("telegram", errorText(e)));
   }
@@ -182,6 +201,16 @@ export function createIntegrations(deps: IntegrationsDeps): Integrations {
       },
       {
         onError: (message) => noteError("slack", message),
+        onCommand: (command) => {
+          const c = creds.slack;
+          if (!c) return;
+          const reply = (text: string) => {
+            if (command.responseUrl) replyEphemeral(command.responseUrl, text, http(deps.slackApiBase)).catch((e: unknown) => log(`sb: slack: couldn’t reply to a command: ${errorText(e)}`));
+          };
+          if (command.userId !== c.userId) return reply(NOT_YOURS);
+          deps.onText?.("slack", command.text);
+          if (command.channel !== c.dmChannel) reply("Switchboard answered in your direct messages with it.");
+        },
         onHello: (hello) => {
           delete errors.slack;
           liveSlackApp = hello.appId;

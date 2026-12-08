@@ -47,6 +47,7 @@ export function telegramApi(token: string, deps: HttpDeps = {}): TelegramApi {
 export type TelegramEvent =
   /** `/start <code>`, sent by the pairing link. */
   | { kind: "start"; code: string; chatId: number; userId: number; isPrivate: boolean }
+  | { kind: "text"; text: string; chatId: number; userId: number; isPrivate: boolean }
   | { kind: "press"; queryId: string; data: string; chatId: number; userId: number; messageId: number };
 
 const START_RE = /^\/start(?:@\w+)?\s+([A-Za-z0-9_-]{1,64})$/;
@@ -59,7 +60,9 @@ export function parseUpdate(update: unknown): TelegramEvent | undefined {
     const code = message.text.trim().match(START_RE)?.[1];
     const { id: userId } = message.from;
     const { id: chatId, type } = message.chat;
-    return code && num(userId) && num(chatId) ? { kind: "start", code, chatId, userId, isPrivate: type === "private" } : undefined;
+    if (!num(userId) || !num(chatId)) return undefined;
+    if (code) return { kind: "start", code, chatId, userId, isPrivate: type === "private" };
+    return type === "private" ? { kind: "text", text: message.text, chatId, userId, isPrivate: true } : undefined;
   }
   if (isRecord(query) && typeof query.id === "string" && typeof query.data === "string" && isRecord(query.from) && isRecord(query.message) && isRecord(query.message.chat)) {
     const { id: userId } = query.from;

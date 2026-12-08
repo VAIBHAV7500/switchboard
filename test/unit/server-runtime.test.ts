@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { applyApprovalRecord } from "../../src/server/approvals";
 import { hashSecret, IDLE_MS, newSession } from "../../src/server/auth";
 import { createStore, openDb } from "../../src/server/db";
-import { runServer } from "../../src/server/main";
+import { routeIntegrationPress, runServer } from "../../src/server/main";
 import { readCredentials, writeCredentials } from "../../src/server/integrations/credentials";
 import { BunWebSocket, tmp } from "../helpers";
 
@@ -138,4 +138,14 @@ test("disconnect preserves a connected app on corrupt config and disables AFK af
     expect(readCredentials(credentialsPath)).toEqual({});
     expect(JSON.parse(readFileSync(path, "utf8")).afk).toBe(false);
   } finally { server.stop(); api.stop(true); rmSync(home, { recursive: true, force: true }); }
+});
+
+test("command presses route separately from approval presses", () => {
+  const calls: string[] = [];
+  const commands = { handlePress: async () => { calls.push("commands"); } };
+  const relay = { handlePress: async () => { calls.push("relay"); } };
+  const press = { data: "sb:l", ref: { chat: "dm", id: "1" }, done: () => {} };
+  routeIntegrationPress("slack", press, commands, relay);
+  routeIntegrationPress("slack", { ...press, data: "sb:0123456789abcdef:a" }, commands, relay);
+  expect(calls).toEqual(["commands", "relay"]);
 });

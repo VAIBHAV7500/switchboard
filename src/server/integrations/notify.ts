@@ -171,7 +171,8 @@ export function createStatusNotifier(deps: StatusNotifierDeps): StatusNotifier {
   const seen = new Set<string>();
   const lastSent = new Map<string, number>();
   // A server (re)start with AFK mode already on sends no summary.
-  let wasOn = deps.afk().on;
+  const initialAfk = deps.afk();
+  let previousChannel = initialAfk.on ? initialAfk.channel : null;
 
   async function edit(entry: Open, message: OutMessage): Promise<void> {
     if (!entry.ref) return;
@@ -250,8 +251,9 @@ export function createStatusNotifier(deps: StatusNotifierDeps): StatusNotifier {
 
   async function syncOnce(): Promise<void> {
     const afk = deps.afk();
-    if (afk.on && !wasOn) await summary(afk);
-    wasOn = afk.on;
+    const nextChannel = afk.on ? afk.channel : null;
+    if (nextChannel && nextChannel !== previousChannel) await summary(afk);
+    previousChannel = nextChannel;
     for (const [id, entry] of [...open]) {
       const s = deps.store.getSession(id);
       const line = entry.closeWith ?? (!s || s.status !== entry.status ? closedLine(s) : undefined);

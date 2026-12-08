@@ -56,6 +56,19 @@ export interface SlackPress {
   responseUrl?: string;
 }
 
+export interface SlackCommand {
+  text: string;
+  userId: string;
+  channel: string;
+  responseUrl?: string;
+}
+
+/** A /sb slash command; other apps' commands are left alone. */
+export function parseSlashCommand(payload: unknown): SlackCommand | undefined {
+  if (!isRecord(payload) || payload.command !== "/sb" || typeof payload.text !== "string" || typeof payload.user_id !== "string" || typeof payload.channel_id !== "string") return undefined;
+  return { text: payload.text, userId: payload.user_id, channel: payload.channel_id, ...(typeof payload.response_url === "string" ? { responseUrl: payload.response_url } : {}) };
+}
+
 /** Switchboard's own buttons carry `sb:` data (message.ts); anything else belongs to another program using the same app. */
 export const isOurs = (data: string) => data.startsWith("sb:");
 
@@ -92,6 +105,7 @@ export interface SocketOptions {
   onHello?(hello: Hello): void;
   retryMs?: number;
   reconnectMs?: number;
+  onCommand?(command: SlackCommand): void;
 }
 
 function helloOf(msg: Record<string, unknown>): Hello {
@@ -125,6 +139,16 @@ function runSocket(url: string, onPress: (press: SlackPress) => void, opts: Sock
         opts.onHello?.(helloOf(msg));
       } else if (msg.type === "disconnect") {
         ws.close();
+      } else if (msg.type === "slash_commands") {
+        if (!isRecord(msg.payload) || msg.payload.command !== "/sb") return;
+        if (typeof msg.envelope_id === "string") ws.send(JSON.stringify({ envelope_id: msg.envelope_id }));
+        const command = parseSlashCommand(msg.payload);
+        if (!command) return;
+        try {
+          opts.onCommand?.(command);
+        } catch (e) {
+          opts.onError(`a Slack command failed: ${errorText(e)}`);
+        }
       } else if (msg.type === "interactive") {
         const press = parseInteractive(msg.payload);
         if (!press || !isOurs(press.data)) return;

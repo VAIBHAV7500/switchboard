@@ -7,6 +7,7 @@ Slack and Telegram for **AFK mode**: while it is on, each waiting permission req
 | File | What it does |
 |---|---|
 | `channel.ts` | The contract every app implements (`Channel`: post, edit; `Press`: a button press from the paired person), plus small shared helpers |
+| `commands.ts` | On-demand session list, details and terminal screen commands for the paired person |
 | `message.ts` | What is sent, independent of the app: a request or question as plain text plus button rows, the button data codec (`sb:<id>:<action>`, ≤64 bytes), and the one-question-at-a-time state machine (`step`) |
 | `telegram.ts` | Bot API client, long polling (`getUpdates`), update parsing, and the Telegram `Channel` |
 | `slack.ts` | Web API client, Socket Mode connection (acknowledges every envelope, reconnects), Block Kit rendering, the Slack `Channel`, and the app manifest |

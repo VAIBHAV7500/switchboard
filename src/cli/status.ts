@@ -4,22 +4,14 @@ import { existsSync } from "node:fs";
 import type { Env } from "../core/env";
 import { appPaths } from "../core/paths";
 import { oneLine } from "../core/text";
-import type { SessionState, SessionStatus } from "../core/types";
+import type { SessionState } from "../core/types";
+import { sortForStatus } from "../core/status";
+export { sortForStatus } from "../core/status";
 import { formatCost } from "../core/usage";
 import { createStore, openDb } from "../server/db";
 
 export const ACTIVITY_WIDTH = 60;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const STATUS_ORDER: Record<SessionStatus, number> = {
-  needs_approval: 0,
-  error: 1,
-  waiting_for_input: 2,
-  working: 3,
-  background: 4,
-  compacting: 5,
-  idle: 6,
-  ended: 7,
-};
 
 export function relativeTime(fromIso: string, now: number): string {
   const elapsed = now - Date.parse(fromIso);
@@ -50,9 +42,6 @@ export function activityText(s: SessionState): string {
   }
 }
 
-export function sortForStatus(sessions: SessionState[]): SessionState[] {
-  return [...sessions].sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || b.updatedAt.localeCompare(a.updatedAt));
-}
 
 /** Session-derived text (folder names, messages) can't send escape sequences to your terminal. */
 export const terminalSafe = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
