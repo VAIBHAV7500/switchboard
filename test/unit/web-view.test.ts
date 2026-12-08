@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readableText } from "../../src/core/presentation";
 import type { SessionStatus } from "../../src/core/types";
 import { DEFAULT_NOTIFY_ON as SERVER_DEFAULT } from "../../src/core/config";
 import {
@@ -84,6 +85,14 @@ describe("labels and lines", () => {
   test("task progress and event summaries", () => {
     expect(taskProgress(session())).toBeUndefined();
     expect(taskProgress(session({ tasks: [{ id: "1", subject: "a", done: true }, { id: "2", subject: "b", done: false }] }))).toBe("1/2 tasks");
+  });
+});
+
+describe("readableText", () => {
+  test("keeps readable lines and verbatim code while removing markdown", () => {
+    expect(readableText("## Done\n\n- **Fix** `a_b`\n- [Docs](https://example.com)\n\n| A | B |\n|---|---|\n> quoted\n\n```ts\n  const x = **2**;\n  next();\n```"))
+      .toBe("Done\n\n• Fix a_b\n• Docs\n\nA · B\n\nquoted\n\n  const x = **2**;\n  next();");
+    expect(readableText(undefined)).toBe("");
   });
 });
 

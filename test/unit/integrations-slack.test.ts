@@ -148,6 +148,13 @@ describe("slackChannel", () => {
       { type: "actions", block_id: "sb-1", elements: [{ type: "button", action_id: "sb-1-0", text: { type: "plain_text", text: "B", emoji: false }, value: "y" }] },
     ]);
   });
+
+  test("ignores formatting marks and silent delivery hints", async () => {
+    const fake = fakeFetch(() => ({ ok: true, channel: "D1", ts: "1" }));
+    const channel = slackChannel(slackApi("xoxb-1", { fetch: fake.fetch }), "D1");
+    await channel.post({ text: "Hello", rows: [], marks: [{ kind: "bold", offset: 0, length: 5 }], silent: true });
+    expect(fake.calls[0]?.body).toEqual({ channel: "D1", text: "Hello", blocks: [{ type: "section", text: { type: "plain_text", text: "Hello", emoji: false } }] });
+  });
 });
 
 describe("counting the app's connections", () => {

@@ -1,18 +1,18 @@
-import { clip } from "../../core/text";
+import { homedir } from "node:os";
+import { clip, oneLine } from "../../core/text";
 export { clip } from "../../core/text";
 /**
  * What AFK mode sends, independent of the chat app: a permission request or Claude's questions as text plus rows
  * of buttons, and what each button press means. Slack and Telegram turn these into their own message formats.
- * Everything is plain text (never markup), though chat apps may make plain URLs tappable.
+ * Text is plain; optional marks identify headings and code for channels that support them.
  */
 import { composeAnswer, QUESTION_TOOL, questionsOf, type Question } from "../../core/questions";
 import { CHANNEL_LABELS, type Approval, type ApprovalOutcome, type SessionState } from "../../core/types";
 import { storyTitle } from "../../core/story";
-import { inputText, revealInvisible } from "../../core/presentation";
-import type { Button, OutMessage } from "./channel";
+import { plainText, revealInvisible } from "../../core/presentation";
+import { buildMessage, type Button, type MessageLine, type OutMessage } from "./channel";
+export { TEXT_MAX } from "./channel";
 
-/** Slack's section text (3000 characters) is the tighter of the two apps' limits. */
-export const TEXT_MAX = 2900;
 /** Of a tool's input; the dashboard shows the rest. */
 export const INPUT_MAX = 1200;
 /** Slack's button text limit. */
@@ -87,6 +87,8 @@ export function step(questions: readonly Question[], progress: Progress, action:
 export interface RenderOptions {
   /** A time of day, in the reader's terms (the server's local time by default). */
   timeText?: (iso: string) => string;
+  /** The home directory, shown as ~ (os.homedir() by default). */
+  home?: string;
 }
 
 const localTime = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -99,12 +101,110 @@ export function sessionLine(session: SessionState | undefined): string {
   return title === session.project ? session.project : `${session.project}: ${title}`;
 }
 
-function inputBlock(input: unknown): string {
-  const text = revealInvisible(inputText(input));
-  return text.length > INPUT_MAX ? `${text.slice(0, INPUT_MAX)}\n…` : text;
+export interface PreviewLine { text: string; code?: boolean }
+
+type Fields = Record<string, unknown>;
+type EditEntry = Fields & { old_string: string; new_string: string };
+
+const genericText = (value: unknown): string =>
+  revealInvisible(typeof value === "string" ? value : JSON.stringify(value) ?? String(value));
+
+function fieldLines(key: string, value: unknown): PreviewLine[] {
+  const text = genericText(value);
+  const name = revealInvisible(key);
+  return text.includes("\n") ? [{ text: `${name}:` }, { text, code: true }] : [{ text: `${name}: ${text}` }];
 }
 
-const finish = (lines: string[], rows: Button[][] = [], note?: string): OutMessage => ({ text: clip([...lines, ...(note ? ["", `⚠️ ${note}`] : [])].join("\n"), TEXT_MAX), rows });
+function extraLines(fields: Fields, excluded: string[]): PreviewLine[] {
+  return Object.entries(fields).flatMap(([key, value]) => excluded.includes(key) ? [] : fieldLines(key, value));
+}
+
+const strings = (fields: Fields, ...keys: string[]) =>
+  keys.every((key) => !(key in fields) || typeof fields[key] === "string");
+
+function isEditEntry(value: unknown): value is EditEntry {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const edit = value as Fields;
+  return typeof edit.old_string === "string" && typeof edit.new_string === "string"
+    && (!("replace_all" in edit) || typeof edit.replace_all === "boolean");
+}
+
+function diffLines(edit: EditEntry, root = false): PreviewLine[] {
+  const oldLines = edit.old_string.split("\n").map((s) => `- ${revealInvisible(s)}`);
+  const newLines = edit.new_string.split("\n").map((s) => `+ ${revealInvisible(s)}`);
+  const excluded = ["old_string", "new_string", "replace_all", ...(root ? ["file_path"] : [])];
+  return [
+    { text: [...oldLines, ...newLines].join("\n"), code: true },
+    ...("replace_all" in edit ? [{ text: `replace_all: ${edit.replace_all}` }] : []),
+    ...extraLines(edit, excluded),
+  ];
+}
+
+function bashPreview(fields: Fields): PreviewLine[] | undefined {
+  if (!strings(fields, "command", "description")) return undefined;
+  return [
+    ...("command" in fields ? [{ text: revealInvisible(fields.command as string), code: true }] : []),
+    ...("description" in fields ? [{ text: revealInvisible(fields.description as string) }] : []),
+    ...extraLines(fields, ["command", "description"]),
+  ];
+}
+
+function writePreview(fields: Fields): PreviewLine[] | undefined {
+  if (!strings(fields, "file_path", "content")) return undefined;
+  return [
+    ...("file_path" in fields ? [{ text: revealInvisible(fields.file_path as string) }] : []),
+    ...("content" in fields ? [{ text: revealInvisible(fields.content as string), code: true }] : []),
+    ...extraLines(fields, ["file_path", "content"]),
+  ];
+}
+
+function editPreview(fields: Fields): PreviewLine[] | undefined {
+  if (!strings(fields, "file_path", "old_string", "new_string")) return undefined;
+  if ("replace_all" in fields && typeof fields.replace_all !== "boolean") return undefined;
+  const path = "file_path" in fields ? [{ text: revealInvisible(fields.file_path as string) }] : [];
+  return [...path, ...("old_string" in fields && "new_string" in fields
+    ? diffLines(fields as EditEntry, true) : extraLines(fields, ["file_path"]))];
+}
+
+function multiEditLines(edits: unknown): PreviewLine[] {
+  const keys = ["old_string", "new_string", "replace_all"];
+  if (!Array.isArray(edits) || !edits.every((v) => isEditEntry(v) && Object.keys(v).every((key) => keys.includes(key)))) {
+    return fieldLines("edits", edits);
+  }
+  return edits.flatMap((edit) => diffLines(edit as EditEntry));
+}
+
+function multiEditPreview(fields: Fields): PreviewLine[] | undefined {
+  if (!strings(fields, "file_path")) return undefined;
+  return [
+    ...("file_path" in fields ? [{ text: revealInvisible(fields.file_path as string) }] : []),
+    ...("edits" in fields ? multiEditLines(fields.edits) : []),
+    ...extraLines(fields, ["file_path", "edits"]),
+  ];
+}
+
+const PREVIEWS: Record<string, (fields: Fields) => PreviewLine[] | undefined> = {
+  Bash: bashPreview, Write: writePreview, Edit: editPreview, MultiEdit: multiEditPreview,
+};
+
+/** Every field is shown; nothing Claude runs with is hidden. */
+export function toolPreview(toolName: string, input: unknown): PreviewLine[] {
+  if (input == null) return [];
+  if (typeof input === "string") return [{ text: revealInvisible(input), code: true }];
+  if (typeof input !== "object" || Array.isArray(input)) return [{ text: genericText(input) }];
+  const fields = input as Fields;
+  const preview = Object.hasOwn(PREVIEWS, toolName) ? PREVIEWS[toolName]?.(fields) : undefined;
+  return preview ?? extraLines(fields, []);
+}
+
+const finish = (lines: MessageLine[], rows: Button[][] = [], note?: string): OutMessage => buildMessage([...lines, ...(note ? ["", `⚠️ ${note}`] : [])], rows);
+
+function contextLines(session: SessionState | undefined, home: string): string[] {
+  if (!session) return [];
+  const why = oneLine(plainText(session.narration), 300);
+  const cwd = session.cwd === home ? "~" : session.cwd.startsWith(`${home}/`) ? `~${session.cwd.slice(home.length)}` : session.cwd;
+  return [...(why ? [`Why: ${why}`] : []), ...(cwd ? [`In ${cwd}${session.gitBranch ? ` · ${session.gitBranch}` : ""}`] : session.gitBranch ? [`In ${session.gitBranch}`] : [])];
+}
 
 function questionLines(questions: readonly Question[], progress: Progress): string[] {
   const done = answersOf(questions, progress.picked).slice(0, progress.current);
@@ -129,20 +229,23 @@ function questionRows(id: string, questions: readonly Question[], progress: Prog
 /** A request still waiting, with its buttons (none when it can only be answered in the terminal); `note` explains a failed press. */
 export function renderRequest(approval: Approval, session: SessionState | undefined, progress?: Progress, note?: string, opts: RenderOptions = {}): OutMessage {
   const by = `Answer by ${(opts.timeText ?? localTime)(approval.waitUntil)}; after that, only the terminal can.`;
-  if (approval.toolName !== QUESTION_TOOL && !approval.inputDropped && revealInvisible(inputText(approval.input)).length > INPUT_MAX) {
-    return finish([`🔐 Needs approval · ${sessionLine(session)}`, approval.summary, "", inputBlock(approval.input), "", "Too long to show here: answer it in the dashboard or the terminal"], [], note);
+  const preview = toolPreview(approval.toolName, approval.input);
+  const previewText = preview.map((line) => line.text).join("\n");
+  const head = { text: `🔐 Needs approval · ${sessionLine(session)}`, bold: true };
+  const context = contextLines(session, opts.home ?? homedir());
+  if (approval.toolName !== QUESTION_TOOL && !approval.inputDropped && previewText.length > INPUT_MAX) {
+    return finish([head, approval.summary, "", { text: `${previewText.slice(0, INPUT_MAX)}\n…`, code: true }, "", "Too long to show here: answer it in the dashboard or the terminal"], [], note);
   }
   if (approval.toolName === QUESTION_TOOL) {
-    const head = `❓ Claude is asking · ${sessionLine(session)}`;
+    const head = { text: `❓ Claude is asking · ${sessionLine(session)}`, bold: true };
     const questions = askableQuestions(approval);
     if (!questions || approval.inputDropped) return finish([head, "", "This question can’t be shown here: answer it in the terminal."], [], note);
     const at = progress ?? startProgress(questions);
     return finish([head, "", ...questionLines(questions, at), "", by], questionRows(approval.id, questions, at), note);
   }
-  const head = `🔐 Needs approval · ${sessionLine(session)}`;
   if (approval.inputDropped) return finish([head, approval.summary, "", "Too large to show here: answer it in the terminal."], [], note);
   const rows = [[{ label: "Approve", data: encodeAction(approval.id, { kind: "allow" }), style: "primary" as const }, { label: "Deny", data: encodeAction(approval.id, { kind: "deny" }), style: "danger" as const }]];
-  return finish([head, approval.summary, "", inputBlock(approval.input), "", by], rows, note);
+  return finish([head, approval.summary, "", ...preview, "", ...(context.length ? [...context, ""] : []), by], rows, note);
 }
 
 const OUTCOME_VERB: Record<ApprovalOutcome, string> = { allow: "Approved", deny: "Denied", answered: "Answered" };
@@ -162,7 +265,7 @@ export function renderSettled(approval: Approval, session: SessionState | undefi
   if (approval.toolName === QUESTION_TOOL) {
     const questions = askableQuestions(approval) ?? [];
     const given = answers ? questions.map((q, i) => `✓ ${q.question} → ${answers[i] ?? ""}`) : questions.map((q) => q.question);
-    return finish([`❓ Claude asked · ${sessionLine(session)}`, "", ...given, "", settledLine(approval)]);
+    return finish([{ text: `❓ Claude asked · ${sessionLine(session)}`, bold: true }, "", ...given, "", settledLine(approval)]);
   }
-  return finish([`🔐 Permission request · ${sessionLine(session)}`, approval.summary, "", settledLine(approval)]);
+  return finish([{ text: `🔐 Permission request · ${sessionLine(session)}`, bold: true }, approval.summary, "", settledLine(approval)]);
 }

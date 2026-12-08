@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Approval, DecidedVia } from "../../src/core/types";
-import { decodeAction, encodeAction, INPUT_MAX, LABEL_MAX, renderRequest, renderSettled, startProgress, step, TEXT_MAX, type PressAction } from "../../src/server/integrations/message";
+import { decodeAction, encodeAction, INPUT_MAX, LABEL_MAX, renderRequest, renderSettled, startProgress, step, TEXT_MAX, toolPreview, type PressAction } from "../../src/server/integrations/message";
 import { session } from "../helpers";
 
 const ID = "0123456789abcdef";
@@ -42,7 +42,7 @@ describe("a permission request", () => {
     const m = renderRequest(approval(), session({ project: "repo-a", customTitle: "Fix login" }), undefined, undefined, opts);
     expect(m.text).toContain("Needs approval · repo-a: Fix login");
     expect(m.text).toContain("Bash: npm test");
-    expect(m.text).toContain('"command": "npm test"');
+    expect(m.text).toContain("npm test");
     expect(m.text).toContain("Answer by 14:32");
     expect(labels(m.rows)).toEqual([["Approve", "Deny"]]);
     expect(m.rows[0]?.map((b) => decodeAction(b.data)?.action.kind)).toEqual(["allow", "deny"]);
@@ -75,6 +75,34 @@ describe("a permission request", () => {
 
   test("a note (a press that failed) is added at the end", () => {
     expect(renderRequest(approval(), undefined, undefined, "Couldn’t answer: too late", opts).text).toEndWith("⚠️ Couldn’t answer: too late");
+  });
+});
+
+describe("tool previews", () => {
+  test("specialized tools retain extra fields and mark code", () => {
+    expect(toolPreview("Bash", { command: "echo hi", description: "Say hi", timeout: 5 })).toEqual([{ text: "echo hi", code: true }, { text: "Say hi" }, { text: "timeout: 5" }]);
+    expect(toolPreview("Write", { file_path: "a", content: "hello\nworld", extra: { x: 1 } })).toEqual([{ text: "a" }, { text: "hello\nworld", code: true }, { text: 'extra: {"x":1}' }]);
+    expect(toolPreview("Edit", { file_path: "a", old_string: "one\ntwo", new_string: "three", replace_all: true, extra: 2 })).toEqual([{ text: "a" }, { text: "- one\n- two\n+ three", code: true }, { text: "replace_all: true" }, { text: "extra: 2" }]);
+    expect(toolPreview("MultiEdit", { file_path: "a", edits: [{ old_string: "a", new_string: "b" }, { old_string: "c", new_string: "d", replace_all: true }] }).map((l) => l.text)).toEqual(["a", "- a\n+ b", "- c\n+ d", "replace_all: true"]);
+  });
+  test("malformed specialized fields fall back to generic output and reveal invisible characters", () => {
+    expect(toolPreview("Bash", { command: 42, extra: "x‮" })).toEqual([{ text: "command: 42" }, { text: "extra: x⟨U+202E⟩" }]);
+    expect(toolPreview("MultiEdit", { edits: [{ old_string: "x" }] })[0]?.text).toContain('edits: [{"old_string":"x"}]');
+    expect(toolPreview("Other", { body: "a\nb" })).toEqual([{ text: "body:" }, { text: "a\nb", code: true }]);
+  });
+  test("unexpected keys and string values remain visible across tools", () => {
+    for (const tool of ["Bash", "Edit", "MultiEdit", "Write", "mcp__example"]) {
+      const input = { extra_one: "value\u202eone", extra_two: "value two", nested: { child: "nested value" } };
+      const text = toolPreview(tool, input).map((line) => line.text).join("\n");
+      for (const value of ["extra_one", "extra_two", "nested", "child", "value⟨U+202E⟩one", "value two", "nested value"]) expect(text).toContain(value);
+    }
+  });
+  test("adds narration and an accurately abbreviated working directory", () => {
+    const s = session({ cwd: "/home/me/repo", gitBranch: "main", narration: "**Checking** the issue" });
+    const m = renderRequest(approval(), s, undefined, undefined, { ...opts, home: "/home/me" });
+    expect(m.text).toContain("Why: Checking the issue\nIn ~/repo · main\n\nAnswer by");
+    expect(renderRequest(approval(), { ...s, cwd: "/home/me-other" }, undefined, undefined, { ...opts, home: "/home/me" }).text).toContain("In /home/me-other · main");
+    expect(m.marks?.some((mark) => mark.kind === "code" && m.text.slice(mark.offset, mark.offset + mark.length) === "npm test")).toBe(true);
   });
 });
 

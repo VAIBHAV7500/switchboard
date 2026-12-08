@@ -50,7 +50,7 @@ describe("rendering", () => {
     const m = renderStatus(session({ project: "repo-a", customTitle: "Fix login", status: "waiting_for_input", currentPrompt: "fix the login\nbug please", lastMessage: "Done.‮ Tests pass." }));
     expect(m.text).toStartWith("💬 Your turn · repo-a: Fix login");
     expect(m.text).toContain("You asked: fix the login");
-    expect(m.text).toContain("Claude: Done.⟨U+202E⟩ Tests pass.");
+    expect(m.text).toContain("Done.⟨U+202E⟩ Tests pass.");
     expect(m.rows).toEqual([]);
     const long = renderStatus(session({ status: "waiting_for_input", lastMessage: "y".repeat(5000) }));
     expect(long.text.match(/y+/)?.[0].length).toBeLessThan(LAST_MESSAGE_MAX);
@@ -59,6 +59,16 @@ describe("rendering", () => {
     const untitled = renderStatus(session({ project: "repo-a", status: "waiting_for_input", currentPrompt: "run the tests" }));
     expect(untitled.text).toStartWith("💬 Your turn · repo-a: run the tests");
     expect(untitled.text).not.toContain("You asked");
+  });
+
+  test("readable multiline responses show task and usage totals and keep status behavior", () => {
+    const m = renderStatus(session({ status: "waiting_for_input", customTitle: "Title", currentPrompt: "Fix it", lastMessage: "## Done\n- **Fixed** `a.ts`\n- See [docs](https://example.com)", tasks: [{ id: "1", subject: "Fix", done: true }, { id: "2", subject: "Test", done: false }], usage: { costUsd: 1.25, contextPct: 42.6, sampleTs: iso(T0) } }));
+    expect(m.text).toContain("Done\n• Fixed a.ts\n• See docs\n\nYou asked: Fix it\nTasks 1/2 · $1.25 · context 43%");
+    expect(m.marks?.[0]?.kind).toBe("bold");
+    expect(m.silent).toBeUndefined();
+    expect(renderStatus(session({ status: "ended" })).silent).toBe(true);
+    expect(renderStatus(session({ status: "idle" })).silent).toBe(true);
+    expect(renderSummary([], ["error"]).silent).toBe(true);
   });
 
   test("Error, Ended, Idle and a request only the terminal can answer each say what happened", () => {
@@ -123,6 +133,7 @@ describe("sending", () => {
     expect(t.edits[0]?.ref).toEqual({ chat: "7", id: "1" });
     expect(t.edits[0]?.message.text).toStartWith(t.posts[0]!.text);
     expect(t.edits[0]?.message.text).toEndWith("✓ Back to work.");
+    expect(t.edits[0]?.message.marks).toEqual(t.posts[0]?.marks);
     t.set("waiting_for_input", {}, T0 + 6000);
     await t.tick(1000);
     expect(t.edits).toHaveLength(1);

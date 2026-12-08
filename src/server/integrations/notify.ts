@@ -6,10 +6,11 @@
  */
 import type { Store } from "../db";
 import { CHANNEL_LABELS, type ChannelKind, type SessionState, type SessionStatus } from "../../core/types";
-import { endedText, NOTIFY_FRESH_MS, revealInvisible } from "../../core/presentation";
+import { endedText, NOTIFY_FRESH_MS, readableText, revealInvisible } from "../../core/presentation";
 import { oneLine } from "../../core/text";
 import { STATUS_DATA } from "../../core/status";
-import { errorText, type Channel, type MessageRef, type OutMessage } from "./channel";
+import { formatCost } from "../../core/usage";
+import { buildMessage, clampMarks, errorText, type Channel, type MessageRef, type OutMessage } from "./channel";
 import { clip, sessionLine, TEXT_MAX } from "./message";
 
 /** How long a Needs approval waits for the approval hook's request (whose own message then covers it). */
@@ -39,18 +40,37 @@ const TITLE: Partial<Record<SessionStatus, string>> = {
 
 const shown = (text: string, max: number) => clip(revealInvisible(text), max);
 
+function footer(s: SessionState): string {
+  const parts: string[] = [];
+  if (s.tasks.length) parts.push(`Tasks ${s.tasks.filter((task) => task.done).length}/${s.tasks.length}`);
+  if (s.usage) {
+    parts.push(formatCost(s.usage.costUsd));
+    if (s.usage.contextPct !== undefined) parts.push(`context ${Math.round(s.usage.contextPct)}%`);
+  }
+  return parts.join(" · ");
+}
+
 function statusBody(s: SessionState): string[] {
   switch (s.status) {
-    case "waiting_for_input":
+    case "waiting_for_input": {
+      const result = readableText(s.lastMessage);
+      const details = footer(s);
+      // Without a title of its own, the session is already named by its prompt in the heading.
+      const asked = s.currentPrompt && (s.customTitle || s.aiTitle || s.title);
       return [
-        // Without a title of its own, the session is already named by its prompt in the heading.
-        ...(s.currentPrompt && (s.customTitle || s.aiTitle || s.title) ? [`You asked: ${oneLine(s.currentPrompt, PROMPT_MAX)}`, ""] : []),
-        s.lastMessage ? `Claude: ${shown(s.lastMessage, LAST_MESSAGE_MAX)}` : "Claude finished its turn.",
+        s.lastMessage && result ? shown(result, LAST_MESSAGE_MAX) : "Claude finished its turn.",
         "",
+        ...(asked ? [`You asked: ${oneLine(s.currentPrompt, PROMPT_MAX)}`] : []),
+        ...(details ? [details] : []),
+        ...(asked || details ? [""] : []),
         "Reply in its terminal or on the dashboard.",
       ];
-    case "error":
-      return [s.lastMessage ? shown(s.lastMessage, LAST_MESSAGE_MAX) : "It stopped with an error.", "", "It has stopped: carry on in its terminal or on the dashboard."];
+    }
+    case "error": {
+      const result = readableText(s.lastMessage);
+      const details = footer(s);
+      return [result ? shown(result, LAST_MESSAGE_MAX) : "It stopped with an error.", "", ...(details ? [details, ""] : []), "It has stopped: carry on in its terminal or on the dashboard."];
+    }
     case "ended":
       return [`${endedText(s.endReason)}.`];
     case "idle":
@@ -64,7 +84,7 @@ function statusBody(s: SessionState): string[] {
 
 /** The message for a session that just entered `s.status`. */
 export function renderStatus(s: SessionState): OutMessage {
-  return { text: clip([`${TITLE[s.status] ?? STATUS_DATA[s.status].label} · ${sessionLine(s)}`, ...statusBody(s)].join("\n"), TEXT_MAX), rows: [] };
+  return { ...buildMessage([{ text: `${TITLE[s.status] ?? STATUS_DATA[s.status].label} · ${sessionLine(s)}`, bold: true }, ...statusBody(s)]), ...(["ended", "idle"].includes(s.status) ? { silent: true } : {}) };
 }
 
 /** How a status message ends, given where its session went. */
@@ -77,7 +97,13 @@ export function closedLine(next: SessionState | undefined): string {
 
 export const SUPERSEDED_LINE = "↓ A newer message follows.";
 
-const closed = (message: OutMessage, line: string): OutMessage => ({ text: clip(`${message.text}\n\n${line}`, TEXT_MAX), rows: [] });
+const closed = (message: OutMessage, line: string): OutMessage => {
+  const combined = `${message.text}\n\n${line}`;
+  const text = clip(combined, TEXT_MAX);
+  const retained = combined.length > TEXT_MAX ? TEXT_MAX - 1 : combined.length;
+  const marks = clampMarks(message.marks, retained);
+  return { ...message, text, rows: [], ...(marks ? { marks } : {}) };
+};
 
 const listed = (labels: string[]) => (labels.length > 1 ? `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}` : (labels[0] ?? ""));
 
@@ -85,7 +111,7 @@ const listed = (labels: string[]) => (labels.length > 1 ? `${labels.slice(0, -1)
 export function renderSummary(waiting: SessionState[], notifyOn: SessionStatus[]): OutMessage {
   const head = `🟢 AFK mode is on. You’ll hear here when a session is ${listed(notifyOn.map((s) => STATUS_DATA[s].label))}.`;
   const lines = waiting.length ? ["", "Waiting for you now:", ...waiting.map((s) => `• ${sessionLine(s)} — ${STATUS_DATA[s.status].label}`)] : ["", "Nothing is waiting for you right now."];
-  return { text: clip([head, ...lines].join("\n"), TEXT_MAX), rows: [] };
+  return { ...buildMessage([{ text: head, bold: true }, ...lines]), silent: true };
 }
 
 // ---------- the notifier ----------

@@ -68,6 +68,23 @@ export function plainText(markdown: string | undefined): string {
   return joined.replace(STASHED, (_, i: string) => code[Number(i)] ?? "").replace(/\s+/g, " ").trim();
 }
 
+/** Markdown as readable multiline text for chat messages. Code keeps its contents verbatim. */
+export function readableText(markdown: string | undefined): string {
+  const code: string[] = [];
+  const stash = (body: string) => `${STASH}${code.push(body) - 1}${STASH}`;
+  const source = (markdown ?? "")
+    .replaceAll(STASH, "")
+    .replace(/```[^\n`]*\n?([\s\S]*?)(?:```|$)/g, (_, body: string) => stash(body.replace(/\n$/, "")))
+    .replace(/`([^`\n]+)`/g, (_, body: string) => stash(body));
+  const lines = source.split("\n").map((line) => {
+    if (RULE.test(line)) return "";
+    const item = LIST_ITEM.exec(line);
+    if (item) return `• ${inline(item[1] ?? "")}`;
+    return inline(block(line).text);
+  });
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim().replace(STASHED, (_, i: string) => code[Number(i)] ?? "");
+}
+
 /**
  * How a session ended, in words. Reasons come from Claude's SessionEnd hook, the server's liveness
  * check and `superseded:<source>` (a /clear or resume in the same process). Unknown codes stay hidden.

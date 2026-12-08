@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { parseUpdate, startPolling, telegramApi, telegramChannel, TelegramError, TOKEN_RE, type TelegramEvent } from "../../src/server/integrations/telegram";
+import { buildMessage, clampMarks, TEXT_MAX } from "../../src/server/integrations/channel";
 
 const TOKEN = "123456789:FAKE_TOKEN_FOR_TESTS_ONLY_1234567890";
 type Call = { url: string; method: string; body: Record<string, unknown> };
@@ -108,6 +109,28 @@ describe("startPolling", () => {
 });
 
 describe("telegramChannel", () => {
+  test("formats UTF-16 entities and sends silent notifications only on post", async () => {
+    const fake = fakeFetch((method) => (method === "sendMessage" ? { message_id: 99 } : true));
+    const channel = telegramChannel(telegramApi(TOKEN, { fetch: fake.fetch }), 42);
+    const message = { ...buildMessage([{ text: "😀 Header", bold: true }, { text: "command", code: true }, { text: "a\nb", code: true }]), silent: true };
+    const ref = await channel.post(message);
+    const expected = [{ type: "bold", offset: 0, length: 9 }, { type: "code", offset: 10, length: 7 }, { type: "pre", offset: 18, length: 3 }];
+    expect(fake.calls[0]?.body).toMatchObject({ entities: expected, disable_notification: true });
+    await channel.edit(ref, message);
+    expect(fake.calls[1]?.body.entities).toEqual(expected);
+    expect(fake.calls[1]?.body).not.toHaveProperty("disable_notification");
+    expect(fake.calls[1]?.body).not.toHaveProperty("parse_mode");
+    await channel.post(buildMessage(["plain"]));
+    expect(fake.calls[2]?.body).not.toHaveProperty("entities");
+    expect(fake.calls[2]?.body).not.toHaveProperty("disable_notification");
+  });
+
+  test("clips formatting to retained text and drops marks beyond the limit", () => {
+    const message = buildMessage(["x".repeat(TEXT_MAX - 4), { text: "abcdef", code: true }, { text: "hidden", bold: true }]);
+    expect(message.text.length).toBe(TEXT_MAX);
+    expect(message.text.endsWith("…")).toBe(true);
+    expect(message.marks).toEqual([{ kind: "code", offset: TEXT_MAX - 3, length: 2 }]);
+  });
   test("posts plain text with an inline keyboard, and edits it (dropping the keyboard when there are no buttons)", async () => {
     const fake = fakeFetch((method) => (method === "sendMessage" ? { message_id: 99 } : true));
     const channel = telegramChannel(telegramApi(TOKEN, { fetch: fake.fetch }), 42);
@@ -127,4 +150,14 @@ describe("telegramChannel", () => {
     const gone = telegramChannel(telegramApi(TOKEN, { fetch: fakeFetch(() => new Error("Bad Request: message to edit not found")).fetch }), 1);
     expect(gone.edit({ chat: "1", id: "2" }, { text: "x", rows: [] })).rejects.toThrow("message to edit not found");
   });
+});
+
+
+test("clamps marks to the retained prefix and drops empty ranges", () => {
+  expect(clampMarks(undefined, 4)).toBeUndefined();
+  expect(clampMarks([
+    { offset: 1, length: 5, kind: "code" },
+    { offset: 4, length: 2, kind: "bold" },
+    { offset: 0, length: 0, kind: "bold" },
+  ], 4)).toEqual([{ offset: 1, length: 3, kind: "code" }]);
 });

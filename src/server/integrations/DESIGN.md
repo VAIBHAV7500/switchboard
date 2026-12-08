@@ -34,7 +34,9 @@ sb-approve hook ──spool "waiting"──▶ ingest ──▶ approvals table
 | Slack: only Switchboard's own button presses (`sb:` data) are acknowledged; other envelopes are left alone | Slack spreads an app's traffic across all its Socket Mode connections; acknowledging another program's events would swallow them |
 | Slack: a shared app is detected (hello's `num_connections`, and a one-second probe at Test tokens / Connect) and warned about | Each press goes to one connection at random, so a shared app loses most presses (found live: 4 other connections, presses needed ~3 tries) |
 | Slack: a press that changed nothing gets an ephemeral reply via `response_url`; a settled one is shown by the edited message only | A press must always visibly do something, without echoing what the message already says |
-| Plain text everywhere (Telegram without `parse_mode`, Slack `plain_text`, escaped fallback) | A request's content can't format, link or mention |
+| Server-computed formatting marks (Telegram entities without `parse_mode`, Slack `plain_text`) | Message content can't supply its own formatting, links or mentions |
+| Tool-aware previews show every input field | Commands and diffs are readable without hiding what Claude will run |
+| Ended, Idle and summary messages are silent on Telegram | Informational updates do not demand immediate attention |
 | Message state (which message, question progress) is kept in memory | Requests live 10 minutes at most; after a restart, a press on an old message still works (the button carries the request id), and unsent ones are sent again |
 | Failed sends retry every 30 s until the request stops waiting | Bounded by the hook's own deadline; logged once |
 | An empty poll answered in under 1 s waits out the rest | A server that doesn't hold polls open would otherwise be hammered |

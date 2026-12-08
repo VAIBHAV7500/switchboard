@@ -206,7 +206,7 @@ try {
   hookEvent({ hook_event_name: "Stop", last_assistant_message: "All 42 tests pass now; I fixed the flaky date test." });
   const turn = await until(() => lastTg("sendMessage", (c) => String(c.body.text).startsWith("💬 Your turn")));
   const turnText = String(turn?.body.text ?? "");
-  record("a finished turn arrives as \"Your turn\", with the prompt and Claude's reply", turnText.split("\n")[0]?.endsWith(": Run the tests and fix what fails") === true && turnText.includes("Claude: All 42 tests pass now"), turnText.split("\n")[0] ?? "nothing sent");
+  record("a finished turn arrives as \"Your turn\", with the prompt and Claude's reply", turnText.split("\n")[0]?.endsWith(": Run the tests and fix what fails") === true && turnText.includes("\nAll 42 tests pass now; I fixed the flaky date test."), turnText.split("\n")[0] ?? "nothing sent");
   hookEvent({ hook_event_name: "UserPromptSubmit", prompt: "Now update the changelog" });
   const back = await until(() => lastTg("editMessageText", (c) => String(c.body.text).startsWith("💬 Your turn") && String(c.body.text).endsWith("✓ Back to work.")));
   record("its next prompt closes the message out (\"Back to work\")", !!back);

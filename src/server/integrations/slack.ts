@@ -217,6 +217,7 @@ export async function replyEphemeral(responseUrl: string, text: string, deps: Ht
 const escapeText = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 export function slackBlocks(message: OutMessage): unknown[] {
+  // Rich formatting is a follow-up; plain_text cannot be misparsed.
   return [
     { type: "section", text: { type: "plain_text", text: message.text, emoji: false } },
     ...message.rows.map((row, r) => ({

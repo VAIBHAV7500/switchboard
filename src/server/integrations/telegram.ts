@@ -1,9 +1,10 @@
 /**
  * Telegram for AFK mode: the Bot API over HTTPS, with button presses fetched by long polling (getUpdates), so
- * nothing outside this computer ever connects to it. Messages are plain text with inline keyboards.
+ * nothing outside this computer ever connects to it. Messages are plain text plus server-computed entities (never parse_mode),
+ * with inline keyboards.
  */
 import { isRecord } from "../../core/json";
-import { errorText, sleep, type Button, type Channel } from "./channel";
+import { errorText, sleep, type Button, type Channel, type OutMessage } from "./channel";
 
 export const TELEGRAM_API = "https://api.telegram.org";
 /** Seconds Telegram holds a getUpdates request open when there is nothing to deliver. */
@@ -111,18 +112,23 @@ export function startPolling(api: TelegramApi, onEvent: (event: TelegramEvent) =
 }
 
 const keyboard = (rows: Button[][]) => ({ inline_keyboard: rows.map((row) => row.map((b) => ({ text: b.label, callback_data: b.data }))) });
+const entities = (message: OutMessage) => message.marks?.map((mark) => ({
+  type: mark.kind === "code" && message.text.slice(mark.offset, mark.offset + mark.length).includes("\n") ? "pre" : mark.kind,
+  offset: mark.offset,
+  length: mark.length,
+}));
 
 /** Posts to and edits messages in the paired private chat. */
 export function telegramChannel(api: TelegramApi, chatId: number): Channel {
   return {
     kind: "telegram",
     async post(message) {
-      const sent = await api<{ message_id: number }>("sendMessage", { chat_id: chatId, text: message.text, ...(message.rows.length ? { reply_markup: keyboard(message.rows) } : {}) });
+      const sent = await api<{ message_id: number }>("sendMessage", { chat_id: chatId, text: message.text, ...(message.marks?.length ? { entities: entities(message) } : {}), ...(message.silent ? { disable_notification: true } : {}), ...(message.rows.length ? { reply_markup: keyboard(message.rows) } : {}) });
       return { chat: String(chatId), id: String(sent.message_id) };
     },
     async edit(ref, message) {
       try {
-        await api("editMessageText", { chat_id: Number(ref.chat), message_id: Number(ref.id), text: message.text, reply_markup: keyboard(message.rows) });
+        await api("editMessageText", { chat_id: Number(ref.chat), message_id: Number(ref.id), text: message.text, ...(message.marks?.length ? { entities: entities(message) } : {}), reply_markup: keyboard(message.rows) });
       } catch (e) {
         // Editing a message into what it already says is an error to Telegram, and harmless.
         if (!/message is not modified/i.test(errorText(e))) throw e;
