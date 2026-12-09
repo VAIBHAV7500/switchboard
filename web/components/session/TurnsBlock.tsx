@@ -1,11 +1,13 @@
-import { Ban, Bot, CheckCircle2, ChevronRight, CircleDashed, FileText, Globe, Info, Loader, MessageSquareText, Plug, SquareTerminal, Wrench, XCircle, type LucideIcon } from "lucide-react";
-import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { Ban, Bot, CheckCircle2, ChevronRight, CircleDashed, FileText, Globe, Info, Loader, MessageSquareText, Plug, RotateCcw, SquareTerminal, Wrench, XCircle, type LucideIcon } from "lucide-react";
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { SaidText, TurnDetails } from "../../../src/core/types";
 import { promptParts, promptTitle } from "../../lib/prompt";
 import { toolView } from "../../lib/tool-view";
-import { callCount, duration, turnReply, KIND_LABELS, kindCounts, turnTimeline, type Entry, type Step, type StepKind, type Turn } from "../../lib/turns";
+import { callCount, duration, retryText, turnReply, KIND_LABELS, kindCounts, turnTimeline, type Entry, type Step, type StepKind, type Turn } from "../../lib/turns";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
+import { CopyButton } from "../ui/copy-button";
+import { ErrorText } from "../ui/error-text";
 import { Markdown } from "../ui/markdown";
 import { ToggleChip } from "../ui/toggle-chip";
 import { DiffView } from "./DiffView";
@@ -229,17 +231,79 @@ export function replyToggleLabel(open: boolean, expanded: boolean, overflowing: 
   return overflowing ? "Read more" : undefined;
 }
 
+/** Sends a turn's prompt again. */
+export type RetryHandler = (text: string) => Promise<void>;
+
+type RetryState = { kind: "idle" | "sending" | "sent" } | { kind: "error"; message: string };
+
+/** What a screen reader hears as Retry goes (and, when it fails, what everyone sees). */
+export function retryMessage(state: RetryState): string {
+  if (state.kind === "sending") return "Sending the prompt again…";
+  if (state.kind === "sent") return "Sent the prompt again.";
+  if (state.kind === "error") return `Not sent (${state.message}). Try again.`;
+  return "";
+}
+
+/** A 24px icon button beside Copy that sends the turn's prompt again; it can't send twice while one is on its way. */
+function RetryButton({ text, onRetry }: { text: string; onRetry: RetryHandler }) {
+  const [state, setState] = useState<RetryState>({ kind: "idle" });
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const sending = state.kind === "sending";
+  const settle = (next: RetryState, ms: number) => {
+    setState(next);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setState({ kind: "idle" }), ms);
+  };
+  const retry = async () => {
+    if (sending) return;
+    clearTimeout(timer.current);
+    setState({ kind: "sending" });
+    try {
+      await onRetry(text);
+      settle({ kind: "sent" }, 2000);
+    } catch (err) {
+      settle({ kind: "error", message: err instanceof Error ? err.message : String(err) }, 6000);
+    }
+  };
+  return (
+    <>
+      <span role="status" className={state.kind === "error" ? "min-w-0" : "sr-only"}>
+        {state.kind === "error" ? <ErrorText>{retryMessage(state)}</ErrorText> : retryMessage(state)}
+      </span>
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        className="aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
+        aria-label="Send this prompt again"
+        title="Send this prompt again"
+        aria-disabled={sending || undefined}
+        onClick={() => void retry()}
+        data-retry-turn
+      >
+        {sending ? <Loader aria-hidden="true" className="motion-safe:animate-spin" /> : <RotateCcw aria-hidden="true" />}
+      </Button>
+    </>
+  );
+}
+
 /** Claude's reply: always visible under the turn, cut to about four lines (with Read more) while the turn is collapsed. */
-function TurnReply({ turn, reply, open }: { turn: Turn; reply: string; open: boolean }) {
+function TurnReply({ turn, reply, open, onRetry }: { turn: Turn; reply: string; open: boolean; onRetry?: RetryHandler }) {
   const [expanded, setExpanded] = useState(false);
   const clamped = !open && !expanded;
   const ref = useRef<HTMLDivElement>(null);
   const overflowing = useOverflowing(ref, [reply], clamped);
   const id = useId();
   const toggle = replyToggleLabel(open, expanded, overflowing);
+  const again = onRetry ? retryText(turn) : undefined;
   return (
     <section className={cn("flex flex-col gap-1 px-4 pb-4", open && "border-t pt-4")} data-turn-reply-section>
-      <h4 tabIndex={-1} data-turn-reply-heading className="scroll-mt-4 self-start rounded-sm text-xs font-medium text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{turn.origin === "command" ? "Output" : turn.status === "running" ? "Claude, so far" : "Claude replied"}</h4>
+      {/* As a code block's strip: the label on the left, its actions on the right, so they show even while the reply is cut. */}
+      <div className="flex min-h-6 items-center gap-1" data-turn-reply-actions>
+        <h4 tabIndex={-1} data-turn-reply-heading className="me-auto scroll-mt-4 rounded-sm text-xs font-medium text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{turn.origin === "command" ? "Output" : turn.status === "running" ? "Claude, so far" : "Claude replied"}</h4>
+        <CopyButton text={reply} what={turn.origin === "command" ? "output" : "reply"} />
+        {again && onRetry ? <RetryButton text={again} onRetry={onRetry} /> : null}
+      </div>
       <div ref={ref} id={id} data-turn-reply className={cn(clamped && "max-h-24 overflow-hidden [mask-image:linear-gradient(to_bottom,black_60%,transparent)]")}>
         <Markdown text={reply} />
       </div>
@@ -276,7 +340,7 @@ export function TurnSteps({ steps, filtered, said, agents, reply }: StepsProps) 
   return entries.length ? <EntryList entries={entries} /> : <p className="text-sm text-muted-foreground">No tools used.</p>;
 }
 
-const TurnSlab = memo(function TurnSlab({ turn, reply, defaultOpen, ...rest }: { turn: Turn; reply?: string; defaultOpen?: boolean } & Omit<StepsProps, "reply">) {
+const TurnSlab = memo(function TurnSlab({ turn, reply, defaultOpen, onRetry, ...rest }: { turn: Turn; reply?: string; defaultOpen?: boolean; onRetry?: RetryHandler } & Omit<StepsProps, "reply">) {
   const [initialOpen] = useState(!!defaultOpen);
   const [open, setOpen] = useState(initialOpen);
   const { steps } = rest;
@@ -322,7 +386,7 @@ const TurnSlab = memo(function TurnSlab({ turn, reply, defaultOpen, ...rest }: {
           </section>
         </div>
       </details>
-      {reply ? <TurnReply turn={turn} reply={reply} open={open} /> : null}
+      {reply ? <TurnReply turn={turn} reply={reply} open={open} onRetry={onRetry} /> : null}
     </li>
   );
 });
@@ -337,10 +401,12 @@ interface Props {
   liveMessage?: string;
   canLoadMore: boolean;
   onMore?(): void;
+  /** Sends a turn's prompt again; left out where the session can't take a message (ended, or waiting on an approval). */
+  onRetry?: RetryHandler;
 }
 
 /** One slab per prompt, oldest first as Claude Code shows them; the newest starts open. */
-export const TurnsBlock = memo(function TurnsBlock({ turns, details, liveMessage, canLoadMore, onMore }: Props) {
+export const TurnsBlock = memo(function TurnsBlock({ turns, details, liveMessage, canLoadMore, onMore, onRetry }: Props) {
   const [filter, setFilter] = useState<Filter>("all");
   const kinds = kindCounts(turns.flatMap((t) => t.steps)).map(([k]) => k);
   const match = (s: Step) => filter === "all" || s.kind === filter;
@@ -383,6 +449,7 @@ export const TurnsBlock = memo(function TurnsBlock({ turns, details, liveMessage
               said={details.said[t.id]}
               agents={details.agents}
               reply={turnReply(t, details.replies, liveMessage, t === turns[0])}
+              onRetry={onRetry}
             />
           ))}
         </ol>

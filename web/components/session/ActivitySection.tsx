@@ -1,9 +1,9 @@
 import { ArrowDown, CheckCircle2, Circle, CircleSlash, Loader } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type ComponentProps } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type ComponentProps } from "react";
 import type { SessionState, SessionStatus, SubagentItem, TurnDetails } from "../../../src/core/types";
 import { useSuggestion } from "../../hooks/useSuggestion";
 import { revealInScroller, useStickToBottom } from "../../hooks/useStickToBottom";
-import { fetchTurnDetails, type EventItem } from "../../lib/api";
+import { fetchTurnDetails, sendInput, type EventItem } from "../../lib/api";
 import { subagentName } from "../../lib/board";
 export const canApplyTurnDetails = (stopped: boolean, requestedSession: string, shownSession: string): boolean => !stopped && requestedSession === shownSession;
 import { sessionHref } from "../../lib/route";
@@ -112,6 +112,9 @@ export function nowHasMore(status: SessionStatus, now: string, reply: string | u
   return (status === "working" || status === "background" || status === "error") && !!reply?.trim() && plainText(reply).replace(/\s+/g, " ").trim() !== now.replace(/…$/, "").trim();
 }
 
+/** Retry sends as the composer does, so only where the composer shows and isn't held by an approval. */
+export const canRetryTurns = (s: Pick<SessionState, "status" | "tmuxPane">): boolean => s.status !== "ended" && !!s.tmuxPane && s.status !== "needs_approval";
+
 interface Props {
   session: SessionState;
   events: EventItem[];
@@ -183,6 +186,12 @@ export function ActivitySection({ session: s, events, now, canLoadMore = false, 
   const newest = turns[0];
   const reply = newest ? turnReply(newest, details.replies, s.narration, true) : undefined;
   const line = nowLine(s);
+  const canSend = canRetryTurns(s);
+  const sessionId = s.sessionId;
+  const retry = useCallback(async (text: string) => {
+    await sendInput(sessionId, text);
+    jumpToLatest();
+  }, [sessionId, jumpToLatest]);
   const readReply = () => {
     if (!newest) return;
     const el = contentRef.current?.querySelector<HTMLElement>(`[data-turn="${CSS.escape(newest.id)}"] [data-turn-reply-heading]`);
@@ -199,7 +208,7 @@ export function ActivitySection({ session: s, events, now, canLoadMore = false, 
 
       {progress && s.subagents?.length ? <SubagentsBlock agents={s.subagents} now={now} /> : null}
 
-      {turnsForSession(s.sessionId, { turns, details, liveMessage: s.narration, canLoadMore, onMore: onMoreEvents })}
+      {turnsForSession(s.sessionId, { turns, details, liveMessage: s.narration, canLoadMore, onMore: onMoreEvents, onRetry: canSend ? retry : undefined })}
       <div ref={footerRef} className={cn("sticky bottom-0 z-10 -mx-6 flex flex-col gap-3 border-t px-6 pt-3 pb-4", surface === "card" ? "bg-card" : "bg-background")} data-activity-footer>
         <section aria-labelledby="now-title" className="flex flex-wrap items-baseline gap-2 text-sm">
           <h3 id="now-title" className="shrink-0 font-semibold">{s.status === "ended" ? "How it ended" : "Now"}</h3>
