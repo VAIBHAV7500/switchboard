@@ -118,8 +118,8 @@ const api = async (path: string, body?: unknown) => {
 type Status = { kind: string; state: string; pairLink?: string };
 const integration = async (kind: string) => ((await api("/api/integrations")).data.integrations as Status[]).find((s) => s.kind === kind);
 
-function runHook(sessionId: string, toolName: string, toolInput: unknown) {
-  const payload = { session_id: sessionId, hook_event_name: "PermissionRequest", tool_name: toolName, tool_input: toolInput, cwd: home, permission_mode: "default" };
+function runHook(sessionId: string, toolName: string, toolInput: unknown, permissionSuggestions?: unknown[]) {
+  const payload = { session_id: sessionId, hook_event_name: "PermissionRequest", tool_name: toolName, tool_input: toolInput, cwd: home, permission_mode: "default", ...(permissionSuggestions ? { permission_suggestions: permissionSuggestions } : {}) };
   const proc = Bun.spawn(["bun", "--no-env-file", HOOK], { env: { ...process.env, SWITCHBOARD_HOME: home }, stdin: new Blob([JSON.stringify(payload)]), stdout: "pipe", stderr: "ignore" });
   return { proc, output: new Response(proc.stdout).text() };
 }
@@ -196,6 +196,31 @@ try {
   const followed = await until(() => lastTg("editMessageText", (c) => String(c.body.text).includes("Denied on the dashboard")));
   record("the Telegram message says it was denied on the dashboard", !!followed);
 
+  // A real hook advertises a reusable rule: the full rule is visible and its decision is session-scoped.
+  const rule = { type: "addRules", behavior: "allow", destination: "userSettings", rules: [{ toolName: "Bash", ruleContent: "npm run e2e:afk" }] };
+  const always = runHook("e2e-afk-always", "Bash", { command: "npm run e2e:afk" }, [rule]);
+  const alwaysMessage = await until(() => lastTg("sendMessage", (c) => String(c.body.text).includes("Always allow for this session: Bash(npm run e2e:afk)")));
+  const alwaysButton = buttons(alwaysMessage).find((b) => b.text === "Always: Bash(npm run e2e:afk)");
+  record("Always allow shows the full rule and its session scope", !!alwaysMessage && !!alwaysButton);
+  if (alwaysButton) tgPress(alwaysButton.callback_data, ME, tg.nextMessage - 1);
+  const alwaysOutput = await settle(always.output);
+  let alwaysResult: { hookSpecificOutput?: { decision?: { updatedPermissions?: unknown } } } | undefined;
+  try { alwaysResult = JSON.parse(alwaysOutput); } catch { /* reported below */ }
+  record("Always allow sends the full session-scoped permission to the hook", JSON.stringify(alwaysResult?.hookSpecificOutput?.decision?.updatedPermissions) === JSON.stringify([{ ...rule, destination: "session" }]), alwaysOutput.trim());
+
+  // Short plans can be reviewed in chat; accepting edits returns both plan input and the session mode.
+  const planInput = { plan: "Run the tests, then update the documentation." };
+  const plan = runHook("e2e-afk-plan", "ExitPlanMode", planInput);
+  const planMessage = await until(() => lastTg("sendMessage", (c) => String(c.body.text).includes(planInput.plan) && buttons(c).some((b) => b.text === "Approve, auto-accept edits")));
+  const planButton = buttons(planMessage).find((b) => b.text === "Approve, auto-accept edits");
+  record("a short plan arrives with its full text and auto-accept option", !!planButton);
+  if (planButton) tgPress(planButton.callback_data, ME, tg.nextMessage - 1);
+  const planOutput = await settle(plan.output);
+  let planResult: { hookSpecificOutput?: { decision?: { updatedInput?: unknown; updatedPermissions?: unknown } } } | undefined;
+  try { planResult = JSON.parse(planOutput); } catch { /* reported below */ }
+  const planDecision = planResult?.hookSpecificOutput?.decision;
+  record("approving a plan with auto-accept edits returns the plan and session mode", JSON.stringify(planDecision?.updatedInput) === JSON.stringify(planInput) && JSON.stringify(planDecision?.updatedPermissions) === JSON.stringify([{ type: "setMode", mode: "acceptEdits", destination: "session" }]), planOutput.trim());
+
   // 4b. A session finishes its turn: "Your turn" with what Claude said; its next prompt closes the message out.
   const spool = join(home, "spool");
   mkdirSync(spool, { recursive: true });
@@ -206,10 +231,36 @@ try {
   hookEvent({ hook_event_name: "Stop", last_assistant_message: "All 42 tests pass now; I fixed the flaky date test." });
   const turn = await until(() => lastTg("sendMessage", (c) => String(c.body.text).startsWith("💬 Your turn")));
   const turnText = String(turn?.body.text ?? "");
-  record("a finished turn arrives as \"Your turn\", with the prompt and Claude's reply", turnText.split("\n")[0]?.endsWith(": Run the tests and fix what fails") === true && turnText.includes("Claude: All 42 tests pass now"), turnText.split("\n")[0] ?? "nothing sent");
+  record("a finished turn arrives as \"Your turn\", with the prompt and Claude's reply", turnText.split("\n")[0]?.endsWith(": Run the tests and fix what fails") === true && turnText.includes("\nAll 42 tests pass now; I fixed the flaky date test."), turnText.split("\n")[0] ?? "nothing sent");
+  const turnId = tg.nextMessage - 1;
+  const replyToTurn = (text: string) => queueTg({ message: { message_id: tg.nextUpdate + 1000, text, date: Math.floor(Date.now() / 1000), from: { id: ME }, chat: { id: ME, type: "private" }, reply_to_message: { message_id: turnId } } });
+  replyToTurn("Please continue");
+  const offReply = await until(() => lastTg("sendMessage", (c) => String(c.body.text).includes("Replying from chat is off")));
+  record("replying is refused until enabled in settings", !!offReply);
+  const enabled = await api("/api/settings", { afkReplies: true });
+  replyToTurn("Please continue");
+  const noTmux = await until(() => lastTg("sendMessage", (c) => String(c.body.text).includes("the session is not running in tmux")));
+  record("an enabled reply reaches the dashboard tmux guard", enabled.status === 200 && !!noTmux);
+  replyToTurn("!danger");
+  const prefix = await until(() => lastTg("sendMessage", (c) => String(c.body.text).includes("Replies cannot start")));
+  record("a reply starting with ! is refused", !!prefix);
   hookEvent({ hook_event_name: "UserPromptSubmit", prompt: "Now update the changelog" });
   const back = await until(() => lastTg("editMessageText", (c) => String(c.body.text).startsWith("💬 Your turn") && String(c.body.text).endsWith("✓ Back to work.")));
   record("its next prompt closes the message out (\"Back to work\")", !!back);
+
+  // Commands are available to the paired Telegram user, including the session menu.
+  const beforeStranger = tg.calls.filter((c) => c.method === "sendMessage").length;
+  queueTg({ message: { message_id: 2, text: "/list", from: { id: 999 }, chat: { id: 999, type: "private" } } });
+  await Bun.sleep(1500);
+  record("a stranger's Telegram /list gets no message", tg.calls.filter((c) => c.method === "sendMessage").length === beforeStranger);
+  queueTg({ message: { message_id: 3, text: "/list", from: { id: ME }, chat: { id: ME, type: "private" } } });
+  const list = await until(() => lastTg("sendMessage", (c) => String(c.body.text).startsWith("📋 Sessions")));
+  const sessionButton = buttons(list).find((b) => b.callback_data.includes("e2e-afk-turn"));
+  record("Telegram /list shows a session menu", !!list && !!sessionButton);
+  const beforeDetails = tg.calls.length;
+  if (sessionButton) tgPress(sessionButton.callback_data, ME, tg.nextMessage - 1);
+  const details = await until(() => tg.calls.slice(beforeDetails).find((c) => (c.method === "sendMessage" || c.method === "editMessageText") && String(c.body.text).includes("Now update the changelog")));
+  record("a Telegram session button shows details", !!details);
 
   // 5. Slack, on an app 3 other programs also connect to: Test tokens (a test message, nothing saved, a warning about the
   //    sharing), connect, other programs' traffic left alone, send there, answer a question, a repeated press told why.
@@ -233,6 +284,10 @@ try {
   }
   await Bun.sleep(500);
   record("other programs' events and buttons aren't acknowledged (so they aren't swallowed)", slack.acks.length === before);
+  const beforeSlash = slack.calls.length;
+  for (const ws of slack.sockets) ws.send(JSON.stringify({ envelope_id: "sb-list", type: "slash_commands", payload: { command: "/sb", text: "list", user_id: SLACK.userId, channel_id: "C1", response_url: `${FAKE}/respond/sb-list` } }));
+  const slashList = await until(() => slack.calls.slice(beforeSlash).find((c) => c.method === "chat.postMessage" && c.body.channel === "D1" && String(c.body.text).startsWith("📋 Sessions")));
+  record("Slack /sb list sends the session menu to the connected member's DM", !!slashList);
   const moved = await api("/api/settings", { afkChannel: "slack" });
   record("AFK mode can send to Slack instead", (moved.data.settings as { afkChannel?: string }).afkChannel === "slack");
   const questions = [{ question: "Which database?", header: "DB", multiSelect: false, options: [{ label: "Postgres", description: "Relational" }, { label: "SQLite" }] }];
@@ -241,13 +296,14 @@ try {
   const posted = await until(() => [...slack.calls].reverse().find((c) => c.method === "chat.postMessage" && JSON.stringify(c.body.blocks ?? []).includes("Which database?")));
   const options = ((posted?.body.blocks as Block[] | undefined) ?? []).flatMap((b) => b.elements ?? []);
   record("Claude's question arrives in Slack with its options", options.map((o) => o.text.text).join() === "Postgres,SQLite,Decline", options.map((o) => o.text.text).join());
+  const repliesBeforePress = slack.replies.length;
   const envelope = slackPress(options.find((o) => o.text.text === "SQLite")?.value ?? "", `${slack.nextTs - 1}.000`);
   const out3 = await settle(third.output);
   record("picking SQLite in Slack answers the question", out3.includes('"behavior":"allow"') && out3.includes('"Which database?":"SQLite"'), out3.trim());
   record("the press was acknowledged to Slack", slack.acks.includes(envelope));
   const updated = await until(() => slack.calls.find((c) => c.method === "chat.update" && String(c.body.text).includes("Answered from Slack")));
   record("the Slack message shows the answer", !!updated && String(updated.body.text).includes("Which database? → SQLite"));
-  record("a press that settles the request isn't echoed (the edited message says it)", slack.replies.length === 0);
+  record("a press that settles the request isn't echoed (the edited message says it)", slack.replies.length === repliesBeforePress);
   slackPress(options.find((o) => o.text.text === "Postgres")?.value ?? "", `${slack.nextTs - 1}.000`);
   const reply = await until(() => slack.replies.find((r) => r.text === "Already answered."), 5000);
   record("pressing an answered request's button again gets a reply only you see", !!reply && reply.response_type === "ephemeral" && reply.replace_original === false);

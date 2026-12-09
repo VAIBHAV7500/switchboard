@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { APP_TOKEN_RE, BOT_TOKEN_RE, countConnections, isOurs, MEMBER_ID_RE, parseInteractive, replyEphemeral, SLACK_MANIFEST, slackApi, slackBlocks, slackChannel, SlackError, startSocket, type Hello, type SlackPress, type SocketLike } from "../../src/server/integrations/slack";
+import { APP_TOKEN_RE, BOT_TOKEN_RE, countConnections, isOurs, MEMBER_ID_RE, parseInteractive, parseReplySubmission, parseSlashCommand, replyEphemeral, SLACK_MANIFEST, slackApi, slackBlocks, slackChannel, SlackError, startSocket, type Hello, type SlackPress, type SocketLike } from "../../src/server/integrations/slack";
 
 type Call = { method: string; auth: string | null; body: Record<string, unknown> };
 
@@ -62,7 +62,8 @@ describe("slackApi", () => {
 
   test("the manifest asks for Socket Mode, interactivity and only the scopes used", () => {
     expect(SLACK_MANIFEST.settings).toMatchObject({ socket_mode_enabled: true, interactivity: { is_enabled: true } });
-    expect(SLACK_MANIFEST.oauth_config.scopes.bot).toEqual(["chat:write", "im:write"]);
+    expect(SLACK_MANIFEST.features.slash_commands[0]?.command).toBe("/sb");
+    expect(SLACK_MANIFEST.oauth_config.scopes.bot).toEqual(["chat:write", "im:write", "commands"]);
   });
 });
 
@@ -75,7 +76,35 @@ describe("parseInteractive", () => {
   });
 });
 
+test("parses only Switchboard reply submissions", () => {
+  const payload = { type: "view_submission", user: { id: "U1" }, view: { callback_id: "sb:reply", private_metadata: "session", state: { values: { "sb-reply": { text: { value: "hello" } } } } } };
+  expect(parseReplySubmission(payload)).toEqual({ userId: "U1", metadata: "session", text: "hello" });
+  expect(parseReplySubmission({ ...payload, view: { ...payload.view, callback_id: "other" } })).toBeUndefined();
+  expect(parseInteractive(press({ trigger_id: "trigger" }))?.trigger).toBe("trigger");
+});
+
+test("parses only valid /sb commands", () => {
+  const payload = { command: "/sb", text: "list", user_id: "U1", channel_id: "C1", response_url: "https://hooks.slack.com/test" };
+  expect(parseSlashCommand(payload)).toEqual({ text: "list", userId: "U1", channel: "C1", responseUrl: payload.response_url });
+  expect(parseSlashCommand({ ...payload, command: "/other" })).toBeUndefined();
+  expect(parseSlashCommand({ ...payload, user_id: undefined })).toBeUndefined();
+});
+
 describe("startSocket", () => {
+  test("acknowledges and dispatches only our modal submission", async () => {
+    FakeSocket.all = [];
+    const replies: unknown[] = [];
+    const fake = fakeFetch(() => ({ ok: true, url: "wss://fake" }));
+    const socket = startSocket(slackApi("xapp-1", { fetch: fake.fetch }), () => {}, { socket: (url) => new FakeSocket(url), onError: () => {}, onReply: (reply) => replies.push(reply) });
+    while (!FakeSocket.all.length) await Bun.sleep(1);
+    const ws = FakeSocket.all[0]!;
+    const view = { callback_id: "sb:reply", private_metadata: "m", state: { values: { "sb-reply": { text: { value: "answer" } } } } };
+    ws.deliver({ type: "interactive", envelope_id: "other", payload: { type: "view_submission", user: { id: "U1" }, view: { ...view, callback_id: "other" } } });
+    ws.deliver({ type: "interactive", envelope_id: "ours", payload: { type: "view_submission", user: { id: "U1" }, view } });
+    expect(ws.sent).toEqual([{ envelope_id: "ours" }]);
+    expect(replies).toEqual([{ userId: "U1", metadata: "m", text: "answer" }]);
+    socket.stop();
+  });
   test("opens the URL Slack gives, reports Slack's hello, hands over Switchboard's presses, and reconnects when Slack asks", async () => {
     FakeSocket.all = [];
     const fake = fakeFetch(() => ({ ok: true, url: `wss://fake/${FakeSocket.all.length}` }));
@@ -101,7 +130,10 @@ describe("startSocket", () => {
     FakeSocket.all = [];
     const fake = fakeFetch(() => ({ ok: true, url: "wss://fake/0" }));
     const presses: SlackPress[] = [];
-    const socket = startSocket(slackApi("xapp-1", { fetch: fake.fetch }), (p) => presses.push(p), { socket: (url) => new FakeSocket(url), onError: () => {} });
+    const commands: unknown[] = [];
+    const socket = startSocket(slackApi("xapp-1", { fetch: fake.fetch }), (p) => presses.push(p), {
+      socket: (url) => new FakeSocket(url), onError: () => {}, onCommand: (command) => commands.push(command),
+    });
     while (FakeSocket.all.length < 1) await Bun.sleep(1);
     const ws = FakeSocket.all[0]!;
     ws.deliver({ type: "hello", num_connections: 2 });
@@ -111,6 +143,20 @@ describe("startSocket", () => {
     ws.deliver({ envelope_id: "ours", type: "interactive", payload: press() });
     expect(ws.sent).toEqual([{ envelope_id: "ours" }]);
     expect(presses.map((p) => p.data)).toEqual(["sb:0123456789abcdef:a"]);
+    expect(commands).toEqual([]);
+    socket.stop();
+  });
+
+  test("acknowledges /sb immediately and dispatches it", async () => {
+    FakeSocket.all = [];
+    const commands: unknown[] = [];
+    const fake = fakeFetch(() => ({ ok: true, url: "wss://fake" }));
+    const socket = startSocket(slackApi("xapp-1", { fetch: fake.fetch }), () => {}, { socket: (url) => new FakeSocket(url), onError: () => {}, onCommand: (command) => commands.push(command) });
+    while (!FakeSocket.all.length) await Bun.sleep(1);
+    const ws = FakeSocket.all[0]!;
+    ws.deliver({ type: "slash_commands", envelope_id: "e", payload: { command: "/sb", text: "list", user_id: "U1", channel_id: "D1" } });
+    expect(ws.sent).toEqual([{ envelope_id: "e" }]);
+    expect(commands).toEqual([{ text: "list", userId: "U1", channel: "D1" }]);
     socket.stop();
   });
 
@@ -126,6 +172,16 @@ describe("startSocket", () => {
 });
 
 describe("slackChannel", () => {
+  test("opens a reply modal with the trigger and metadata", async () => {
+    const fake = fakeFetch(() => ({ ok: true }));
+    const channel = slackChannel(slackApi("xoxb-1", { fetch: fake.fetch }), "D1");
+    await channel.ask!({ text: "Session", placeholder: "Type here", metadata: "m", trigger: "t" });
+    expect(fake.calls[0]).toMatchObject({ method: "views.open", body: { trigger_id: "t", view: { callback_id: "sb:reply", private_metadata: "m", blocks: [{ type: "section" }, { block_id: "sb-reply", element: { action_id: "text", multiline: true, max_length: 3000 } }] } } });
+    await channel.ask!({ text: "Reason", placeholder: "Type here", metadata: "m", trigger: "t", title: "Deny reason", maxLength: 2000 });
+    expect(fake.calls[1]).toMatchObject({ body: { view: { title: { text: "Deny reason" }, blocks: [{}, { element: { max_length: 2000 } }] } } });
+    await channel.ask!({ text: "Session", placeholder: "Type here", metadata: "m" });
+    expect(fake.calls).toHaveLength(2);
+  });
   test("posts plain text and buttons to the direct message, and edits by timestamp", async () => {
     const fake = fakeFetch((method) => (method === "chat.postMessage" ? { ok: true, channel: "D1", ts: "9.9" } : { ok: true }));
     const channel = slackChannel(slackApi("xoxb-1", { fetch: fake.fetch }), "D1");
@@ -147,6 +203,13 @@ describe("slackChannel", () => {
       { type: "actions", block_id: "sb-0", elements: [{ type: "button", action_id: "sb-0-0", text: { type: "plain_text", text: "A", emoji: false }, value: "x", style: "danger" }] },
       { type: "actions", block_id: "sb-1", elements: [{ type: "button", action_id: "sb-1-0", text: { type: "plain_text", text: "B", emoji: false }, value: "y" }] },
     ]);
+  });
+
+  test("ignores formatting marks and silent delivery hints", async () => {
+    const fake = fakeFetch(() => ({ ok: true, channel: "D1", ts: "1" }));
+    const channel = slackChannel(slackApi("xoxb-1", { fetch: fake.fetch }), "D1");
+    await channel.post({ text: "Hello", rows: [], marks: [{ kind: "bold", offset: 0, length: 5 }], silent: true });
+    expect(fake.calls[0]?.body).toEqual({ channel: "D1", text: "Hello", blocks: [{ type: "section", text: { type: "plain_text", text: "Hello", emoji: false } }] });
   });
 });
 

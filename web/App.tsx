@@ -315,6 +315,7 @@ export function App() {
     resume,
     onResume: () => void onResume(),
     approval: pendingApprovalFor(Object.values(state.approvals), id),
+    webApprovals: state.settings?.webApprovals,
     canLoadMoreEvents: hasOlder && eventsLimit < 1000,
     onMoreEvents,
   });

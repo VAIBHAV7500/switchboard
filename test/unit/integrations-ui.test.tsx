@@ -89,9 +89,8 @@ describe("<IntegrationsSettings>", () => {
   ];
   const render = (over: Partial<IntegrationsSettingsProps> = {}) =>
     renderToStaticMarkup(<IntegrationsSettings server={server()} onAfk={() => {}} problem={null} placeholder={<p>Loading…</p>} onServerStale={() => {}} initialIntegrations={none} {...over} />);
-  /** AFK mode is switched from the board's header or `sb afk`, never from this page. */
+  /** AFK mode itself is switched from the board's header or `sb afk`. */
   const expectNoSwitch = (html: string) => {
-    expect(html).not.toContain('role="switch"');
     expect(html).not.toContain('data-setting="afk"');
   };
   const radio = (html: string, value: string) => html.match(new RegExp(`<input[^>]*value="${value}"[^>]*>`))?.[0] ?? "";
@@ -116,13 +115,13 @@ describe("<IntegrationsSettings>", () => {
     expect(html).toContain(UNAVAILABLE_TEXT.replaceAll("’", "’"));
   });
 
-  test("with Telegram connected: no AFK switch; says how to turn AFK mode on, where requests go and what leaves the computer", () => {
+  test("with Telegram connected: says how to turn AFK mode on, where requests go and what leaves the computer", () => {
     for (const afk of [true, false]) {
       const html = render({ initialIntegrations: telegramOnly, server: server({ afk, webApprovals: afk, afkChannel: "telegram" }) });
       expectNoSwitch(html);
       expect(html).toMatch(/data-afk-how[^>]*>Turn AFK mode on with the <strong[^>]*>AFK<\/strong> button on the board, or <code[^>]*>sb afk on<\/code>/);
       expect(html).toMatch(/It messages (<!-- -->)?Telegram(<!-- -->)? when a session needs you/);
-      expect(html).toMatch(/data-afk-privacy[^>]*>While AFK mode is on, each request’s tool and input \(shortened\) are sent to (<!-- -->)?Telegram/);
+      expect(html).toMatch(/data-afk-privacy[^>]*>While AFK mode is on, each request’s tool, input \(shortened\), Claude’s Why narration, folder and branch are sent to (<!-- -->)?Telegram/);
     }
     const html = render({ initialIntegrations: telegramOnly, server: server({ afk: true, webApprovals: true, afkChannel: "telegram" }) });
     const telegram = card(html, "telegram");
@@ -132,6 +131,17 @@ describe("<IntegrationsSettings>", () => {
     expect(telegram).toContain('data-integration-action="disconnect"');
     expect(telegram).not.toContain("<input");
     expect(html).not.toContain('data-segmented="afkChannel"');
+  });
+
+  test("reply switch defaults off, reflects the saved preference and explains its limits", () => {
+    const off = render({ initialIntegrations: telegramOnly, server: server({ afkChannel: "telegram" }) });
+    const on = render({ initialIntegrations: telegramOnly, server: server({ afkChannel: "telegram", afkReplies: true }) });
+    const toggle = (html: string) => html.match(/<button[^>]*data-setting="afkReplies"[^>]*>/)?.[0] ?? "";
+    expect(toggle(off)).toContain('aria-checked="false"');
+    expect(toggle(on)).toContain('aria-checked="true"');
+    expect(off).toContain("Let me reply to sessions from Slack or Telegram");
+    expect(off).toContain("What you send is typed into the session as if you typed it.");
+    expect(off).toContain("Messages starting with !, / or # are refused.");
   });
 
   test("while pairing: the link opens Telegram safely, with a way to cancel", () => {

@@ -3,11 +3,16 @@
  * button presses into the same decisions the dashboard makes (src/server/approvals.ts decideApproval, so the
  * hook needs nothing new), and edits each message once its request is settled, wherever that happened.
  */
+import { DENY_NOTE_MAX, noteProblem, type DecideOptions } from "../../core/approval";
 import { DEADLINE_MARGIN_MS, decideApproval } from "../approvals";
 import type { Store } from "../db";
 import { CHANNEL_LABELS, type Approval, type ApprovalOutcome, type ChannelKind, type SessionStatus } from "../../core/types";
-import { errorText, type Channel, type MessageRef, type OutMessage, type Press } from "./channel";
-import { askableQuestions, decodeAction, renderRequest, renderSettled, startProgress, step, type Progress, type RenderOptions } from "./message";
+import { buildMessage, errorText, type Channel, type MessageRef, type OutMessage, type Press } from "./channel";
+import { askableQuestions, decodeAction, renderRequest, renderSettled, startProgress, step, stepOther, type PressAction, type Progress, type RenderOptions } from "./message";
+
+import { ANSWER_MAX, QUESTION_TOOL } from "../../core/questions";
+import { cleanInput } from "../tmux";
+import { encodeReplyTarget, type ApprovalReplyTarget } from "./reply";
 
 /** A message that couldn't be sent is tried again after this long, until its request stops waiting. */
 export const POST_RETRY_MS = 30_000;
@@ -24,6 +29,8 @@ export interface AfkDeps {
   log(message: string): void;
   now?: () => number;
   render?: RenderOptions;
+  textGate(kind: ChannelKind): string | undefined;
+  rememberText(kind: ChannelKind, ref: MessageRef, target: ApprovalReplyTarget): void;
 }
 
 export interface AfkRelay {
@@ -31,6 +38,7 @@ export interface AfkRelay {
   sync(): Promise<void>;
   /** Never rejects: a failure is logged and the press is still answered. */
   handlePress(kind: ChannelKind, press: Press): Promise<void>;
+  handleText(kind: ChannelKind, target: ApprovalReplyTarget, text: string): Promise<void>;
   /** Ids of the requests with a message out (or being sent). */
   tracked(): string[];
 }
@@ -51,7 +59,7 @@ export function createAfkRelay(deps: AfkDeps): AfkRelay {
   const now = deps.now ?? Date.now;
   const tracked = new Map<string, Tracked>();
   const sessionOf = (a: Approval) => deps.store.getSession(a.sessionId);
-  const request = (a: Approval, progress?: Progress, note?: string) => renderRequest(a, sessionOf(a), progress, note, deps.render);
+  const request = (a: Approval, progress?: Progress, note?: string, kind?: ChannelKind) => renderRequest(a, sessionOf(a), progress, note, { ...deps.render, textAllowed: kind !== undefined && !deps.textGate(kind) });
 
   async function edit(channel: Channel | undefined, ref: MessageRef, message: OutMessage): Promise<void> {
     try {
@@ -71,7 +79,7 @@ export function createAfkRelay(deps: AfkDeps): AfkRelay {
     if (!channel) return;
     t.posting = true;
     try {
-      t.ref = await channel.post(request(approval, t.progress));
+      t.ref = await channel.post(request(approval, t.progress, undefined, t.kind));
       deps.log(`sb: sent "${approval.summary}" for ${approval.sessionId} to ${CHANNEL_LABELS[t.kind]} (AFK mode)`);
     } catch (e) {
       t.failures++;
@@ -127,17 +135,19 @@ export function createAfkRelay(deps: AfkDeps): AfkRelay {
     return running;
   }
 
-  async function decide(kind: ChannelKind, press: Press, approval: Approval, decision: "allow" | "deny" | "answer", answers?: string[]): Promise<void> {
+  async function decide(kind: ChannelKind, press: Press, approval: Approval, decision: "allow" | "deny" | "answer", args: { answers?: string[]; options?: DecideOptions; previousProgress?: Progress } = {}): Promise<void> {
     const channel = deps.channel(kind);
-    const result = decideApproval({ store: deps.store, dir: deps.approvalsDir, nowMs: now() }, approval.id, decision, answers, kind);
+    const result = decideApproval({ store: deps.store, dir: deps.approvalsDir, nowMs: now() }, approval.id, decision, args.answers, kind, args.options);
     if (!result.ok) {
+      const trackedRequest = tracked.get(approval.id);
+      if (trackedRequest && args.previousProgress) trackedRequest.progress = args.previousProgress;
       const latest = deps.store.getApproval(approval.id) ?? approval;
       if (latest.decidedVia) {
         tracked.delete(approval.id);
         await edit(channel, press.ref, renderSettled(latest, sessionOf(latest)));
       } else {
         // Still waiting, but not answerable from here (e.g. its wait is about to end); only a delivery failure is worth retrying.
-        const message = request(approval, tracked.get(approval.id)?.progress, `Couldn’t answer: ${result.error}`);
+        const message = request(approval, tracked.get(approval.id)?.progress, `Couldn’t answer: ${result.error}`, kind);
         await edit(channel, press.ref, result.status >= 500 ? message : { ...message, rows: [] });
       }
       return press.done(result.error);
@@ -146,13 +156,13 @@ export function createAfkRelay(deps: AfkDeps): AfkRelay {
     const outcome = result.approval.outcome ?? "allow";
     deps.publish(result.approval);
     deps.log(`sb: ${LOG_VERB[outcome]} "${approval.summary}" for ${approval.sessionId} from ${CHANNEL_LABELS[kind]}`);
-    await edit(channel, press.ref, renderSettled(result.approval, sessionOf(result.approval), answers));
+    await edit(channel, press.ref, renderSettled(result.approval, sessionOf(result.approval), args.answers));
     press.done(DONE_NOTE[outcome], true);
   }
 
   async function handlePress(kind: ChannelKind, press: Press): Promise<void> {
     let answered = false;
-    const once: Press = { ...press, done: (note, quiet) => ((answered = true), press.done(note, quiet)) };
+    const once: Press = { ...press, done: (note, quiet) => { if (!answered) { answered = true; press.done(note, quiet); } } };
     try {
       await applyPress(kind, once);
     } catch (e) {
@@ -163,6 +173,7 @@ export function createAfkRelay(deps: AfkDeps): AfkRelay {
 
   async function applyPress(kind: ChannelKind, press: Press): Promise<void> {
     const parsed = decodeAction(press.data);
+    deps.log(`sb: ${CHANNEL_LABELS[kind]}: ${parsed?.action.kind ?? "unknown"}`);
     if (!parsed) return press.done("That button isn’t Switchboard’s.");
     const approval = deps.store.getApproval(parsed.id);
     if (!approval) return press.done("That request is gone.");
@@ -176,15 +187,87 @@ export function createAfkRelay(deps: AfkDeps): AfkRelay {
     tracked.set(approval.id, t);
     const { action } = parsed;
     if (action.kind === "allow" || action.kind === "deny") return decide(kind, press, approval, action.kind);
+    if (action.kind === "suggestion" || action.kind === "plan-approve" || action.kind === "plan-accept-edits" || action.kind === "plan-deny") return applyPermissionPress(kind, press, approval, t, action);
+    if (action.kind === "note" || action.kind === "text") return applyTextPress(kind, press, approval, t, action);
+    return applyQuestionPress(kind, press, approval, t, action);
+  }
+
+  async function applyPermissionPress(kind: ChannelKind, press: Press, approval: Approval, t: Tracked, action: Extract<PressAction, { kind: "suggestion" | "plan-approve" | "plan-accept-edits" | "plan-deny" }>): Promise<void> {
+    if (action.kind === "suggestion") {
+      const visible = request(approval, t.progress, undefined, kind).rows.flat().some((button) => button.data === press.data);
+      if (!visible) return press.done("This permission cannot be shown in full here; use the dashboard or terminal.");
+      return decide(kind, press, approval, "allow", { options: { suggestion: action.index } });
+    }
+    if (action.kind === "plan-approve" || action.kind === "plan-accept-edits") {
+      if (!request(approval, t.progress, undefined, kind).rows.flat().some((button) => button.data === press.data)) return press.done("This plan cannot be shown in full here; use the dashboard or terminal.");
+      return decide(kind, press, approval, "allow", { options: { mode: action.kind === "plan-approve" ? "default" : "acceptEdits" } });
+    }
+    if (approval.toolName !== "ExitPlanMode") return press.done("That is not a plan review.");
+    return decide(kind, press, approval, "deny");
+  }
+
+  async function applyTextPress(kind: ChannelKind, press: Press, approval: Approval, t: Tracked, action: Extract<PressAction, { kind: "note" | "text" }>): Promise<void> {
+    const gate = deps.textGate(kind);
+    if (gate) return press.done(gate);
+    if (now() > Date.parse(approval.waitUntil) - DEADLINE_MARGIN_MS) return press.done("this request is no longer waiting");
+    const questions = action.kind === "text" ? askableQuestions(approval) : undefined;
+    const q = action.kind === "text" ? action.q : undefined;
+    if (action.kind === "text" && (approval.toolName !== QUESTION_TOOL || !questions || q !== (t.progress ?? startProgress(questions)).current || !questions[q])) return press.done("That question is no longer waiting.");
+    const problem = action.kind === "note" ? noteProblem(approval, approval.toolName === "ExitPlanMode" ? "plan_note" : "deny_note") : undefined;
+    if (problem) return press.done(problem);
+    const purpose = action.kind === "text" ? "other" : approval.toolName === "ExitPlanMode" ? "plan_note" : "deny_note";
+    const target: ApprovalReplyTarget = { type: "approval", approvalId: approval.id, purpose, ...(q !== undefined ? { q } : {}) };
+    const prompt = purpose === "other" ? `Your answer to: ${questions![q!]!.question}` : purpose === "plan_note" ? "What should change in the plan?" : "Why deny? (Claude reads this)";
+    const title = purpose === "other" ? "Your answer" : purpose === "plan_note" ? "Keep planning" : "Deny with a note";
+    const channel = deps.channel(kind);
+    if (!channel?.ask) return press.done("Text replies are unavailable here.");
+    const ref = await channel.ask({ text: prompt, placeholder: prompt, metadata: encodeReplyTarget(target), trigger: press.trigger, title, maxLength: purpose === "other" ? ANSWER_MAX : DENY_NOTE_MAX });
+    if (ref) deps.rememberText(kind, ref, target);
+    return press.done();
+  }
+
+  async function applyQuestionPress(kind: ChannelKind, press: Press, approval: Approval, t: Tracked, action: Extract<PressAction, { kind: "pick" | "done" }>): Promise<void> {
     const questions = askableQuestions(approval);
     if (!questions) return press.done("Answer this one in the terminal.");
-    const result = step(questions, t.progress ?? startProgress(questions), action);
+    const previous = t.progress ?? startProgress(questions);
+    const result = step(questions, previous, action);
     if (!result.ok) return press.done(result.note);
     t.progress = result.progress;
-    if (result.answers) return decide(kind, press, approval, "answer", result.answers);
-    await edit(deps.channel(kind), press.ref, request(approval, t.progress));
+    if (result.answers) return decide(kind, press, approval, "answer", { answers: result.answers, previousProgress: previous });
+    await edit(deps.channel(kind), press.ref, request(approval, t.progress, undefined, t.kind));
     press.done();
   }
 
-  return { sync, handlePress, tracked: () => [...tracked.keys()] };
+  async function handleText(kind: ChannelKind, target: ApprovalReplyTarget, raw: string): Promise<void> {
+    const channel = deps.channel(kind);
+    if (!channel) return;
+    const post = async (message: string) => { await channel.post(buildMessage([message])); };
+    try {
+      const gate = deps.textGate(kind);
+      if (gate) return await post(gate);
+      const approval = deps.store.getApproval(target.approvalId);
+      if (!approval || approval.decidedVia || now() > Date.parse(approval.waitUntil) - DEADLINE_MARGIN_MS) return await post("this request is no longer waiting");
+      const text = cleanInput(raw).trim();
+      const max = target.purpose === "other" ? ANSWER_MAX : DENY_NOTE_MAX;
+      if (!text || text.length > max) return await post(!text ? "The reply is empty." : `The reply is longer than ${max} characters.`);
+      const t = tracked.get(approval.id);
+      if (!t?.ref || t.kind !== kind) return await post("this request is no longer waiting");
+      const press: Press = { data: "", ref: t.ref, done: (note, quiet) => { if (note && !quiet) void post(note).catch((e) => deps.log(`sb: could not send approval feedback: ${errorText(e)}`)); } };
+      if (target.purpose === "other") {
+        const questions = askableQuestions(approval);
+        if (approval.toolName !== QUESTION_TOOL || !questions || target.q === undefined) return await post("this request is no longer waiting");
+        const previous = t.progress ?? startProgress(questions);
+        const result = stepOther(questions, previous, target.q, text);
+        if (!result.ok) return await post(result.note);
+        t.progress = result.progress;
+        if (result.answers) return await decide(kind, press, approval, "answer", { answers: result.answers, previousProgress: previous });
+        await edit(channel, t.ref, request(approval, t.progress, undefined, kind));
+      } else {
+        if (noteProblem(approval, target.purpose)) return await post("this request is no longer waiting");
+        await decide(kind, press, approval, "deny", { options: { message: text } });
+      }
+    } catch (e) { deps.log(`sb: chat approval reply failed: ${errorText(e)}`); await post("Couldn’t answer this request.").catch(() => {}); }
+  }
+
+  return { sync, handlePress, handleText, tracked: () => [...tracked.keys()] };
 }

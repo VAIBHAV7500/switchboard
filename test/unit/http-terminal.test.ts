@@ -7,6 +7,7 @@ import { createStore, migrate, openDb, type Store } from "../../src/server/db";
 import { createServer, MAX_BODY_BYTES, MAX_TERMINALS, type AppServer, type HttpDeps } from "../../src/server/http";
 import { LaunchError, type LaunchRequest, type LaunchResult } from "../../src/server/launcher";
 import type { OpenTerminal, OpenTerminalOptions, TerminalHandle } from "../../src/server/terminal";
+import { typeMessage } from "../../src/server/session-input";
 import { MAX_INPUT_CHARS, type TmuxRun } from "../../src/server/tmux";
 import { BunWebSocket, session, signedIn, tmp } from "../helpers";
 
@@ -489,6 +490,23 @@ describe("POST /api/sessions/:id/input: type a message into the session", () => 
     failOn = undefined;
     server.stop(true);
     start({ terminal: { run: okRun, open: fakeOpen, env: {} } });
+  });
+
+  test("direct typing uses terminal guards and the same paste sequence", () => {
+    const deps = { store, terminal: { run: okRun } };
+    expect(typeMessage(deps, "live", "hello")).toEqual({ ok: true });
+    expect(calls.map((c) => c[2])).toEqual(["load-buffer", "paste-buffer", "send-keys"]);
+    calls = [];
+    const blocked: TmuxRun = (args) => args.includes("display-message")
+      ? { code: 0, stdout: "1", stderr: "" } : okRun(args);
+    expect(typeMessage({ store, terminal: { run: blocked } }, "live", "hello")).toMatchObject({ ok: false, status: 409 });
+    expect(calls).toEqual([]);
+    const dialog: TmuxRun = (args) => args.includes("capture-pane")
+      ? { code: 0, stdout: "Do you want to proceed?", stderr: "" } : okRun(args);
+    expect(typeMessage({ store, terminal: { run: dialog } }, "live", "hello")).toMatchObject({ ok: false, status: 409 });
+    store.putSession({ ...store.getSession("live")!, status: "needs_approval" });
+    expect(typeMessage(deps, "live", "hello")).toMatchObject({ ok: false, status: 409 });
+    expect(calls).toEqual([]);
   });
 
   test("pastes the text as one bracketed paste into the pane, then presses Enter", async () => {

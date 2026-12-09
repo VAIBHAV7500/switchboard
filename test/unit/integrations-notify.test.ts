@@ -1,3 +1,4 @@
+import { decodeCommandAction } from "../../src/server/integrations/commands";
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import type { SessionState, SessionStatus } from "../../src/core/types";
@@ -16,8 +17,10 @@ function setup(afkOver: Partial<AfkState> = {}) {
   const clock = { now: T0 };
   const posts: OutMessage[] = [];
   const edits: { ref: MessageRef; message: OutMessage }[] = [];
+  const channels: string[] = [];
   const logs: string[] = [];
-  const state = { failPosts: false };
+  const state = { failPosts: false, replies: false };
+  const remembered: unknown[] = [];
   const channel: Channel = {
     kind: "telegram",
     async post(message) {
@@ -30,7 +33,7 @@ function setup(afkOver: Partial<AfkState> = {}) {
     },
   };
   const afk: AfkState = { on: true, channel: "telegram", notifyOn: ["needs_approval", "waiting_for_input", "error"], ...afkOver };
-  const notifier = createStatusNotifier({ store, afk: () => afk, channel: () => channel, log: (m) => logs.push(m), now: () => clock.now, later: () => ({ cancel() {} }) });
+  const notifier = createStatusNotifier({ store, afk: () => afk, textGate: () => afk.on && state.replies ? undefined : "off", remember: (kind, ref, id, statusTs) => remembered.push({ kind, ref, id, statusTs }), channel: (kind) => ({ ...channel, kind, post: async (message) => { channels.push(kind); return channel.post(message); } }), log: (m) => logs.push(m), now: () => clock.now, later: () => ({ cancel() {} }) });
   /** Puts the session in `status` now (or at `at`) and tells the notifier, as the server does on every update. */
   const set = (status: SessionStatus, over: Partial<SessionState> = {}, at = clock.now) => {
     const s = session({ sessionId: "s1", project: "repo-a", status, statusTs: iso(at), ...over });
@@ -42,15 +45,37 @@ function setup(afkOver: Partial<AfkState> = {}) {
     clock.now += ms;
     await notifier.sync();
   };
-  return { store, clock, posts, edits, logs, state, afk, notifier, set, tick };
+  return { store, clock, posts, edits, logs, state, afk, notifier, set, tick, channels, remembered };
 }
 
 describe("rendering", () => {
+  test("reply buttons appear only for eligible statuses and valid session IDs", () => {
+    for (const status of ["waiting_for_input", "error", "idle"] as const) expect(renderStatus(session({ sessionId: "s1", status }), true).rows).toEqual([[{ label: "💬 Reply", data: "sb:s:s1:p" }]]);
+    expect(decodeCommandAction(renderStatus(session({ sessionId: "s1", status: "idle" }), true).rows[0]![0]!.data)).toEqual({ kind: "reply", id: "s1" });
+    for (const status of ["working", "needs_approval", "ended"] as const) expect(renderStatus(session({ sessionId: "s1", status }), true).rows).toEqual([]);
+    expect(renderStatus(session({ sessionId: "bad id", status: "idle" }), true).rows).toEqual([]);
+    expect(renderStatus(session({ sessionId: "s1", status: "idle" })).rows).toEqual([]);
+  });
+  test("status instructions reflect whether the reply button is shown", () => {
+    const turn = session({ sessionId: "s1", status: "waiting_for_input" });
+    const error = session({ sessionId: "s1", status: "error" });
+    expect(renderStatus(turn, true).text).toContain("Reply here (button or reply to this message), in its terminal or on the dashboard.");
+    expect(renderStatus(turn, false).text).toContain("Reply in its terminal or on the dashboard.");
+    expect(renderStatus(error, true).text).toContain("It has stopped: reply here, or carry on in its terminal or on the dashboard.");
+    expect(renderStatus(error, false).text).toContain("It has stopped: carry on in its terminal or on the dashboard.");
+    expect(renderStatus({ ...turn, sessionId: "bad id" }, true).text).toContain("Reply in its terminal or on the dashboard.");
+    expect(renderStatus(session({ sessionId: "s1", status: "idle" }), true).text).toContain("waiting for its first prompt");
+  });
+  test("Your turn keeps numbered list markers", () => {
+    const m = renderStatus(session({ status: "waiting_for_input", lastMessage: "1. Add a guard\n2. [x] Run tests\n- Review" }));
+    expect(m.text).toContain("1. Add a guard\n2. Run tests\n• Review");
+  });
+
   test("Your turn: the session, what you asked, and Claude's last message (invisible characters shown, long ones shortened)", () => {
     const m = renderStatus(session({ project: "repo-a", customTitle: "Fix login", status: "waiting_for_input", currentPrompt: "fix the login\nbug please", lastMessage: "Done.‮ Tests pass." }));
     expect(m.text).toStartWith("💬 Your turn · repo-a: Fix login");
     expect(m.text).toContain("You asked: fix the login");
-    expect(m.text).toContain("Claude: Done.⟨U+202E⟩ Tests pass.");
+    expect(m.text).toContain("Done.⟨U+202E⟩ Tests pass.");
     expect(m.rows).toEqual([]);
     const long = renderStatus(session({ status: "waiting_for_input", lastMessage: "y".repeat(5000) }));
     expect(long.text.match(/y+/)?.[0].length).toBeLessThan(LAST_MESSAGE_MAX);
@@ -59,6 +84,16 @@ describe("rendering", () => {
     const untitled = renderStatus(session({ project: "repo-a", status: "waiting_for_input", currentPrompt: "run the tests" }));
     expect(untitled.text).toStartWith("💬 Your turn · repo-a: run the tests");
     expect(untitled.text).not.toContain("You asked");
+  });
+
+  test("readable multiline responses show task and usage totals and keep status behavior", () => {
+    const m = renderStatus(session({ status: "waiting_for_input", customTitle: "Title", currentPrompt: "Fix it", lastMessage: "## Done\n- **Fixed** `a.ts`\n- See [docs](https://example.com)", tasks: [{ id: "1", subject: "Fix", done: true }, { id: "2", subject: "Test", done: false }], usage: { costUsd: 1.25, contextPct: 42.6, sampleTs: iso(T0) } }));
+    expect(m.text).toContain("Done\n• Fixed a.ts\n• See docs\n\nYou asked: Fix it\nTasks 1/2 · $1.25 · context 43%");
+    expect(m.marks?.[0]?.kind).toBe("bold");
+    expect(m.silent).toBeUndefined();
+    expect(renderStatus(session({ status: "ended" })).silent).toBe(true);
+    expect(renderStatus(session({ status: "idle" })).silent).toBe(true);
+    expect(renderSummary([], ["error"]).silent).toBe(true);
   });
 
   test("Error, Ended, Idle and a request only the terminal can answer each say what happened", () => {
@@ -87,6 +122,17 @@ describe("rendering", () => {
 });
 
 describe("sending", () => {
+  test("uses the current reply setting at send time and records the posted status", async () => {
+    const t = setup();
+    const s = t.set("waiting_for_input");
+    t.state.replies = true;
+    await t.tick();
+    expect(t.posts[0]?.rows).toEqual([[{ label: "💬 Reply", data: "sb:s:s1:p" }]]);
+    expect(t.remembered).toEqual([{ kind: "telegram", ref: { chat: "7", id: "1" }, id: "s1", statusTs: s.statusTs }]);
+    t.set("working", {}, T0 + 1);
+    await t.tick(1);
+    expect(t.edits[0]?.message.rows).toEqual([]);
+  });
   test("nothing while AFK mode is off, for a status you didn't choose, or for an old change (a restart's backfill)", async () => {
     const off = setup({ on: false });
     off.set("waiting_for_input");
@@ -123,6 +169,7 @@ describe("sending", () => {
     expect(t.edits[0]?.ref).toEqual({ chat: "7", id: "1" });
     expect(t.edits[0]?.message.text).toStartWith(t.posts[0]!.text);
     expect(t.edits[0]?.message.text).toEndWith("✓ Back to work.");
+    expect(t.edits[0]?.message.marks).toEqual(t.posts[0]?.marks);
     t.set("waiting_for_input", {}, T0 + 6000);
     await t.tick(1000);
     expect(t.edits).toHaveLength(1);
@@ -132,6 +179,14 @@ describe("sending", () => {
     const t = setup();
     t.store.putApproval({ id: "0123456789abcdef", sessionId: "s1", toolName: "Bash", summary: "Bash: ls", input: { command: "ls" }, createdAt: iso(T0), waitUntil: iso(T0 + 600_000) });
     t.set("needs_approval");
+    await t.tick(APPROVAL_GRACE_MS);
+    expect(t.posts).toEqual([]);
+  });
+
+  test("a pending plan review suppresses the terminal-only status message", async () => {
+    const t = setup();
+    t.store.putApproval({ id: "0123456789abcdef", sessionId: "s1", toolName: "ExitPlanMode", summary: "Plan review", input: { plan: "Plan" }, createdAt: iso(T0), waitUntil: iso(T0 + 600_000) });
+    t.set("needs_approval", { pendingPermission: { toolName: "ExitPlanMode", summary: "Plan review", since: iso(T0) } });
     await t.tick(APPROVAL_GRACE_MS);
     expect(t.posts).toEqual([]);
   });
@@ -219,6 +274,17 @@ describe("sending", () => {
 });
 
 describe("the AFK summary", () => {
+  test("switching the active app sends one summary to the new app", async () => {
+    const t = setup();
+    await t.tick();
+    t.afk.channel = "slack";
+    await t.tick();
+    await t.tick();
+    expect(t.channels).toEqual(["slack"]);
+    expect(t.posts).toHaveLength(1);
+    expect(t.posts[0]?.text).toStartWith("🟢 AFK mode is on");
+  });
+
   test("turning AFK mode on sends one summary of what already waits; a start with it already on doesn't", async () => {
     const t = setup({ on: false });
     t.store.putSession(session({ sessionId: "a", project: "repo-a", status: "waiting_for_input", statusTs: iso(T0) }));

@@ -6,11 +6,15 @@
  */
 import type { Store } from "../db";
 import { CHANNEL_LABELS, type ChannelKind, type SessionState, type SessionStatus } from "../../core/types";
-import { endedText, NOTIFY_FRESH_MS, revealInvisible } from "../../core/presentation";
+import { endedText, NOTIFY_FRESH_MS, readableText, revealInvisible } from "../../core/presentation";
 import { oneLine } from "../../core/text";
 import { STATUS_DATA } from "../../core/status";
-import { errorText, type Channel, type MessageRef, type OutMessage } from "./channel";
-import { clip, sessionLine, TEXT_MAX } from "./message";
+import { formatCost } from "../../core/usage";
+import { buildMessage, clampMarks, errorText, type Channel, type MessageRef, type OutMessage } from "./channel";
+import { clip, TEXT_MAX } from "./message";
+import { sessionLine } from "../../core/story";
+import { REPLYABLE } from "./reply";
+import { encodeCommandAction, isSessionId } from "./commands";
 
 /** How long a Needs approval waits for the approval hook's request (whose own message then covers it). */
 export const APPROVAL_GRACE_MS = 3_000;
@@ -39,18 +43,41 @@ const TITLE: Partial<Record<SessionStatus, string>> = {
 
 const shown = (text: string, max: number) => clip(revealInvisible(text), max);
 
-function statusBody(s: SessionState): string[] {
+function footer(s: SessionState): string {
+  const parts: string[] = [];
+  if (s.tasks.length) parts.push(`Tasks ${s.tasks.filter((task) => task.done).length}/${s.tasks.length}`);
+  if (s.usage) {
+    parts.push(formatCost(s.usage.costUsd));
+    if (s.usage.contextPct !== undefined) parts.push(`context ${Math.round(s.usage.contextPct)}%`);
+  }
+  return parts.join(" · ");
+}
+
+function statusBody(s: SessionState, canReply: boolean): string[] {
   switch (s.status) {
-    case "waiting_for_input":
+    case "waiting_for_input": {
+      const result = readableText(s.lastMessage);
+      const details = footer(s);
+      // Without a title of its own, the session is already named by its prompt in the heading.
+      const asked = s.currentPrompt && (s.customTitle || s.aiTitle || s.title);
       return [
-        // Without a title of its own, the session is already named by its prompt in the heading.
-        ...(s.currentPrompt && (s.customTitle || s.aiTitle || s.title) ? [`You asked: ${oneLine(s.currentPrompt, PROMPT_MAX)}`, ""] : []),
-        s.lastMessage ? `Claude: ${shown(s.lastMessage, LAST_MESSAGE_MAX)}` : "Claude finished its turn.",
+        s.lastMessage && result ? shown(result, LAST_MESSAGE_MAX) : "Claude finished its turn.",
         "",
-        "Reply in its terminal or on the dashboard.",
+        ...(asked ? [`You asked: ${oneLine(s.currentPrompt, PROMPT_MAX)}`] : []),
+        ...(details ? [details] : []),
+        ...(asked || details ? [""] : []),
+        canReply ? "Reply here (button or reply to this message), in its terminal or on the dashboard." : "Reply in its terminal or on the dashboard.",
       ];
-    case "error":
-      return [s.lastMessage ? shown(s.lastMessage, LAST_MESSAGE_MAX) : "It stopped with an error.", "", "It has stopped: carry on in its terminal or on the dashboard."];
+    }
+    case "error": {
+      const result = readableText(s.lastMessage);
+      const details = footer(s);
+      return [
+        result ? shown(result, LAST_MESSAGE_MAX) : "It stopped with an error.", "", ...(details ? [details, ""] : []),
+        canReply ? "It has stopped: reply here, or carry on in its terminal or on the dashboard."
+          : "It has stopped: carry on in its terminal or on the dashboard.",
+      ];
+    }
     case "ended":
       return [`${endedText(s.endReason)}.`];
     case "idle":
@@ -63,8 +90,12 @@ function statusBody(s: SessionState): string[] {
 }
 
 /** The message for a session that just entered `s.status`. */
-export function renderStatus(s: SessionState): OutMessage {
-  return { text: clip([`${TITLE[s.status] ?? STATUS_DATA[s.status].label} · ${sessionLine(s)}`, ...statusBody(s)].join("\n"), TEXT_MAX), rows: [] };
+export function renderStatus(s: SessionState, repliesEnabled = false): OutMessage {
+  const rows = repliesEnabled && REPLYABLE.includes(s.status) && isSessionId(s.sessionId) ? [[{ label: "💬 Reply", data: encodeCommandAction({ kind: "reply", id: s.sessionId }) }]] : [];
+  return {
+    ...buildMessage([{ text: `${TITLE[s.status] ?? STATUS_DATA[s.status].label} · ${sessionLine(s)}`, bold: true }, ...statusBody(s, rows.length > 0)], rows),
+    ...(["ended", "idle"].includes(s.status) ? { silent: true } : {}),
+  };
 }
 
 /** How a status message ends, given where its session went. */
@@ -77,7 +108,13 @@ export function closedLine(next: SessionState | undefined): string {
 
 export const SUPERSEDED_LINE = "↓ A newer message follows.";
 
-const closed = (message: OutMessage, line: string): OutMessage => ({ text: clip(`${message.text}\n\n${line}`, TEXT_MAX), rows: [] });
+const closed = (message: OutMessage, line: string): OutMessage => {
+  const combined = `${message.text}\n\n${line}`;
+  const text = clip(combined, TEXT_MAX);
+  const retained = combined.length > TEXT_MAX ? TEXT_MAX - 1 : combined.length;
+  const marks = clampMarks(message.marks, retained);
+  return { ...message, text, rows: [], ...(marks ? { marks } : {}) };
+};
 
 const listed = (labels: string[]) => (labels.length > 1 ? `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}` : (labels[0] ?? ""));
 
@@ -85,7 +122,7 @@ const listed = (labels: string[]) => (labels.length > 1 ? `${labels.slice(0, -1)
 export function renderSummary(waiting: SessionState[], notifyOn: SessionStatus[]): OutMessage {
   const head = `🟢 AFK mode is on. You’ll hear here when a session is ${listed(notifyOn.map((s) => STATUS_DATA[s].label))}.`;
   const lines = waiting.length ? ["", "Waiting for you now:", ...waiting.map((s) => `• ${sessionLine(s)} — ${STATUS_DATA[s.status].label}`)] : ["", "Nothing is waiting for you right now."];
-  return { text: clip([head, ...lines].join("\n"), TEXT_MAX), rows: [] };
+  return { ...buildMessage([{ text: head, bold: true }, ...lines]), silent: true };
 }
 
 // ---------- the notifier ----------
@@ -95,6 +132,8 @@ export interface StatusNotifierDeps {
   /** AFK mode's current state; read on every call, so the dashboard and `sb afk` apply at once. */
   afk(): AfkState;
   channel(kind: ChannelKind): Channel | undefined;
+  textGate(kind: ChannelKind): string | undefined;
+  remember?(kind: ChannelKind, ref: MessageRef, sessionId: string, statusTs: string): void;
   log(message: string): void;
   now?: () => number;
   /** Runs `fn` after `ms` (setTimeout by default). */
@@ -145,7 +184,8 @@ export function createStatusNotifier(deps: StatusNotifierDeps): StatusNotifier {
   const seen = new Set<string>();
   const lastSent = new Map<string, number>();
   // A server (re)start with AFK mode already on sends no summary.
-  let wasOn = deps.afk().on;
+  const initialAfk = deps.afk();
+  let previousChannel = initialAfk.on ? initialAfk.channel : null;
 
   async function edit(entry: Open, message: OutMessage): Promise<void> {
     if (!entry.ref) return;
@@ -194,9 +234,10 @@ export function createStatusNotifier(deps: StatusNotifierDeps): StatusNotifier {
       open.delete(id);
       await edit(older, closed(older.message, older.closeWith ?? SUPERSEDED_LINE));
     }
-    const message = renderStatus(s);
+    const message = renderStatus(s, !deps.textGate(kind));
     try {
       const ref = await channel.post(message);
+      deps.remember?.(kind, ref, s.sessionId, s.statusTs);
       due.delete(id);
       lastSent.set(id, now());
       if (!FINAL.includes(s.status)) open.set(id, { status: s.status, statusTs: s.statusTs, kind, message, ref });
@@ -224,8 +265,9 @@ export function createStatusNotifier(deps: StatusNotifierDeps): StatusNotifier {
 
   async function syncOnce(): Promise<void> {
     const afk = deps.afk();
-    if (afk.on && !wasOn) await summary(afk);
-    wasOn = afk.on;
+    const nextChannel = afk.on ? afk.channel : null;
+    if (nextChannel && nextChannel !== previousChannel) await summary(afk);
+    previousChannel = nextChannel;
     for (const [id, entry] of [...open]) {
       const s = deps.store.getSession(id);
       const line = entry.closeWith ?? (!s || s.status !== entry.status ? closedLine(s) : undefined);

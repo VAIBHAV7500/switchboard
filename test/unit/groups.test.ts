@@ -95,13 +95,16 @@ describe("validation (R1)", () => {
 describe("store (R1, R5, R6)", () => {
   test("migration 9 adds the group tables; older data upgrades in place", () => {
     const { db, store } = fresh();
-    expect(schemaVersion(db)).toBe(9);
+    expect(schemaVersion(db)).toBe(11);
     store.putSession(session({ sessionId: "s1" }));
     db.exec("DROP TABLE session_groups");
     db.exec("DROP TABLE group_repos");
     db.exec("DROP TABLE board_groups");
+    db.exec("ALTER TABLE approvals DROP COLUMN decision_detail");
+    db.exec("ALTER TABLE approvals DROP COLUMN caps");
+    db.exec("ALTER TABLE approvals DROP COLUMN suggestions");
     db.exec("PRAGMA user_version = 8");
-    expect(migrate(db)).toBe(9);
+    expect(migrate(db)).toBe(11);
     expect(store.getSession("s1")?.sessionId).toBe("s1");
     expect(store.listGroups()).toEqual([]);
   });

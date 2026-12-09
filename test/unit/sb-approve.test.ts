@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { answeredInput, DENY_MESSAGE, decisionOutput, endedLine, output, TERMINAL_ONLY_TOOLS, waitForDecision, waitingLine } from "../../plugin-marketplace/sb/scripts/sb-approve";
+import type { PermissionUpdate } from "../../plugin-marketplace/sb/scripts/sb-approve";
+import { answeredInput, ANSWER_MAX, DENY_MESSAGE, decisionOutput, endedLine, output, readDecision, serverSupportsPlan, TERMINAL_ONLY_TOOLS, waitForDecision, waitingLine } from "../../plugin-marketplace/sb/scripts/sb-approve";
+import { ANSWER_MAX as CORE_ANSWER_MAX } from "../../src/core/questions";
 import { TERMINAL_ONLY_TOOLS as CORE_TERMINAL_ONLY } from "../../src/core/types";
 import { APPROVALS_USAGE, approvalsCommand, OFF_TEXT, ON_TEXT } from "../../src/cli/approvals";
 import { fixture, REPO, tmp } from "../helpers";
@@ -147,6 +149,7 @@ describe("waiting for the dashboard", () => {
 describe("pure parts", () => {
   test("the hook's terminal-only tools match the server's and dashboard's", () => {
     expect([...TERMINAL_ONLY_TOOLS].sort()).toEqual([...CORE_TERMINAL_ONLY].sort());
+    expect(ANSWER_MAX).toBe(CORE_ANSWER_MAX);
   });
 
   test("only this request's own file counts, until the deadline", async () => {
@@ -274,4 +277,101 @@ describe("questions (AskUserQuestion)", () => {
     expect(output("deny", "AskUserQuestion", {}, undefined)).toBe(decisionOutput("deny"));
     for (const o of ["timeout", "resolved", "cancelled", "no-server"] as const) expect(output(o, "Bash", {})).toBeUndefined();
   });
+});
+
+
+describe("extended approval protocol", () => {
+  const rule = { toolName: "Bash", ruleContent: "npm test" };
+  const permissions: PermissionUpdate[] = [{ type: "addRules", behavior: "allow", destination: "session", rules: [rule] }, { type: "setMode", mode: "acceptEdits", destination: "session" }];
+
+  test("advertises capabilities and bounds suggestions", () => {
+    const w = { id: "0123456789abcdef", sessionId: SID, toolName: "Bash", toolInput: {}, cwd: "/", waitUntil: "later", permissionSuggestions: [{ type: "addRules", behavior: "allow", destination: "session", rules: [rule] }, { type: "addRules", behavior: "deny", destination: "session", rules: [rule] }, { type: "addRules", behavior: "allow", destination: "session", rules: [{ toolName: "x".repeat(201) }] }] };
+    const p = JSON.parse(waitingLine(w, "now", {})).payload;
+    expect(p.hook_caps).toEqual(["deny_message", "permissions", "plan"]);
+    expect(p.permission_suggestions).toEqual([w.permissionSuggestions[0]]);
+    const untrusted = { ...w, permissionSuggestions: [{ type: "addRules", behavior: "allow", destination: "projectSettings", extra: "discard", rules: [{ ...rule, extra: "discard" }] }, { type: "addRules", behavior: "allow", destination: "invalid", rules: [rule] }] };
+    expect(JSON.parse(waitingLine(untrusted, "now", {})).payload.permission_suggestions).toEqual([{ type: "addRules", behavior: "allow", destination: "projectSettings", rules: [rule] }]);
+    const large = { ...w, toolInput: Array.from({ length: 31 }, () => "x".repeat(2000)), permissionSuggestions: Array.from({ length: 4 }, () => ({ type: "addRules", behavior: "allow", destination: "session", rules: Array.from({ length: 8 }, () => ({ toolName: "Bash", ruleContent: "x".repeat(1000) })) })) };
+    const result = JSON.parse(waitingLine(large, "now", {})).payload;
+    expect(result.permission_suggestions).toBeUndefined();
+    expect(result.tool_input).toEqual(large.toolInput);
+  });
+
+  test("legacy heartbeat skips plans; capable heartbeat permits plan output", async () => {
+    const h = enabled();
+    const plan = { ...REQUEST, tool_name: "ExitPlanMode", tool_input: { plan: "do it" } };
+    expect(serverSupportsPlan(h)).toBe(false);
+    expect(runSync(h, plan)).toEqual({ code: 0, stdout: "" });
+    writeFileSync(join(h, "approvals", ".alive"), JSON.stringify({ v: 2, caps: ["plan"] }));
+    expect(serverSupportsPlan(h)).toBe(true);
+    writeFileSync(join(h, "approvals", ".alive"), JSON.stringify({ v: 3, caps: ["plan"] }));
+    expect(serverSupportsPlan(h)).toBe(true);
+    const { proc, id } = await start(h, plan);
+    const planPermissions = [permissions[1]];
+    decide(h, id, { behavior: "allow", permissions: planPermissions });
+    expect(JSON.parse((await finish(proc)).stdout).hookSpecificOutput.decision).toEqual({ behavior: "allow", updatedInput: plan.tool_input, updatedPermissions: planPermissions });
+  });
+
+  test("decisions validate optional fields and retain legacy behavior with unrelated fields", () => {
+    const h = enabled();
+    const path = join(h, "approvals", "decision.json");
+    const read = (v: unknown) => { writeFileSync(path, JSON.stringify(v)); return readDecision(path); };
+    expect(read({ behavior: "allow", extra: 42 })).toEqual({ behavior: "allow" });
+    expect(read({ behavior: "deny", message: "  no thanks  " })).toEqual({ behavior: "deny", message: "no thanks" });
+    expect(read({ behavior: "allow", permissions })).toEqual({ behavior: "allow", permissions });
+    for (const invalid of [
+      { behavior: "allow", message: "no" }, { behavior: "deny", message: " " }, { behavior: "deny", message: "x".repeat(2001) },
+      { behavior: "allow", permissions: [{ ...permissions[0], extra: true }] }, { behavior: "allow", permissions: [{ ...permissions[1], extra: true }] },
+      { behavior: "allow", permissions: [{ ...permissions[0], rules: [{ ...rule, extra: true }] }] },
+      { behavior: "deny", permissions }, { behavior: "allow", permissions: [{ ...permissions[0], destination: "project" }] },
+      { behavior: "allow", permissions: [{ ...permissions[0], behavior: "deny" }] }, { behavior: "allow", permissions: [{ ...permissions[1], mode: "bypassPermissions" }] },
+      { behavior: "allow", permissions: Array(5).fill(permissions[1]) }, { behavior: "allow", permissions: [{ ...permissions[0], rules: Array(9).fill(rule) }] },
+      { behavior: "allow", permissions: [{ ...permissions[0], rules: [{ toolName: "Bash", ruleContent: "x".repeat(1001) }] }] },
+    ]) expect(read(invalid)).toBeUndefined();
+    expect(JSON.parse(output("deny", "Bash", {}, undefined, "custom")!).hookSpecificOutput.decision.message).toBe("custom");
+  });
+});
+
+
+describe("plan input and permission scope", () => {
+  test("preserves plan text up to 30000 characters while other strings retain the normal limit", () => {
+    const w = { id: "0123456789abcdef", sessionId: SID, toolName: "ExitPlanMode", toolInput: { plan: "p".repeat(10_000), other: "x".repeat(10_000) }, cwd: "/", waitUntil: "later" };
+    const input = JSON.parse(waitingLine(w, "now", {})).payload.tool_input;
+    expect(input.plan).toBe(w.toolInput.plan);
+    expect(input.other).toContain("…[+8000 chars]");
+    const long = JSON.parse(waitingLine({ ...w, toolInput: { plan: "p".repeat(40_000) } }, "now", {})).payload.tool_input.plan;
+    expect(long).toBe(`${"p".repeat(30_000)}…[+10000 chars]`);
+    const bash = JSON.parse(waitingLine({ ...w, toolName: "Bash" }, "now", {})).payload.tool_input.plan;
+    expect(bash).toContain("…[+8000 chars]");
+  });
+
+  test("rejects permission updates outside their tool scope", () => {
+    const rule: PermissionUpdate = { type: "addRules", behavior: "allow", destination: "session", rules: [{ toolName: "Bash" }] };
+    const mode: PermissionUpdate = { type: "setMode", mode: "acceptEdits", destination: "session" };
+    expect(output("allow", "Bash", {}, undefined, undefined, [mode])).toBeUndefined();
+    expect(output("allow", "ExitPlanMode", {}, undefined, undefined, [rule])).toBeUndefined();
+    expect(output("allow", "Bash", {}, undefined, undefined, [rule])).toBeUndefined();
+    expect(output("allow", "Bash", {}, undefined, undefined, [rule], [{ ...rule, destination: "projectSettings" }])).toBeDefined();
+    expect(output("allow", "ExitPlanMode", {}, undefined, undefined, [mode])).toBeDefined();
+  });
+});
+
+test("real hook only emits rules from the recorded suggestions", async () => {
+  const rule = { type: "addRules", behavior: "allow", destination: "projectSettings", rules: [{ toolName: "Bash", ruleContent: "npm test" }] };
+  for (const [suggestions, update, accepted] of [
+    [[rule], { ...rule, destination: "session" }, true],
+    [[rule], { ...rule, destination: "session", rules: [{ toolName: "Bash", ruleContent: "rm -rf /" }] }, false],
+    [[], { ...rule, destination: "session" }, false],
+    [[rule], { ...rule, destination: "projectSettings" }, false],
+  ] as const) {
+    const h = enabled();
+    const { proc, id } = await start(h, { ...REQUEST, permission_suggestions: suggestions });
+    decide(h, id, { behavior: "allow", permissions: [update] });
+    if (!accepted && update.destination !== "session") {
+      await Bun.sleep(300);
+      decide(h, id, { behavior: "none" });
+    }
+    const result = await finish(proc);
+    expect(Boolean(result.stdout)).toBe(accepted);
+  }
 });

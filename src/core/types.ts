@@ -226,6 +226,21 @@ export const CHANNEL_LABELS: Record<ChannelKind, string> = { slack: "Slack", tel
 /** How a permission request was settled: from the dashboard, from Slack or Telegram (AFK mode), in the terminal, by the session ending, or by the wait running out. */
 export type DecidedVia = "web" | ChannelKind | "terminal" | "ended" | "expired";
 
+export type ApprovalCapability = "deny_message" | "permissions" | "plan";
+export interface PermissionSuggestion {
+  type: "addRules";
+  rules: Array<{ toolName: string; ruleContent?: string }>;
+  behavior: "allow";
+  destination: string;
+}
+
+export interface ApprovalDecisionDetail {
+  message?: string;
+  answers?: string[];
+  mode?: "default" | "acceptEdits";
+  suggestion?: PermissionSuggestion;
+}
+
 /** A permission request a sb-approve hook is (or was) waiting on, so the dashboard can answer it. */
 export interface Approval {
   /** 16 hex characters, chosen by the hook. */
@@ -243,14 +258,17 @@ export interface Approval {
   outcome?: ApprovalOutcome;
   /** The input was too large to record, so there is nothing to review: answered in the terminal only. */
   inputDropped?: boolean;
+  caps?: ApprovalCapability[];
+  suggestions?: PermissionSuggestion[];
   /** Unset while pending. */
   decidedVia?: DecidedVia;
   decidedAt?: string;
+  decisionDetail?: ApprovalDecisionDetail;
 }
 
 /**
- * Tools whose permission dialog is really an interaction the dashboard can't complete (a plan review has
- * more than yes/no): always answered in the terminal. AskUserQuestion is answered with its answers. The approval hook
+ * Tools that need an advertised hook capability before their interaction can be answered remotely.
+ * ExitPlanMode is terminal-only without the plan capability. The approval hook
  * (plugin-marketplace/sb/scripts/sb-approve.ts, self-contained) keeps an identical copy; a test checks it.
  */
 export const TERMINAL_ONLY_TOOLS: readonly string[] = ["ExitPlanMode"];

@@ -2,9 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { ChannelKind } from "../../src/core/types";
-import type { Press } from "../../src/server/integrations/channel";
+import type { MessageRef, Press } from "../../src/server/integrations/channel";
 import { readCredentials, writeCredentials } from "../../src/server/integrations/credentials";
 import { CONNECTED_TEXT, createIntegrations, NOT_YOURS, PAIRING_EXPIRED, sharedSlackText, slackCheckedText, telegramCheckedText, TEST_TEXT, type Integrations } from "../../src/server/integrations/manager";
+import { encodeReplyTarget } from "../../src/server/integrations/reply";
 import type { SocketLike } from "../../src/server/integrations/slack";
 import { tmp } from "../helpers";
 
@@ -88,11 +89,15 @@ function setup(over: { path?: string; pairingMs?: number; now?: () => number; co
   FakeSocket.connections = over.connections ?? 1;
   const apis = fakeApis();
   const presses: { kind: ChannelKind; press: Press }[] = [];
+  const texts: { kind: ChannelKind; text: string; context?: { replyTo?: MessageRef } }[] = [];
+  const replies: unknown[] = [];
   const sockets: FakeSocket[] = [];
   const path = over.path ?? join(tmp(), "integrations.json");
   const integrations = createIntegrations({
     path,
     onPress: (kind, press) => presses.push({ kind, press }),
+    onText: (kind, text, context) => texts.push({ kind, text, ...(context ? { context } : {}) }),
+    onReplySubmit: (kind, target, text) => replies.push({ kind, target, text }),
     fetch: apis.fetch,
     telegramApiBase: "http://tg",
     slackApiBase: "http://slack",
@@ -109,7 +114,7 @@ function setup(over: { path?: string; pairingMs?: number; now?: () => number; co
   const status = (kind: ChannelKind) => integrations.status().find((s) => s.kind === kind)!;
   /** Switchboard's own Socket Mode connection (probes close at once). */
   const live = () => sockets.filter((s) => !s.closed);
-  return { apis, presses, sockets, live, path, integrations, status };
+  return { apis, presses, texts, replies, sockets, live, path, integrations, status };
 }
 
 /** Connects Telegram and presses Start with the right code. */
@@ -213,6 +218,39 @@ describe("Telegram", () => {
     ]);
   });
 
+  test("Telegram command registration failure does not set an integration error", async () => {
+    const t = setup();
+    t.apis.fail["tg.setMyCommands"] = "registration failed";
+    await pairTelegram(t);
+    await until(() => t.apis.calls.some((call) => call.method === "setMyCommands"));
+    await Bun.sleep(15);
+    expect(t.status("telegram")).toEqual({ kind: "telegram", state: "connected", account: "@sb_bot" });
+  });
+
+  test("only paired private text is routed and commands are registered", async () => {
+    const t = setup();
+    await pairTelegram(t);
+    const msg = (text: string, user: number, chat: number, type = "private") => ({ message: { text, from: { id: user }, chat: { id: chat, type } } });
+    t.apis.queue(msg("/list", 7, 7));
+    t.apis.queue(msg("/list", 8, 7));
+    t.apis.queue(msg("/list", 7, 8));
+    t.apis.queue(msg("/list", 7, 7, "group"));
+    await until(() => t.texts.length === 1);
+    await Bun.sleep(15);
+    expect(t.texts).toEqual([{ kind: "telegram", text: "/list", context: {} }]);
+    expect(t.apis.calls.filter((c) => c.method === "setMyCommands")).toHaveLength(1);
+  });
+
+  test("paired replies carry the prompt reference and tracked channels can ask", async () => {
+    const t = setup();
+    await pairTelegram(t);
+    expect(await t.integrations.channel("telegram")!.ask!({ text: "Reply", placeholder: "Answer", metadata: "m" })).toEqual({ chat: "7", id: "50" });
+    t.apis.queue({ message: { text: "answer", from: { id: 7 }, chat: { id: 7, type: "private" }, reply_to_message: { message_id: 50 } } });
+    t.apis.queue({ message: { text: "bad", from: { id: 8 }, chat: { id: 7, type: "private" }, reply_to_message: { message_id: 50 } } });
+    await until(() => t.texts.length === 1);
+    expect(t.texts).toEqual([{ kind: "telegram", text: "answer", context: { replyTo: { chat: "7", id: "50" } } }]);
+  });
+
   test("connecting again while connected is refused; disconnecting forgets it and stops polling", async () => {
     const t = setup();
     await pairTelegram(t);
@@ -297,6 +335,42 @@ describe("Slack", () => {
     socket.deliver(action("U0123ABCD"));
     expect(socket.sent).toEqual([{ envelope_id: "e-U9999" }, { envelope_id: "e-U0123ABCD" }]);
     expect(t.presses.map((p) => [p.kind, p.press.data, p.press.ref])).toEqual([["slack", "sb:v", { chat: "D1", id: "1.2" }]]);
+  });
+
+  test("reply submissions require the connected member and valid metadata", async () => {
+    const t = setup();
+    await t.integrations.connect("slack", SLACK);
+    await until(() => t.live().length === 1);
+    const socket = t.live()[0]!;
+    const submit = (user: string, metadata: string) => ({ type: "interactive", envelope_id: user + metadata, payload: { type: "view_submission", user: { id: user }, view: { callback_id: "sb:reply", private_metadata: metadata, state: { values: { "sb-reply": { text: { value: "answer" } } } } } } });
+    const sessionMeta = encodeReplyTarget({ type: "session", sessionId: "session", statusTs: "timestamp" });
+    socket.deliver(submit("U9999", sessionMeta));
+    socket.deliver(submit(SLACK.userId, "invalid"));
+    socket.deliver(submit(SLACK.userId, sessionMeta));
+    expect(t.replies).toEqual([{ kind: "slack", target: { type: "session", sessionId: "session", statusTs: "timestamp" }, text: "answer" }]);
+    const meta = encodeReplyTarget({ type: "approval", approvalId: "abc", purpose: "other", q: 1 });
+    socket.deliver(submit("U9999", meta));
+    socket.deliver(submit(SLACK.userId, JSON.stringify({ a: "abc", p: "unknown" })));
+    socket.deliver(submit(SLACK.userId, JSON.stringify({ a: "abc", p: "other", q: -1 })));
+    socket.deliver(submit(SLACK.userId, meta));
+    expect(t.replies).toHaveLength(2);
+    expect(t.replies[1]).toEqual({ kind: "slack", target: { type: "approval", approvalId: "abc", purpose: "other", q: 1 }, text: "answer" });
+    await t.integrations.channel("slack")!.ask!({ text: "Session", placeholder: "Reply", metadata: sessionMeta, trigger: "trigger" });
+    expect(t.apis.calls.some((call) => call.method === "views.open")).toBe(true);
+  });
+
+  test("commands require the connected member and direct replies go to their DM", async () => {
+    const t = setup();
+    await t.integrations.connect("slack", SLACK);
+    await until(() => t.live().length === 1);
+    const socket = t.live()[0]!;
+    const command = (user: string, channel: string) => ({ type: "slash_commands", envelope_id: user + channel, payload: { command: "/sb", text: "list", user_id: user, channel_id: channel, response_url: "http://slack/respond/1" } });
+    socket.deliver(command("U9999", "C1"));
+    socket.deliver(command(SLACK.userId, "C1"));
+    socket.deliver(command(SLACK.userId, "D1"));
+    await until(() => t.apis.calls.filter((c) => c.method === "respond").length === 2);
+    expect(t.texts).toEqual([{ kind: "slack", text: "list" }, { kind: "slack", text: "list" }]);
+    expect(t.apis.calls.filter((c) => c.method === "respond").map((c) => c.body.text)).toEqual([NOT_YOURS, "Switchboard answered in your direct messages with it."]);
   });
 
   test("disconnecting closes the socket and forgets the tokens; the saved file keeps Telegram", async () => {
