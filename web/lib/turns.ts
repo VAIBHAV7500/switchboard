@@ -6,6 +6,7 @@ import { oneLine } from "../../src/core/text";
 import type { SaidText, ToolError } from "../../src/core/types";
 import type { EventItem } from "./api";
 import { EDIT_TOOLS, editDiff, parsePatch, type Diff } from "./diff";
+import { promptParts } from "./prompt";
 import { isShortened } from "./view";
 
 export type StepKind = "shell" | "mcp" | "files" | "web" | "agents" | "other";
@@ -213,6 +214,16 @@ export function fullReply(hook: string | undefined, transcript: string | undefin
 /** The displayed reply, including live text only for the newest running turn. */
 export function turnReply(turn: Turn, replies: Record<string, string>, liveMessage: string | undefined, newest: boolean): string | undefined {
   return fullReply(turn.reply, replies[turn.id]) ?? (newest && turn.status === "running" ? liveMessage : undefined);
+}
+
+/**
+ * What Retry sends: the prompt as you wrote it, pasted text included and internal reminders left out. None while the
+ * turn runs, for turns you didn't write (reports, notifications), or when it held an image, which text can't carry.
+ */
+export function retryText(turn: Turn): string | undefined {
+  if (turn.status === "running" || turn.origin === "report" || turn.origin === "notification" || !turn.prompt) return undefined;
+  const text = promptParts(turn.prompt).map((p) => p.text).join("").trim();
+  return text && !/\[Image #\d+\]/.test(text) ? text : undefined;
 }
 
 /** Claude's text goes before the call it led into, or at the end; text tied to a call that isn't loaded is left out, and so is the reply. */

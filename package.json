@@ -27,6 +27,7 @@
     "e2e:composer": "bun scripts/e2e-composer.ts",
     "e2e:rename": "bun scripts/e2e-rename.ts",
     "e2e:copy-code": "bun scripts/e2e-copy-code.ts",
+    "e2e:turn-actions": "bun scripts/e2e-turn-actions.ts",
     "demo:artifacts": "bun scripts/demo-artifacts.ts",
     "e2e:questions": "bun scripts/e2e-questions.ts",
     "e2e:afk": "bun scripts/e2e-afk.ts",
