@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { waitingLine } from "../../plugin-marketplace/sb/scripts/sb-approve";
 import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SpoolRecord } from "../../src/core/types";
@@ -232,6 +233,9 @@ describe("approval routes", () => {
     const t = start();
     expect((await t.post(ID, { decision: "allow" }, { Origin: "http://evil.example" })).status).toBe(403);
     expect((await t.post(ID, { decision: "yes" })).status).toBe(400);
+    expect((await t.post(ID, { decision: "deny", message: 1 })).status).toBe(400);
+    expect((await t.post(ID, { decision: "allow", suggestion: 0.5 })).status).toBe(400);
+    expect((await t.post(ID, { decision: "allow", mode: "unsafe" })).status).toBe(400);
     expect((await t.post(ID, "not json")).status).toBe(400);
     expect((await t.post(ID, { decision: "allow", pad: "x".repeat(MAX_BODY_BYTES) })).status).toBe(413);
     expect((await t.post("ffffffffffffffff", { decision: "allow" })).status).toBe(404);
@@ -336,4 +340,100 @@ test("shortened nested input is terminal-only", () => {
   const store = freshStore();
   expect(applyApprovalRecord(store, waiting(ID, at(10), { tool_input: { nested: ["safe…[+42 chars]"] } }))).toMatchObject({ inputDropped: true });
   expect(decideApproval({ store, dir: tmp(), nowMs: NOW_MS }, ID, "allow")).toMatchObject({ ok: false, status: 409, error: expect.stringContaining("terminal") });
+});
+
+describe("approval capabilities", () => {
+  const suggestion = { type: "addRules", behavior: "allow", destination: "userSettings", rules: [{ toolName: "Bash", ruleContent: "npm test" }] };
+  test("persists validated capabilities and suggestions and restricts permissions to the session", () => {
+    const store = freshStore();
+    const dir = tmp();
+    applyApprovalRecord(store, waiting(ID, at(10), { hook_caps: ["permissions", "unknown"], permission_suggestions: [{ ...suggestion, rules: [] }, suggestion] }));
+    expect(store.getApproval(ID)).toMatchObject({ caps: ["permissions"], suggestions: [suggestion] });
+    expect(decideApproval({ store, dir, nowMs: NOW_MS }, ID, "allow", undefined, "web", { suggestion: 0 })).toMatchObject({ ok: true });
+    expect(decisionIn(dir)).toEqual({ behavior: "allow", permissions: [{ ...suggestion, destination: "session" }] });
+    expect(store.getApproval(ID)?.decisionDetail).toMatchObject({ suggestion: { ...suggestion, destination: "session" } });
+  });
+  test("invalid suggestions are discarded and old hooks cannot receive denial messages", () => {
+    const store = freshStore();
+    applyApprovalRecord(store, waiting(ID, at(10), { hook_caps: ["permissions"], permission_suggestions: [{ ...suggestion, rules: Array(9).fill({ toolName: "Bash" }) }] }));
+    expect(store.getApproval(ID)?.suggestions).toBeUndefined();
+    expect(decideApproval({ store, dir: tmp(), nowMs: NOW_MS }, ID, "allow", undefined, "web", { suggestion: 0 })).toMatchObject({ ok: false, status: 400 });
+    expect(decideApproval({ store, dir: tmp(), nowMs: NOW_MS }, ID, "deny", undefined, "web", { message: "No" })).toMatchObject({ ok: false, status: 409 });
+  });
+  test("denial messages are cleaned and bounded", () => {
+    const store = freshStore();
+    const dir = tmp();
+    applyApprovalRecord(store, waiting(ID, at(10), { hook_caps: ["deny_message"] }));
+    expect(decideApproval({ store, dir, nowMs: NOW_MS }, ID, "deny", undefined, "web", { message: "x".repeat(2001) })).toMatchObject({ status: 413 });
+    expect(decideApproval({ store, dir, nowMs: NOW_MS }, ID, "deny", undefined, "web", { message: "  no\u0000\nthanks  " })).toMatchObject({ ok: true });
+    expect(decisionIn(dir)).toEqual({ behavior: "deny", message: "no\nthanks" });
+  });
+  test("plan support requires capability and delivers a session mode or a denial", () => {
+    for (const choice of ["allow", "deny"] as const) {
+      const store = freshStore();
+      const dir = tmp();
+      expect(applyApprovalRecord(store, waiting(ID, at(10), { tool_name: "ExitPlanMode" }))).toBeUndefined();
+      expect(applyApprovalRecord(store, waiting(ID, at(10), { tool_name: "ExitPlanMode", tool_input: { plan: "Do the work" }, hook_caps: ["plan", "deny_message"] }))).toMatchObject({ summary: "Plan review" });
+      if (choice === "allow") expect(decideApproval({ store, dir, nowMs: NOW_MS }, ID, "allow")).toMatchObject({ status: 400 });
+      expect(decideApproval({ store, dir, nowMs: NOW_MS }, ID, choice, undefined, "web", choice === "allow" ? { mode: "acceptEdits" } : {})).toMatchObject({ ok: true });
+      expect(store.getApproval(ID)?.decisionDetail).toEqual(choice === "allow" ? { mode: "acceptEdits" } : { message: "Keep planning: the user wants changes to the plan before you start." });
+      expect(decisionIn(dir)).toEqual(choice === "allow" ? { behavior: "allow", permissions: [{ type: "setMode", mode: "acceptEdits", destination: "session" }] } : { behavior: "deny", message: "Keep planning: the user wants changes to the plan before you start." });
+    }
+  });
+  test("heartbeat advertises plan support", () => {
+    const dir = tmp();
+    touchHeartbeat(dir);
+    expect(JSON.parse(readFileSync(join(dir, ".alive"), "utf8"))).toEqual({ v: 2, caps: ["plan"] });
+  });
+});
+
+
+test("chat plan approval respects readable length and denial remains available", () => {
+  for (const [size, decision, expected] of [[2400, "allow", true], [2401, "allow", false], [40000, "deny", true]] as const) {
+    const store = freshStore();
+    const dir = tmp();
+    applyApprovalRecord(store, waiting(ID, at(10), { tool_name: "ExitPlanMode", tool_input: { plan: "x".repeat(size) }, hook_caps: ["plan", "deny_message"] }));
+    const result = decideApproval({ store, dir, nowMs: NOW_MS }, ID, decision, undefined, "telegram", decision === "allow" ? { mode: "default" } : {});
+    expect(result.ok).toBe(expected);
+  }
+});
+
+test("decision detail survives a database read", () => {
+  const store = freshStore();
+  const dir = tmp();
+  applyApprovalRecord(store, waiting(ID, at(10), { hook_caps: ["deny_message"] }));
+  decideApproval({ store, dir, nowMs: NOW_MS }, ID, "deny", undefined, "web", { message: "Please revise" });
+  expect(store.getApproval(ID)?.decisionDetail).toEqual({ message: "Please revise" });
+});
+
+
+test("plan ingestion keeps 10k input and marks shortened 40k input", () => {
+  for (const [length, dropped] of [[10_000, false], [40_000, true]] as const) {
+    const store = freshStore();
+    const line = waitingLine({ id: ID, sessionId: S, toolName: "ExitPlanMode", toolInput: { plan: "p".repeat(length) }, cwd: "/work", waitUntil: LATER }, at(10), {});
+    const approval = applyApprovalRecord(store, JSON.parse(line) as SpoolRecord);
+    expect(approval?.inputDropped === true).toBe(dropped);
+  }
+});
+
+
+test("plan approval rejects missing or unreadable plans through the dashboard and chat", () => {
+  for (const input of [null, {}, { plan: "" }, { plan: "   " }, { plan: "---" }]) {
+    for (const via of ["web", "telegram"] as const) {
+      const store = freshStore();
+      const dir = tmp();
+      applyApprovalRecord(store, waiting(ID, at(10), { tool_name: "ExitPlanMode", tool_input: input, hook_caps: ["plan"] }));
+      expect(decideApproval({ store, dir, nowMs: NOW_MS }, ID, "allow", undefined, via, { mode: "default" })).toMatchObject({ status: 409 });
+      expect(existsSync(join(dir, `${ID}.json`))).toBe(false);
+    }
+  }
+});
+
+test("hidden plan characters are refused in chat but remain reviewable on the dashboard", () => {
+  for (const via of ["web", "telegram"] as const) {
+    const store = freshStore();
+    const dir = tmp();
+    applyApprovalRecord(store, waiting(ID, at(10), { tool_name: "ExitPlanMode", tool_input: { plan: "a\u200bb" }, hook_caps: ["plan"] }));
+    expect(decideApproval({ store, dir, nowMs: NOW_MS }, ID, "allow", undefined, via, { mode: "default" }).ok).toBe(via === "web");
+  }
 });

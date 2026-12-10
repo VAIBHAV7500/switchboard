@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Approval, ChannelKind, SessionStatus } from "../../src/core/types";
 import { createStore, migrate, openDb, type Store } from "../../src/server/db";
 import { createAfkRelay, POST_RETRY_MS } from "../../src/server/integrations/afk";
+import type { ApprovalReplyTarget } from "../../src/server/integrations/reply";
 import type { Channel, MessageRef, OutMessage, Press } from "../../src/server/integrations/channel";
 import { decodeAction, encodeAction, type PressAction } from "../../src/server/integrations/message";
 import { session, tmp } from "../helpers";
@@ -32,6 +33,7 @@ const questions = [
 function fakeChannel(kind: ChannelKind = "telegram") {
   const posts: OutMessage[] = [];
   const edits: { ref: MessageRef; message: OutMessage }[] = [];
+  const prompts: Array<Parameters<NonNullable<Channel["ask"]>>[0]> = [];
   const state = { failPosts: false, hold: undefined as Promise<void> | undefined };
   const channel: Channel = {
     kind,
@@ -41,14 +43,15 @@ function fakeChannel(kind: ChannelKind = "telegram") {
       posts.push(message);
       return { chat: "7", id: String(posts.length) };
     },
+    async ask(prompt) { prompts.push(prompt); return { chat: "7", id: `prompt-${prompts.length}` }; },
     async edit(ref, message) {
       edits.push({ ref, message });
     },
   };
-  return { channel, posts, edits, state };
+  return { channel, posts, edits, state, prompts };
 }
 
-function setup(opts: { afk?: boolean; channel?: ChannelKind | null } = {}) {
+function setup(opts: { afk?: boolean; channel?: ChannelKind | null; text?: boolean } = {}) {
   const db = openDb(join(tmp(), "sb.db"));
   migrate(db);
   const store: Store = createStore(db);
@@ -58,6 +61,8 @@ function setup(opts: { afk?: boolean; channel?: ChannelKind | null } = {}) {
   const afk = { on: opts.afk ?? true, channel: opts.channel === undefined ? ("telegram" as ChannelKind) : opts.channel, notifyOn: ["needs_approval", "waiting_for_input", "error"] as SessionStatus[] };
   const clock = { now: T0 + 1000 };
   const published: Approval[] = [];
+  const textState = { enabled: opts.text ?? false };
+  const targets: ApprovalReplyTarget[] = [];
   const logs: string[] = [];
   const relay = createAfkRelay({
     store,
@@ -68,12 +73,14 @@ function setup(opts: { afk?: boolean; channel?: ChannelKind | null } = {}) {
     log: (m) => logs.push(m),
     now: () => clock.now,
     render: { timeText: () => "10:10" },
+    textGate: () => textState.enabled ? undefined : "Replying from chat is off.",
+    rememberText: (_kind, _ref, target) => targets.push(target),
   });
   const decision = (id = ID) => {
     const path = join(dir, `${id}.json`);
     return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as unknown) : undefined;
   };
-  return { store, dir, fake, afk, clock, published, logs, relay, decision };
+  return { store, dir, fake, afk, clock, published, logs, relay, decision, textState, targets };
 }
 
 /** A press on the message `ref`, recording what `done` was told. */
@@ -307,10 +314,135 @@ describe("button presses", () => {
     const t = setup();
     t.store.putApproval(approval());
     const broken = { ...t.store, getApproval: () => { throw new Error("database is closed"); } };
-    const relay = createAfkRelay({ store: broken, approvalsDir: t.dir, afk: () => t.afk, channel: () => t.fake.channel, publish: () => {}, log: (m) => t.logs.push(m) });
+    const relay = createAfkRelay({ store: broken, approvalsDir: t.dir, afk: () => t.afk, channel: () => t.fake.channel, publish: () => {}, textGate: () => "Replying from chat is off.", rememberText: () => {}, log: (m) => t.logs.push(m) });
     const { p, notes } = press(ID, { kind: "allow" });
     await relay.handlePress("telegram", p);
     expect(notes).toEqual(["Something went wrong; answer on the dashboard or in the terminal."]);
     expect(t.logs.at(-1)).toContain("a Telegram button press failed: database is closed");
   });
+});
+
+
+describe("enhanced approval actions", () => {
+  test("suggestion is sent as a session rule and retained in settled detail", async () => {
+    const t = setup();
+    const suggestion = { type: "addRules" as const, behavior: "allow" as const, destination: "projectSettings", rules: [{ toolName: "Bash", ruleContent: "npm test" }] };
+    t.store.putApproval(approval({ caps: ["permissions"], suggestions: [suggestion] }));
+    await t.relay.sync();
+    const action = press(ID, { kind: "suggestion", index: 0 });
+    await t.relay.handlePress("telegram", action.p);
+    const sessionSuggestion = { ...suggestion, destination: "session" };
+    expect(t.decision()).toEqual({ behavior: "allow", permissions: [sessionSuggestion] });
+    expect(t.store.getApproval(ID)?.decisionDetail).toEqual({ suggestion: sessionSuggestion });
+    expect(action.notes).toEqual(["Approved"]);
+  });
+
+  test("plan actions persist mode and denial", async () => {
+    for (const [action, mode] of [["plan-approve", "default"], ["plan-accept-edits", "acceptEdits"]] as const) {
+      const t = setup();
+      t.store.putApproval(approval({ toolName: "ExitPlanMode", input: { plan: "Plan contents" }, caps: ["plan", "permissions"] }));
+      await t.relay.sync();
+      const p = press(ID, { kind: action });
+      await t.relay.handlePress("telegram", p.p);
+      expect(t.decision()).toEqual({ behavior: "allow", permissions: [{ type: "setMode", mode, destination: "session" }] });
+      expect(t.store.getApproval(ID)?.decisionDetail).toEqual({ mode });
+      expect(p.notes).toEqual(["Approved"]);
+    }
+    const t = setup();
+    t.store.putApproval(approval({ toolName: "ExitPlanMode", input: { plan: "Plan contents" }, caps: ["plan"] }));
+    await t.relay.sync();
+    await t.relay.handlePress("telegram", press(ID, { kind: "plan-deny" }).p);
+    expect(t.decision()).toMatchObject({ behavior: "deny", message: expect.any(String) });
+    expect(t.store.getApproval(ID)?.outcome).toBe("deny");
+  });
+
+  test("deny note prompt and delivery obey gate, accept command prefixes, persist and settle once", async () => {
+    const t = setup();
+    t.store.putApproval(approval({ caps: ["deny_message"] }));
+    await t.relay.sync();
+    const blocked = press(ID, { kind: "note" });
+    await t.relay.handlePress("telegram", blocked.p);
+    expect(blocked.notes).toEqual(["Replying from chat is off."]);
+    expect(t.fake.prompts).toHaveLength(0);
+    t.textState.enabled = true;
+    const requested = press(ID, { kind: "note" });
+    await t.relay.handlePress("telegram", requested.p);
+    expect(requested.notes).toEqual([undefined]);
+    expect(t.fake.prompts[0]).toMatchObject({ maxLength: 2000, title: "Deny with a note" });
+    expect(t.targets).toEqual([{ type: "approval", approvalId: ID, purpose: "deny_note" }]);
+    t.textState.enabled = false;
+    await t.relay.handleText("telegram", t.targets[0]!, "/change this");
+    expect(t.decision()).toBeUndefined();
+    t.textState.enabled = true;
+    await t.relay.handleText("telegram", t.targets[0]!, "/change this");
+    expect(t.decision()).toEqual({ behavior: "deny", message: "/change this" });
+    expect(t.store.getApproval(ID)?.decisionDetail).toEqual({ message: "/change this" });
+    await t.relay.handleText("telegram", t.targets[0]!, "again");
+    expect(t.published).toHaveLength(1);
+    expect(t.fake.posts.at(-1)?.text).toContain("no longer waiting");
+  });
+
+
+  test("plan note asks for changes and delivers a custom denial", async () => {
+    const t = setup({ text: true });
+    t.store.putApproval(approval({ toolName: "ExitPlanMode", input: { plan: "Plan contents" }, caps: ["plan", "deny_message"] }));
+    await t.relay.sync();
+    const p = press(ID, { kind: "note" });
+    await t.relay.handlePress("telegram", p.p);
+    expect(p.notes).toEqual([undefined]);
+    expect(t.fake.prompts[0]).toMatchObject({ title: "Keep planning", maxLength: 2000 });
+    expect(t.targets[0]).toEqual({ type: "approval", approvalId: ID, purpose: "plan_note" });
+    await t.relay.handleText("telegram", t.targets[0]!, "Add tests");
+    expect(t.decision()).toEqual({ behavior: "deny", message: "Add tests" });
+    expect(t.store.getApproval(ID)?.decisionDetail).toEqual({ message: "Add tests" });
+  });
+  test("single and multi Other answers advance, preserve prefix text, and complete once", async () => {
+    const t = setup({ text: true });
+    t.store.putApproval(approval({ toolName: "AskUserQuestion", input: { questions } }));
+    await t.relay.sync();
+    const first = press(ID, { kind: "text", q: 0 });
+    await t.relay.handlePress("telegram", first.p);
+    expect(first.notes).toEqual([undefined]);
+    expect(t.fake.prompts[0]).toMatchObject({ maxLength: 1000, title: "Your answer" });
+    await t.relay.handleText("telegram", t.targets[0]!, "#my-db");
+    expect(t.decision()).toBeUndefined();
+    await t.relay.handlePress("telegram", press(ID, { kind: "pick", q: 1, o: 0 }).p);
+    const other = press(ID, { kind: "text", q: 1 });
+    await t.relay.handlePress("telegram", other.p);
+    expect(other.notes).toEqual([undefined]);
+    await t.relay.handleText("telegram", t.targets[1]!, "!extra");
+    expect(t.decision()).toEqual({ behavior: "allow", answers: ["#my-db", "Lint, !extra"] });
+    expect(t.store.getApproval(ID)?.decisionDetail).toEqual({ answers: ["#my-db", "Lint, !extra"] });
+    const late = press(ID, { kind: "done", q: 1 });
+    await t.relay.handlePress("telegram", late.p);
+    expect(late.notes).toEqual(["Already answered."]);
+    expect(t.published).toHaveLength(1);
+  });
+});
+
+
+test("failed final answer delivery restores question controls and permits retry", async () => {
+  for (const useText of [false, true]) {
+    const t = setup({ text: true });
+    t.store.putApproval(approval({ toolName: "AskUserQuestion", input: { questions: [questions[0]] } }));
+    await t.relay.sync();
+    writeFileSync(t.dir, "blocks directory creation");
+    if (useText) {
+      await t.relay.handlePress("telegram", press(ID, { kind: "text", q: 0 }).p);
+      await t.relay.handleText("telegram", t.targets[0]!, "Custom");
+    } else {
+      const first = press(ID, { kind: "pick", q: 0, o: 0 });
+      await t.relay.handlePress("telegram", first.p);
+      expect(first.notes).toHaveLength(1);
+      expect(first.notes[0]).toContain("could not deliver");
+    }
+    expect(t.store.getApproval(ID)?.decidedVia).toBeUndefined();
+    expect(t.fake.edits.at(-1)?.message.text).toContain("Couldn’t answer");
+    expect(t.fake.edits.at(-1)?.message.rows.flat().map((button) => button.label)).toContain("Postgres");
+    rmSync(t.dir);
+    const retry = press(ID, { kind: "pick", q: 0, o: 0 });
+    await t.relay.handlePress("telegram", retry.p);
+    expect(retry.notes).toEqual(["Answers sent"]);
+    expect(t.decision()).toEqual({ behavior: "allow", answers: ["Postgres"] });
+  }
 });

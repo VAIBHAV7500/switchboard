@@ -1,13 +1,15 @@
 import { Check, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ComponentProps } from "react";
 import { TERMINAL_ONLY_TOOLS, type Approval, type ApprovalOutcome, type SessionState } from "../../src/core/types";
+import { planOf, planReadable } from "../../src/core/plan";
 import { QUESTION_TOOL, questionsOf } from "../../src/core/questions";
-import { answerQuestion, decideApproval } from "../lib/api";
+import { answerQuestion, decideApproval, decidePlan } from "../lib/api";
 import { SETTINGS_HREF } from "../lib/route";
 import { hasInvisible, inputText, isShortened, revealInvisible } from "../lib/view";
 import { QuestionForm } from "./QuestionForm";
 import { Button } from "./ui/button";
 import { ErrorText } from "./ui/error-text";
+import { Markdown } from "./ui/markdown";
 
 interface Props {
   session: SessionState;
@@ -15,6 +17,7 @@ interface Props {
   approval?: Approval;
   /** The session's terminal can be opened in this view (its header's Open terminal). */
   canOpenTerminal: boolean;
+  webApprovals?: boolean;
 }
 
 export const APPROVED_TEXT = "Approved. Claude continues in the session.";
@@ -42,6 +45,7 @@ export const approvalResultClearDelay = (result: Result | undefined, approvalId:
  */
 export function answerableHere(approval: Approval | undefined): boolean {
   if (!approval || approval.inputDropped) return false;
+  if (approval.toolName === "ExitPlanMode") return planReadable(approval.input);
   return approval.toolName !== QUESTION_TOOL || !!questionsOf(approval.input);
 }
 
@@ -53,11 +57,13 @@ export function questionFormForApproval(id: string, props: ComponentProps<typeof
   return <QuestionForm key={id} {...props} />;
 }
 
-export function ApprovalSection({ session: s, approval, canOpenTerminal }: Props) {
+export function ApprovalSection({ session: s, approval, canOpenTerminal, webApprovals }: Props) {
   const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState("");
   const [result, setResult] = useState<Result>();
   const currentApproval = useRef(approval?.id);
   if (approval) currentApproval.current = approval.id;
+  useEffect(() => { setFeedback(""); }, [approval?.id]);
   useEffect(() => {
     if (approval && result && approval.id !== result.id) setResult(undefined);
   }, [approval, result]);
@@ -86,6 +92,8 @@ export function ApprovalSection({ session: s, approval, canOpenTerminal }: Props
     }
   };
   const isQuestion = approval?.toolName === QUESTION_TOOL;
+  const isPlan = approval?.toolName === "ExitPlanMode";
+  const { plan, extras, planFilePath } = planOf(isPlan ? approval.input : undefined);
   const decide = (a: Approval, decision: Exclude<ApprovalOutcome, "answered">) =>
     send(a, () => decideApproval(a.id, decision), decision === "allow" ? APPROVED_TEXT : isQuestion ? DECLINED_TEXT : DENIED_TEXT);
   const questions = isQuestion ? questionsOf(approval.input) : undefined;
@@ -97,7 +105,7 @@ export function ApprovalSection({ session: s, approval, canOpenTerminal }: Props
   return (
     <section aria-labelledby="pending-title" className="flex flex-col gap-2 rounded-lg border border-attention p-4" data-approval={approval?.id}>
       <h3 id="pending-title" className="text-sm font-semibold">
-        {isQuestion ? "Claude is asking" : "Waiting for your approval"}
+        {isQuestion ? "Claude is asking" : isPlan ? "Review Claude’s plan" : "Waiting for your approval"}
       </h3>
       {summary ? (
         <p id={summaryId} className="font-mono text-sm break-words">
@@ -121,7 +129,26 @@ export function ApprovalSection({ session: s, approval, canOpenTerminal }: Props
           </p>
         )
       ) : null}
-      {approval && !isQuestion && !approval.inputDropped && !answered ? (
+      {approval && isPlan && !approval.inputDropped && !answered ? (
+        plan ? (
+          <div data-plan-review className="flex flex-col gap-2">
+            <div className="max-h-96 overflow-auto rounded-md border bg-muted p-3"><Markdown text={revealInvisible(plan)} /></div>
+            {planFilePath !== undefined ? <p className="text-sm break-words">Plan file: {revealInvisible(inputText(planFilePath))}</p> : null}
+            {Object.keys(extras).length ? <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{Object.entries(extras).map(([key, value]) => `${revealInvisible(key)}: ${revealInvisible(inputText(value))}`).join("\n")}</pre> : null}
+            {hidden ? <p role="alert" className="text-xs font-medium" data-approval-invisible>This request contains invisible or direction-changing characters (shown as ⟨U+…⟩). Check it in the terminal before approving.</p> : null}
+            {!planReadable(approval.input) ? <p role="alert" className="text-xs font-medium">This plan cannot be read here. Review it in the terminal.</p> : null}
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" disabled={busy || !planReadable(approval.input)} onClick={() => void send(approval, () => decidePlan(approval.id, { decision: "allow", mode: "default" }), APPROVED_TEXT)}>Approve plan</Button>
+              <Button size="sm" variant="outline" disabled={busy || !planReadable(approval.input)} onClick={() => void send(approval, () => decidePlan(approval.id, { decision: "allow", mode: "acceptEdits" }), APPROVED_TEXT)}>Approve, auto-accept edits</Button>
+            </div>
+            <label className="text-sm" htmlFor={`${summaryId}-feedback`}>What should change? (optional)</label>
+            <textarea id={`${summaryId}-feedback`} className="min-h-20 rounded-md border bg-background p-2 text-sm" value={feedback} onChange={(e) => setFeedback(e.target.value)} disabled={busy} />
+            <div><Button size="sm" variant="outline" disabled={busy} onClick={() => void send(approval, () => decidePlan(approval.id, { decision: "deny", ...(feedback.trim() ? { message: feedback } : {}) }), DENIED_TEXT)}>Keep planning</Button></div>
+            <p className="text-xs text-muted-foreground">Or answer in the terminal: whichever comes first wins.</p>
+          </div>
+        ) : <p className="text-xs text-muted-foreground" data-approval-unreadable>This plan can't be shown here. Answer it in the terminal.</p>
+      ) : null}
+      {approval && !isQuestion && !isPlan && !approval.inputDropped && !answered ? (
         <>
           <pre className="max-h-64 overflow-auto rounded-md border bg-muted p-2 font-mono text-xs break-words whitespace-pre-wrap" data-approval-input>
             {input}
@@ -149,7 +176,7 @@ export function ApprovalSection({ session: s, approval, canOpenTerminal }: Props
         <p className="text-xs text-muted-foreground">
           {canOpenTerminal ? "Answer it in the terminal: Open terminal, above." : "Answer it in the session's terminal."}{" "}
           {TERMINAL_ONLY_TOOLS.includes(s.pendingPermission?.toolName ?? "") ? (
-            "Plan reviews need your answer there; the dashboard can't give it."
+            webApprovals === false ? "Turn on web approvals to enable dashboard plan reviews." : webApprovals === true ? "Run sb install and restart this session to enable dashboard plan reviews." : "To enable dashboard plan reviews, turn on web approvals, run sb install, and restart this session."
           ) : (
             <>
               To answer from here, turn on{" "}

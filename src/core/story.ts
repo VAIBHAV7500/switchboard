@@ -15,3 +15,10 @@ export function storyTitle(s: SessionState): string {
   return oneLine(s.customTitle || s.aiTitle || s.title || prompt || s.project || "Session", STORY_TITLE_MAX);
 }
 
+
+/** Session heading shared by chat surfaces. */
+export function sessionLine(session: SessionState | undefined): string {
+  if (!session) return "a Claude session";
+  const title = storyTitle(session);
+  return title === session.project ? session.project : `${session.project}: ${title}`;
+}

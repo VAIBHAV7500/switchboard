@@ -15,10 +15,32 @@ function fresh() {
 }
 
 describe("migrations", () => {
-  test("migrate is idempotent and reaches the latest user_version (9)", () => {
+  test("migrate is idempotent and reaches the latest user_version (11)", () => {
     const { db } = fresh();
-    expect(migrate(db)).toBe(9);
-    expect(schemaVersion(db)).toBe(9);
+    expect(migrate(db)).toBe(11);
+    expect(schemaVersion(db)).toBe(11);
+  });
+
+  test("version 10 upgrades existing approvals and persists decision details", () => {
+    const { db, store } = fresh();
+    store.putApproval({ id: "0123456789abcdef", sessionId: "a", toolName: "Bash", summary: "Bash", input: {}, createdAt: at(1), waitUntil: at(59) });
+    db.exec("ALTER TABLE approvals DROP COLUMN decision_detail");
+    db.exec("PRAGMA user_version = 10");
+    expect(migrate(db)).toBe(11);
+    const upgraded = createStore(db);
+    upgraded.resolveApproval("0123456789abcdef", { decidedVia: "web", decidedAt: at(2), decisionDetail: { message: "Please revise" } });
+    expect(createStore(db).getApproval("0123456789abcdef")?.decisionDetail).toEqual({ message: "Please revise" });
+  });
+
+  test("version 9 upgrades approvals without losing existing rows", () => {
+    const { db, store } = fresh();
+    store.putApproval({ id: "0123456789abcdef", sessionId: "a", toolName: "Bash", summary: "Bash", input: {}, createdAt: at(1), waitUntil: at(59) });
+    db.exec("ALTER TABLE approvals DROP COLUMN decision_detail");
+    db.exec("ALTER TABLE approvals DROP COLUMN caps");
+    db.exec("ALTER TABLE approvals DROP COLUMN suggestions");
+    db.exec("PRAGMA user_version = 9");
+    expect(migrate(db)).toBe(11);
+    expect(createStore(db).getApproval("0123456789abcdef")).toMatchObject({ sessionId: "a", input: {} });
   });
 
   test("a version 3 database upgrades to 4 and keeps its sessions", () => {
@@ -31,7 +53,7 @@ describe("migrations", () => {
     dropGroupTables(db);
     db.exec("PRAGMA user_version = 3");
     db.query("INSERT INTO sessions (session_id, status, updated_at, data) VALUES ('kept', 'idle', $ts, $data)").run({ ts: at(0), data: JSON.stringify(session({ sessionId: "kept" })) });
-    expect(migrate(db)).toBe(9);
+    expect(migrate(db)).toBe(11);
     const store = createStore(db);
     expect(store.getSession("kept")?.sessionId).toBe("kept");
   });
@@ -59,12 +81,15 @@ describe("artifacts table (removed with /sb:share)", () => {
   test("a version 7 database with shared files upgrades to 8 and drops the table; sessions are kept", () => {
     const db = openDb(join(tmp(), "switchboard.db"));
     migrate(db);
+    db.exec("ALTER TABLE approvals DROP COLUMN decision_detail");
+    db.exec("ALTER TABLE approvals DROP COLUMN caps");
+    db.exec("ALTER TABLE approvals DROP COLUMN suggestions");
     db.exec("CREATE TABLE artifacts (id TEXT PRIMARY KEY, session_id TEXT NOT NULL)");
     db.exec("INSERT INTO artifacts VALUES ('00000001', 'a')");
     dropGroupTables(db);
     db.exec("PRAGMA user_version = 7");
     db.query("INSERT INTO sessions (session_id, status, updated_at, data) VALUES ('kept', 'idle', $ts, $data)").run({ ts: at(0), data: JSON.stringify(session({ sessionId: "kept" })) });
-    expect(migrate(db)).toBe(9);
+    expect(migrate(db)).toBe(11);
     expect(db.query("SELECT name FROM sqlite_master WHERE name = 'artifacts'").all()).toEqual([]);
     expect(createStore(db).getSession("kept")?.sessionId).toBe("kept");
   });

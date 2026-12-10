@@ -122,6 +122,8 @@ export interface Settings {
   afkChannel: ChannelKind | null;
   /** The statuses AFK mode messages you about (config.json `afkNotifyOn`); Needs approval covers the requests themselves. */
   afkNotifyOn: SessionStatus[];
+  /** Allow paired users to type replies into sessions while AFK mode is on. */
+  afkReplies: boolean;
 }
 
 const isChannel = (value: unknown): value is ChannelKind => CHANNEL_KINDS.includes(value as ChannelKind);
@@ -138,6 +140,7 @@ export function readSettings(path: string, env: Env = process.env): Settings & {
     afk: stored.afk === true && stored.webApprovals === true,
     afkChannel: isChannel(stored.afkChannel) ? stored.afkChannel : null,
     afkNotifyOn: parseAfkNotifyOn(stored.afkNotifyOn),
+    afkReplies: stored.afkReplies === true,
     macNotificationsForcedOff: envVar(env, "NOTIFY") === "off",
   };
 }
@@ -169,7 +172,7 @@ export function updateSettings(path: string, patch: unknown, env: Env = process.
   if (!isRecord(patch)) return "settings must be an object";
   const next: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(patch)) {
-    if (key === "macNotifications" || key === "webApprovals" || key === "afk" || key === "updateCheck") {
+    if (key === "macNotifications" || key === "webApprovals" || key === "afk" || key === "afkReplies" || key === "updateCheck") {
       if (typeof value !== "boolean") return `${key} must be true or false`;
       next[key] = value;
     } else if (key === "afkChannel") {

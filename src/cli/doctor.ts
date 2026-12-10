@@ -95,7 +95,7 @@ function checkShim(status: PluginStatus, repoRoot: string): DoctorCheck {
     return !existsSync(cached) || sha256(cached) !== sha256(join(repoRoot, "plugin-marketplace", "sb", file));
   });
   if (stale.length === 0) return ok("plugin files", "cached copy matches the repo (hooks, approvals)");
-  return warn("plugin files", `cached copy is out of date (${stale.join(", ")}). Run 'sb install' to refresh`);
+  return warn("plugin files", `cached copy is out of date (${stale.join(", ")}). Run 'sb install' to refresh; sessions started before 'sb install' keep the old hook until restarted`);
 }
 
 function checkSpool(paths: AppPaths, now: number): DoctorCheck {

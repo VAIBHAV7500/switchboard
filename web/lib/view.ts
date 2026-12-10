@@ -6,9 +6,9 @@ export { relative } from "../../src/core/time";
  */
 import { STATUS_DATA } from "../../src/core/status";
 import type { Approval, RateLimitWindow, SessionState, SessionStatus } from "../../src/core/types";
-import { cardLine, endedText, inputText, INVISIBLE_RE, isFreshTransition, LINE_MAX, notificationText, NOTIFY_FRESH_MS, plainText, revealInvisible } from "../../src/core/presentation";
+import { cardLine, endedText, hasInvisible, inputText, isFreshTransition, LINE_MAX, notificationText, NOTIFY_FRESH_MS, plainText, revealInvisible } from "../../src/core/presentation";
 import { oneLine } from "../../src/core/text";
-export { cardLine, endedText, inputText, isFreshTransition, LINE_MAX, notificationText, NOTIFY_FRESH_MS, oneLine, plainText, revealInvisible };
+export { cardLine, endedText, hasInvisible, inputText, isFreshTransition, LINE_MAX, notificationText, NOTIFY_FRESH_MS, oneLine, plainText, revealInvisible };
 export { DEFAULT_NOTIFY_ON } from "../../src/core/status";
 import { formatCost } from "../../src/core/usage";
 
@@ -211,7 +211,3 @@ export function pendingApprovalFor(approvals: Approval[], sessionId: string): Ap
 
 /** The hook shortens long values ("…[+N chars]"); say so, since that is what the user approves. */
 export const isShortened = (text: string): boolean => /…\[\+\d+ chars\]/.test(text);
-
-
-/** Detect invisible and direction-changing characters. */
-export const hasInvisible = (text: string): boolean => new RegExp(INVISIBLE_RE.source, "u").test(text);

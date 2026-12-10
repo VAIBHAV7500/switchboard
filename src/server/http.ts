@@ -1,3 +1,4 @@
+import type { DecideOptions } from "../core/approval";
 /**
  * Loopback-only JSON + WebSocket API. Every /api route except /api/health and /api/login needs a credential
  * (see ./auth.ts): the master token or a dashboard sign-in, as `Authorization: Bearer`, or for browser
@@ -247,7 +248,13 @@ const DECIDED_VERB: Record<ApprovalOutcome, string> = { allow: "approved", deny:
 async function decideRoute(req: Request, ctx: Ctx, id: string, dir: string): Promise<Response> {
   const body = await readJson(req);
   if (body instanceof Response) return body;
-  const result = decideApproval({ store: ctx.deps.store, dir, nowMs: Date.now() }, id, isRecord(body) ? body.decision : undefined, isRecord(body) ? body.answers : undefined);
+  if (isRecord(body) && (
+    (body.message !== undefined && typeof body.message !== "string") ||
+    (body.suggestion !== undefined && (typeof body.suggestion !== "number" || !Number.isInteger(body.suggestion))) ||
+    (body.mode !== undefined && body.mode !== "default" && body.mode !== "acceptEdits")
+  )) return json({ error: "invalid approval options" }, 400);
+  const options: DecideOptions = isRecord(body) ? { ...(typeof body.message === "string" ? { message: body.message } : {}), ...(typeof body.suggestion === "number" ? { suggestion: body.suggestion } : {}), ...(body.mode === "default" || body.mode === "acceptEdits" ? { mode: body.mode } : {}) } : {};
+  const result = decideApproval({ store: ctx.deps.store, dir, nowMs: Date.now() }, id, isRecord(body) ? body.decision : undefined, isRecord(body) ? body.answers : undefined, "web", options);
   if (!result.ok) return json({ error: result.error }, result.status);
   const { approval } = result;
   ctx.deps.log?.(`sb: ${DECIDED_VERB[approval.outcome ?? "allow"]} "${approval.summary}" for ${approval.sessionId} from the dashboard`);

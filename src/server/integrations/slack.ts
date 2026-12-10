@@ -54,6 +54,32 @@ export interface SlackPress {
   ts: string;
   /** Where to send a reply only the presser sees (Slack's `response_url`). */
   responseUrl?: string;
+  trigger?: string;
+}
+
+export interface SlackReplySubmission { userId: string; metadata: string; text: string }
+
+export function parseReplySubmission(payload: unknown): SlackReplySubmission | undefined {
+  if (!isRecord(payload) || payload.type !== "view_submission") return undefined;
+  if (!isRecord(payload.user) || typeof payload.user.id !== "string" || !isRecord(payload.view)) return undefined;
+  if (payload.view.callback_id !== "sb:reply" || typeof payload.view.private_metadata !== "string") return undefined;
+  if (!isRecord(payload.view.state) || !isRecord(payload.view.state.values)) return undefined;
+  const block = payload.view.state.values["sb-reply"];
+  if (!isRecord(block) || !isRecord(block.text) || typeof block.text.value !== "string") return undefined;
+  return { userId: payload.user.id, metadata: payload.view.private_metadata, text: block.text.value };
+}
+
+export interface SlackCommand {
+  text: string;
+  userId: string;
+  channel: string;
+  responseUrl?: string;
+}
+
+/** A /sb slash command; other apps' commands are left alone. */
+export function parseSlashCommand(payload: unknown): SlackCommand | undefined {
+  if (!isRecord(payload) || payload.command !== "/sb" || typeof payload.text !== "string" || typeof payload.user_id !== "string" || typeof payload.channel_id !== "string") return undefined;
+  return { text: payload.text, userId: payload.user_id, channel: payload.channel_id, ...(typeof payload.response_url === "string" ? { responseUrl: payload.response_url } : {}) };
 }
 
 /** Switchboard's own buttons carry `sb:` data (message.ts); anything else belongs to another program using the same app. */
@@ -66,7 +92,7 @@ export function parseInteractive(payload: unknown): SlackPress | undefined {
   const { id: userId } = payload.user;
   const { channel_id: channel, message_ts: ts } = payload.container;
   if (!isRecord(action) || typeof action.value !== "string" || typeof userId !== "string" || typeof channel !== "string" || typeof ts !== "string") return undefined;
-  return { data: action.value, userId, channel, ts, ...(typeof payload.response_url === "string" ? { responseUrl: payload.response_url } : {}) };
+  return { data: action.value, userId, channel, ts, ...(typeof payload.response_url === "string" ? { responseUrl: payload.response_url } : {}), ...(typeof payload.trigger_id === "string" ? { trigger: payload.trigger_id } : {}) };
 }
 
 /** What Socket Mode needs of a WebSocket (Bun's global one by default). */
@@ -92,6 +118,8 @@ export interface SocketOptions {
   onHello?(hello: Hello): void;
   retryMs?: number;
   reconnectMs?: number;
+  onCommand?(command: SlackCommand): void;
+  onReply?(reply: SlackReplySubmission): void;
 }
 
 function helloOf(msg: Record<string, unknown>): Hello {
@@ -125,7 +153,25 @@ function runSocket(url: string, onPress: (press: SlackPress) => void, opts: Sock
         opts.onHello?.(helloOf(msg));
       } else if (msg.type === "disconnect") {
         ws.close();
+      } else if (msg.type === "slash_commands") {
+        if (!isRecord(msg.payload) || msg.payload.command !== "/sb") return;
+        if (typeof msg.envelope_id === "string") ws.send(JSON.stringify({ envelope_id: msg.envelope_id }));
+        const command = parseSlashCommand(msg.payload);
+        if (!command) return;
+        try {
+          opts.onCommand?.(command);
+        } catch (e) {
+          opts.onError(`a Slack command failed: ${errorText(e)}`);
+        }
       } else if (msg.type === "interactive") {
+        if (isRecord(msg.payload) && msg.payload.type === "view_submission" && isRecord(msg.payload.view) && msg.payload.view.callback_id === "sb:reply") {
+          if (typeof msg.envelope_id === "string") ws.send(JSON.stringify({ envelope_id: msg.envelope_id }));
+          const reply = parseReplySubmission(msg.payload);
+          if (reply) {
+            try { opts.onReply?.(reply); } catch (e) { opts.onError(`a Slack reply failed: ${errorText(e)}`); }
+          }
+          return;
+        }
         const press = parseInteractive(msg.payload);
         if (!press || !isOurs(press.data)) return;
         if (typeof msg.envelope_id === "string") ws.send(JSON.stringify({ envelope_id: msg.envelope_id }));
@@ -217,6 +263,7 @@ export async function replyEphemeral(responseUrl: string, text: string, deps: Ht
 const escapeText = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 export function slackBlocks(message: OutMessage): unknown[] {
+  // Rich formatting is a follow-up; plain_text cannot be misparsed.
   return [
     { type: "section", text: { type: "plain_text", text: message.text, emoji: false } },
     ...message.rows.map((row, r) => ({
@@ -231,6 +278,20 @@ export function slackBlocks(message: OutMessage): unknown[] {
 export function slackChannel(api: SlackApi, dmChannel: string): Channel {
   return {
     kind: "slack",
+    async ask(prompt) {
+      if (!prompt.trigger) return undefined;
+      await api("views.open", { trigger_id: prompt.trigger, view: {
+        type: "modal", callback_id: "sb:reply", private_metadata: prompt.metadata,
+        title: { type: "plain_text", text: (prompt.title ?? "Reply to Claude").slice(0, 24) },
+        submit: { type: "plain_text", text: "Send" },
+        close: { type: "plain_text", text: "Cancel" },
+        blocks: [
+          { type: "section", text: { type: "plain_text", text: prompt.text.slice(0, 3000) } },
+          { type: "input", block_id: "sb-reply", label: { type: "plain_text", text: "Reply" }, element: { type: "plain_text_input", action_id: "text", multiline: true, max_length: Math.max(1, Math.min(prompt.maxLength ?? 4000, 3000)), placeholder: { type: "plain_text", text: prompt.placeholder.slice(0, 150) } } },
+        ],
+      } });
+      return undefined;
+    },
     async post(message) {
       const sent = await api<{ channel: string; ts: string }>("chat.postMessage", { channel: dmChannel, text: escapeText(message.text), blocks: slackBlocks(message) });
       return { chat: sent.channel, id: sent.ts };

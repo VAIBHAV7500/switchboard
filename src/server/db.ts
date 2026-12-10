@@ -63,7 +63,7 @@ export interface Store {
   /** Not yet decided, oldest first. */
   pendingApprovals(): Approval[];
   /** Settles a pending approval; false if it was already settled (or unknown). */
-  resolveApproval(id: string, resolution: { outcome?: ApprovalOutcome; decidedVia: DecidedVia; decidedAt: string }): boolean;
+  resolveApproval(id: string, resolution: { outcome?: ApprovalOutcome; decidedVia: DecidedVia; decidedAt: string; decisionDetail?: Approval["decisionDetail"] }): boolean;
   /** Approvals whose request was made in [startIso, endIso). */
   approvalsBetween(startIso: string, endIso: string): Approval[];
   createWebSession(id: string, nowIso: string): void;
@@ -147,6 +147,8 @@ const MIGRATIONS: string[][] = [
     "CREATE TABLE session_groups (session_id TEXT PRIMARY KEY, group_id TEXT)",
     "CREATE INDEX session_groups_group ON session_groups(group_id)",
   ],
+  ["ALTER TABLE approvals ADD COLUMN caps TEXT", "ALTER TABLE approvals ADD COLUMN suggestions TEXT"],
+  ["ALTER TABLE approvals ADD COLUMN decision_detail TEXT"],
 ];
 
 /** The database holds prompts and tool inputs: keep it (and its WAL files, which inherit this) owner-only. */
@@ -232,6 +234,9 @@ interface ApprovalRow {
   decidedVia: DecidedVia | null;
   decidedAt: string | null;
   inputDropped: number;
+  caps: string | null;
+  suggestions: string | null;
+  decisionDetail: string | null;
 }
 
 const toApproval = (r: ApprovalRow): Approval => ({
@@ -246,10 +251,13 @@ const toApproval = (r: ApprovalRow): Approval => ({
   ...(r.decidedVia !== null ? { decidedVia: r.decidedVia } : {}),
   ...(r.decidedAt !== null ? { decidedAt: r.decidedAt } : {}),
   ...(r.inputDropped ? { inputDropped: true } : {}),
+  ...(r.caps !== null ? { caps: JSON.parse(r.caps) as Approval["caps"] } : {}),
+  ...(r.suggestions !== null ? { suggestions: JSON.parse(r.suggestions) as Approval["suggestions"] } : {}),
+  ...(r.decisionDetail !== null ? { decisionDetail: JSON.parse(r.decisionDetail) as Approval["decisionDetail"] } : {}),
 });
 
 const APPROVAL_SELECT = `SELECT id, session_id AS sessionId, tool_name AS toolName, summary, input, created_at AS createdAt, wait_until AS waitUntil,
-  outcome, decided_via AS decidedVia, decided_at AS decidedAt, input_dropped AS inputDropped FROM approvals`;
+  outcome, decided_via AS decidedVia, decided_at AS decidedAt, input_dropped AS inputDropped, caps, suggestions, decision_detail AS decisionDetail FROM approvals`;
 
 interface EventRow {
   id: number;
@@ -361,13 +369,13 @@ export function createStore(db: Database): Store {
     ),
     rates: db.query<RateRow, []>("SELECT * FROM rate_limits ORDER BY window"),
     putApproval: db.query(
-      `INSERT OR IGNORE INTO approvals (id, session_id, tool_name, summary, input, created_at, wait_until, input_dropped)
-       VALUES ($id, $sessionId, $toolName, $summary, $input, $createdAt, $waitUntil, $inputDropped)`,
+      `INSERT OR IGNORE INTO approvals (id, session_id, tool_name, summary, input, created_at, wait_until, input_dropped, caps, suggestions)
+       VALUES ($id, $sessionId, $toolName, $summary, $input, $createdAt, $waitUntil, $inputDropped, $caps, $suggestions)`,
     ),
     getApproval: db.query<ApprovalRow, { id: string }>(`${APPROVAL_SELECT} WHERE id = $id`),
     pendingApprovals: db.query<ApprovalRow, []>(`${APPROVAL_SELECT} WHERE decided_via IS NULL ORDER BY created_at, rowid`),
     resolveApproval: db.query(
-      "UPDATE approvals SET outcome = $outcome, decided_via = $decidedVia, decided_at = $decidedAt WHERE id = $id AND decided_via IS NULL",
+      "UPDATE approvals SET outcome = $outcome, decided_via = $decidedVia, decided_at = $decidedAt, decision_detail = $detail WHERE id = $id AND decided_via IS NULL",
     ),
     approvalsBetween: db.query<ApprovalRow, { start: string; end: string }>(`${APPROVAL_SELECT} WHERE created_at >= $start AND created_at < $end ORDER BY created_at, rowid`),
     deleteOffset: db.query("DELETE FROM ingest_offsets WHERE file = $file"),
@@ -489,13 +497,15 @@ export function createStore(db: Database): Store {
         createdAt: a.createdAt,
         waitUntil: a.waitUntil,
         inputDropped: a.inputDropped ? 1 : 0,
+        caps: a.caps ? JSON.stringify(a.caps) : null,
+        suggestions: a.suggestions ? JSON.stringify(a.suggestions) : null,
       }).changes > 0,
     getApproval: (id) => {
       const row = q.getApproval.get({ id });
       return row ? toApproval(row) : undefined;
     },
     pendingApprovals: () => q.pendingApprovals.all().map(toApproval),
-    resolveApproval: (id, r) => q.resolveApproval.run({ id, outcome: r.outcome ?? null, decidedVia: r.decidedVia, decidedAt: r.decidedAt }).changes > 0,
+    resolveApproval: (id, r) => q.resolveApproval.run({ id, outcome: r.outcome ?? null, decidedVia: r.decidedVia, decidedAt: r.decidedAt, detail: r.decisionDetail ? JSON.stringify(r.decisionDetail) : null }).changes > 0,
     approvalsBetween: (start, end) => q.approvalsBetween.all({ start, end }).map(toApproval),
     deleteOffset: (file) => {
       q.deleteOffset.run({ file });

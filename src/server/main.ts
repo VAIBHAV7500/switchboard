@@ -28,6 +28,13 @@ import { createFolderPicker } from "./folder-picker";
 import { createAfkRelay, type AfkRelay } from "./integrations/afk";
 import { createStatusNotifier, type StatusNotifier } from "./integrations/notify";
 import { createIntegrations } from "./integrations/manager";
+import { createCommands } from "./integrations/commands";
+import { routeIntegrationPress, routeIntegrationText } from "./integrations/wire";
+import { createReplies, createReplyRegistry } from "./integrations/reply";
+import { buildMessage } from "./integrations/channel";
+import { typeMessage, readScreen } from "./session-input";
+import type { Press } from "./integrations/channel";
+import type { ChannelKind } from "../core/types";
 import { backfillRepos, ingestOnce, settleBackground, type IngestResult } from "./ingest";
 import { launchConfig, launchSession } from "./launcher";
 import { pruneCounters, realProbe, sweep } from "./liveness";
@@ -136,6 +143,7 @@ export function ingestAndPublish(store: Store, spoolDir: string, enrich: Enriche
 }
 
 export async function runServer(env: Env = process.env): Promise<RunningServer> {
+  const sessionMessages = createReplyRegistry();
   const paths = appPaths(env);
   mkdirSync(paths.spoolDir, { recursive: true, mode: 0o700 });
   mkdirSync(paths.approvalsDir, { recursive: true, mode: 0o700 });
@@ -153,12 +161,31 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
   // Presses arrive only after integrations.start(), below, once the relay exists.
   let relay: AfkRelay | undefined;
   let afkStatus: StatusNotifier | undefined;
+  let commands: ReturnType<typeof createCommands> | undefined;
+  let replies: ReturnType<typeof createReplies> | undefined;
   // Another Bot API / Web API server: a self-hosted Telegram Bot API, or the fakes the AFK end-to-end test runs.
   const telegramApiBase = env.SWITCHBOARD_TELEGRAM_API;
   const slackApiBase = env.SWITCHBOARD_SLACK_API;
+  const runTmux = tmuxRunner(env);
   const integrations = createIntegrations({
     path: paths.integrations,
-    onPress: (kind, press) => void relay?.handlePress(kind, press),
+    onPress: (kind, press) => {
+      if (commands && relay) routeIntegrationPress(kind, press, commands, relay);
+      else press.done("Switchboard is starting; try again.");
+    },
+    onText: (kind, text, context) => routeIntegrationText(kind, text, context, {
+      lookup: sessionMessages.lookup,
+      command: (app, value) => { void commands?.handleText(app, value); },
+      reply: (app, target, value) => {
+        if (target.type === "approval") void relay?.handleText(app, target, value);
+        else if (target.type === "session") void replies?.send(app, target, value);
+      },
+      notice: (app, message) => { void integrations.channel(app)?.post(buildMessage([message])).catch(() => {}); },
+    }),
+    onReplySubmit: (kind, target, text) => {
+      if (target.type === "approval") void relay?.handleText(kind, target, text);
+      else if (target.type === "session") void replies?.send(kind, target, text);
+    },
     ...(telegramApiBase ? { telegramApiBase } : {}),
     ...(slackApiBase ? { slackApiBase } : {}),
     log: (message) => console.log(message),
@@ -192,6 +219,17 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
     lastSettings = key;
     publishSettings(server, view);
   };
+  const applySettings = (patch: unknown) => {
+    const next = updateSettings(paths.config, patch, env, integrations.connected());
+    if (typeof next === "string") return next;
+    // Applies at once: the notifier reads `enabled` on every call; AFK mode sends what is already waiting.
+    config.notifyOn = next.notifyOn;
+    notifierOpts.enabled = next.macNotifications && !next.macNotificationsForcedOff;
+    void relay?.sync();
+    void afkStatus?.sync();
+    announceSettings();
+    return settingsView();
+  };
   const updater = createUpdater({ runFile: paths.updateRun });
   const notifierOpts = { enabled: config.macNotifications };
   const server = createServer({
@@ -207,22 +245,12 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
     ...(process.platform === "darwin" ? { pickFolder: createFolderPicker({ home: launch.home }) } : {}),
     approvalsDir: paths.approvalsDir,
     uploadsDir: paths.uploads,
-    terminal: { run: tmuxRunner(env), open: openTerminal, env: terminalEnv(env) },
+    terminal: { run: runTmux, open: openTerminal, env: terminalEnv(env) },
     terminals,
     log: (message) => console.log(message),
     settings: {
       read: settingsView,
-      update: (patch) => {
-        const next = updateSettings(paths.config, patch, env, integrations.connected());
-        if (typeof next === "string") return next;
-        // Applies at once: the notifier reads `enabled` on every call; AFK mode sends what is already waiting.
-        config.notifyOn = next.notifyOn;
-        notifierOpts.enabled = next.macNotifications && !next.macNotificationsForcedOff;
-        void relay?.sync();
-        void afkStatus?.sync();
-        announceSettings();
-        return settingsView();
-      },
+      update: applySettings,
     },
     integrations: {
       status: () => integrations.status(),
@@ -252,12 +280,37 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
     store,
     approvalsDir: paths.approvalsDir,
     afk: afkState,
+    textGate: (kind) => replies!.gate(kind),
+    rememberText: (kind, ref, target) => sessionMessages.remember(kind, ref, target),
     channel: (kind) => integrations.channel(kind),
     publish: (approval) => publishApprovals(server, [approval]),
     log: (message) => console.log(message),
   });
+  replies = createReplies({
+    store, afk: afkState, afkReplies: () => runtimeSettings().afkReplies,
+    sharedSlack: () => !!integrations.status().find((status) => status.kind === "slack")?.warning,
+    channel: (kind) => integrations.channel(kind),
+    type: (id, text) => typeMessage({ store, terminal: { run: runTmux, uid: process.getuid?.() } }, id, text),
+    log: (message) => console.log(message),
+  });
+  commands = createCommands({
+    store,
+    channel: (kind) => integrations.channel(kind),
+    afk: afkState,
+    afkReplies: () => runtimeSettings().afkReplies,
+    textGate: (kind) => replies!.gate(kind),
+    remember: sessionMessages.remember,
+    lookup: sessionMessages.lookup,
+    sendReply: (kind, target, text) => replies!.send(kind, target, text),
+    setAfk: (on, kind) => {
+      const result = applySettings(on ? { afk: true, afkChannel: kind } : { afk: false });
+      return typeof result === "string" ? result : undefined;
+    },
+    screen: (session) => readScreen({ terminal: { run: runTmux, uid: process.getuid?.() } }, session),
+    log: (message) => console.log(message),
+  });
   const afk = relay;
-  const statusMessages = createStatusNotifier({ store, afk: afkState, channel: (kind) => integrations.channel(kind), log: (message) => console.log(message) });
+  const statusMessages = createStatusNotifier({ store, afk: afkState, textGate: (kind) => replies!.gate(kind), remember: sessionMessages.remember, channel: (kind) => integrations.channel(kind), log: (message) => console.log(message) });
   afkStatus = statusMessages;
   integrations.start();
   const notifier = createMacNotifier(notifierOpts);

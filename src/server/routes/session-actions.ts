@@ -3,6 +3,7 @@ import { SESSION_NAME_MAX, sessionName } from "../../core/story";
 import type { SessionState } from "../../core/types";
 import { attachmentName, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, saveAttachment, savedAttachment } from "../attachments";
 import type { Store } from "../db";
+import { resolveSessionTarget, typeMessage, typingProblem } from "../session-input";
 import { applyTranscript } from "../ingest";
 import { ended } from "../liveness";
 import { captureCommand, captureStyledCommand, suggestionFromScreen, draftFromScreen, checkSocket, cleanInput, cycleModeCommand, isPaneId, killSessionCommand, MAX_INPUT_CHARS, modeFromScreen, ownedSessions, promptInputCommands, type InputAttachment } from "../tmux";
@@ -65,17 +66,8 @@ export async function inputRoute(req: Request, ctx: Ctx, id: string): Promise<Re
   const text = cleaned.trim() ? cleaned : "";
   if (!text && !attachments.length) return json({ error: "text is empty" }, 400);
   if (text.length > MAX_INPUT_CHARS) return json({ error: `text is longer than ${MAX_INPUT_CHARS} characters` }, 413);
-  const target = sessionTarget(ctx.deps.store, id);
-  if (target instanceof Response) return target;
-  if (!isPaneId(target.pane)) return json({ error: "invalid tmux pane" }, 400);
-  const sock = checkSocket(target.sock, t.uid);
-  if (!sock.ok) return json({ error: `tmux socket rejected (${sock.reason})` }, 409);
-  const guard = typingGuard(ctx, id, target);
-  if (guard) return guard;
-  for (const command of promptInputCommands(target.sock, target.pane, text, attachments)) {
-    const r = t.run(command.args, command.input);
-    if (r.code !== 0) return json({ error: `could not type into the session (${r.stderr.trim() || `tmux exit ${r.code}`})` }, 502);
-  }
+  const result = typeMessage({ store: ctx.deps.store, terminal: t }, id, text, attachments);
+  if (!result.ok) return json({ error: result.error }, result.status);
   const extra = attachments.length ? ` with ${attachments.length} attachment(s)` : "";
   ctx.deps.log?.(`sb: sent a message to ${id} from the dashboard${extra}`);
   return json({ sent: true });
@@ -210,27 +202,15 @@ export async function setModeRoute(req: Request, ctx: Ctx, id: string): Promise<
   }
 }
 
-const DIALOG_RE = /Do you want to proceed\?|trust this folder|❯\s*\d+\.\s|Esc to cancel/i;
-
 function typingGuard(ctx: Ctx, id: string, target: TermTarget): Response | undefined {
-  if (ctx.deps.store.getSession(id)?.status === "needs_approval") return json({ error: "the session is showing an approval prompt; answer it first" }, 409);
-  const run = ctx.deps.terminal!.run;
-  const mode = run(["-S", target.sock, "display-message", "-p", "-t", target.pane, "#{pane_in_mode}"]);
-  if (mode.code !== 0) return json({ error: "tmux could not inspect the pane" }, 502);
-  if (mode.stdout.trim() !== "0") return json({ error: "the pane is in copy mode: leave it (q) and send again" }, 409);
-  const screen = run(captureCommand(target.sock, target.pane));
-  if (screen.code !== 0) return json({ error: "tmux could not read the pane" }, 502);
-  if (DIALOG_RE.test(screen.stdout.split("\n").filter((line) => line.trim()).slice(-20).join("\n"))) return json({ error: "the session is showing a prompt; answer it first" }, 409);
+  const problem = typingProblem({ store: ctx.deps.store, terminal: ctx.deps.terminal! }, id, target);
+  return problem ? json({ error: problem.error }, problem.status) : undefined;
 }
 
 export function sessionTarget(store: Store, id: string): TermTarget | Response {
-  const s = store.getSession(id);
-  if (!s) return notFound();
-  if (s.status === "ended") return json({ error: "the session has ended" }, 409);
-  if (!s.tmuxPane || !s.tmuxSocket) return json({ error: "the session is not running in tmux" }, 409);
-  return { sock: s.tmuxSocket, pane: s.tmuxPane, label: id };
+  const result = resolveSessionTarget(store.getSession(id), id);
+  return result.ok ? result.target : json({ error: result.error }, result.status);
 }
-
 
 /** Reads Claude's suggested next message when the session is waiting. */
 export function suggestionRoute(ctx: Ctx, id: string): Response {

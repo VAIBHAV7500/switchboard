@@ -1,9 +1,10 @@
 /**
  * Telegram for AFK mode: the Bot API over HTTPS, with button presses fetched by long polling (getUpdates), so
- * nothing outside this computer ever connects to it. Messages are plain text with inline keyboards.
+ * nothing outside this computer ever connects to it. Messages are plain text plus server-computed entities (never parse_mode),
+ * with inline keyboards.
  */
 import { isRecord } from "../../core/json";
-import { errorText, sleep, type Button, type Channel } from "./channel";
+import { errorText, sleep, type Button, type Channel, type OutMessage } from "./channel";
 
 export const TELEGRAM_API = "https://api.telegram.org";
 /** Seconds Telegram holds a getUpdates request open when there is nothing to deliver. */
@@ -46,6 +47,7 @@ export function telegramApi(token: string, deps: HttpDeps = {}): TelegramApi {
 export type TelegramEvent =
   /** `/start <code>`, sent by the pairing link. */
   | { kind: "start"; code: string; chatId: number; userId: number; isPrivate: boolean }
+  | { kind: "text"; text: string; chatId: number; userId: number; isPrivate: boolean; replyTo?: number; sentAt?: number }
   | { kind: "press"; queryId: string; data: string; chatId: number; userId: number; messageId: number };
 
 const START_RE = /^\/start(?:@\w+)?\s+([A-Za-z0-9_-]{1,64})$/;
@@ -58,7 +60,10 @@ export function parseUpdate(update: unknown): TelegramEvent | undefined {
     const code = message.text.trim().match(START_RE)?.[1];
     const { id: userId } = message.from;
     const { id: chatId, type } = message.chat;
-    return code && num(userId) && num(chatId) ? { kind: "start", code, chatId, userId, isPrivate: type === "private" } : undefined;
+    if (!num(userId) || !num(chatId)) return undefined;
+    if (code) return { kind: "start", code, chatId, userId, isPrivate: type === "private" };
+    const replyTo = isRecord(message.reply_to_message) && num(message.reply_to_message.message_id) ? message.reply_to_message.message_id : undefined;
+    return type === "private" ? { kind: "text", text: message.text, chatId, userId, isPrivate: true, ...(num(message.date) ? { sentAt: message.date * 1000 } : {}), ...(replyTo !== undefined ? { replyTo } : {}) } : undefined;
   }
   if (isRecord(query) && typeof query.id === "string" && typeof query.data === "string" && isRecord(query.from) && isRecord(query.message) && isRecord(query.message.chat)) {
     const { id: userId } = query.from;
@@ -111,18 +116,27 @@ export function startPolling(api: TelegramApi, onEvent: (event: TelegramEvent) =
 }
 
 const keyboard = (rows: Button[][]) => ({ inline_keyboard: rows.map((row) => row.map((b) => ({ text: b.label, callback_data: b.data }))) });
+const entities = (message: OutMessage) => message.marks?.map((mark) => ({
+  type: mark.kind === "code" && message.text.slice(mark.offset, mark.offset + mark.length).includes("\n") ? "pre" : mark.kind,
+  offset: mark.offset,
+  length: mark.length,
+}));
 
 /** Posts to and edits messages in the paired private chat. */
 export function telegramChannel(api: TelegramApi, chatId: number): Channel {
   return {
     kind: "telegram",
+    async ask(prompt) {
+      const sent = await api<{ message_id: number }>("sendMessage", { chat_id: chatId, text: prompt.text, reply_markup: { force_reply: true, input_field_placeholder: prompt.placeholder.slice(0, 64) } });
+      return { chat: String(chatId), id: String(sent.message_id) };
+    },
     async post(message) {
-      const sent = await api<{ message_id: number }>("sendMessage", { chat_id: chatId, text: message.text, ...(message.rows.length ? { reply_markup: keyboard(message.rows) } : {}) });
+      const sent = await api<{ message_id: number }>("sendMessage", { chat_id: chatId, text: message.text, ...(message.marks?.length ? { entities: entities(message) } : {}), ...(message.silent ? { disable_notification: true } : {}), ...(message.rows.length ? { reply_markup: keyboard(message.rows) } : {}) });
       return { chat: String(chatId), id: String(sent.message_id) };
     },
     async edit(ref, message) {
       try {
-        await api("editMessageText", { chat_id: Number(ref.chat), message_id: Number(ref.id), text: message.text, reply_markup: keyboard(message.rows) });
+        await api("editMessageText", { chat_id: Number(ref.chat), message_id: Number(ref.id), text: message.text, ...(message.marks?.length ? { entities: entities(message) } : {}), reply_markup: keyboard(message.rows) });
       } catch (e) {
         // Editing a message into what it already says is an error to Telegram, and harmless.
         if (!/message is not modified/i.test(errorText(e))) throw e;
