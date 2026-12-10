@@ -21,6 +21,7 @@ describe("compactStatus", () => {
       cwd: "~/Documents/projects/switchboard/spike/sandbox/e",
       version: "2.1.326",
       model: { id: "claude-haiku-5-5", display_name: "Haiku 5.5" },
+      effort: { level: "medium" },
       cost: { total_cost_usd: 0.0021628999999999997, total_duration_ms: 16045, total_api_duration_ms: 5906 },
       context_window: { total_input_tokens: 65055, total_output_tokens: 81, context_window_size: 1000000, used_percentage: 7 },
     });
@@ -31,6 +32,12 @@ describe("compactStatus", () => {
     expect(compactStatus(null)).toEqual({});
     expect(compactStatus({ session_id: "s", cost: { total_cost_usd: "1.0" }, context_window: { used_percentage: null } })).toEqual({ session_id: "s" });
     expect(compactStatus({ session_id: "s", context_window: { used_percentage: 140 } })).toEqual({ session_id: "s" });
+  });
+
+  test("keeps a bounded effort level and drops invalid values", () => {
+    expect(compactStatus({ effort: { level: "high" } })).toEqual({ effort: { level: "high" } });
+    expect(compactStatus({ effort: { level: 3 } })).toEqual({});
+    expect(compactStatus({ effort: { level: "x".repeat(25) } })).toEqual({ effort: { level: "x".repeat(20) } });
   });
 
   test("rate limits are kept per window when present", () => {

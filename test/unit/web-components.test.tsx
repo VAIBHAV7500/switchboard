@@ -13,11 +13,20 @@ import { SessionView } from "../../web/components/session/SessionView";
 import { ActivitySection, nowHasMore } from "../../web/components/session/ActivitySection";
 import { SwitchboardMark } from "../../web/components/SwitchboardMark";
 import { ThemeToggle } from "../../web/components/ThemeToggle";
+import { pickNote } from "../../web/components/SettingSelect";
 import { buttonVariants } from "../../web/components/ui/button";
 import { at, REPO, session } from "../helpers";
 
 const NOW = Date.parse(at(59));
 const noop = () => {};
+
+test("setting picks report only pending results", () => {
+  expect(pickNote({ pending: true }, "model")).toBe("Sent /model. It shows here once Claude reports it.");
+  expect(pickNote({ pending: true }, "effort")).toBe("Sent /effort. It shows here once Claude reports it.");
+  for (const result of [undefined, null, false, {}, { pending: false }, { pending: "true" }]) {
+    expect(pickNote(result, "model")).toBeUndefined();
+  }
+});
 
 test("Now offers more only for a different reply in an eligible status", () => {
   for (const [status, line, reply, expected] of [
@@ -329,6 +338,27 @@ describe("SessionModal (a card's click)", () => {
     expect(noTmux).toContain(">plan mode</span>");
   });
 
+  test("live sessions expose model and effort controls with the latest values", () => {
+    const live = render(session({ status: "working", tmuxPane: "%3", model: "old", usage: { costUsd: 0, sampleTs: at(1), model: "Claude Sonnet 4", effort: "high" } }));
+    expect(live).toContain('data-model-select="true"');
+    expect(live).toContain('data-effort-select="true"');
+    expect(live).toContain('title="Model (/model in the terminal)"');
+    expect(live).toContain('title="Effort (/effort in the terminal)"');
+    expect(live).toContain('<option value="sonnet" selected="">Claude Sonnet 4</option>');
+    expect(live).toContain('<option value="high" selected="">high effort</option>');
+    const ended = render(session({ status: "ended", model: "Claude Opus", usage: { costUsd: 0, sampleTs: at(1), effort: "max" } }), "details");
+    expect(ended).not.toContain("data-model-select");
+    expect(ended).toContain("lucide-cpu");
+    expect(ended).toContain("Claude Opus · max effort");
+    expect(ended).toContain(">Effort</dt>");
+    expect(ended).not.toContain(">Terminal</dt>");
+    const unknown = render(session({ status: "working", tmuxPane: "%3", model: "custom-model", usage: { costUsd: 0, sampleTs: at(1), effort: "mystery" } }));
+    expect(unknown).toContain('<option value="" disabled="" selected="">custom-model</option>');
+    expect(unknown).toContain('<option value="" disabled="" selected="">Effort</option>');
+    const approval = render(session({ status: "needs_approval", tmuxPane: "%3" }));
+    expect(approval.slice(0, approval.indexOf('role="tablist"')).match(/Answer the prompt first\./g)).toHaveLength(2);
+  });
+
   test("the modal header has a labeled Close session (to Done) before Open page, for live sessions only", () => {
     const html = render(session({ status: "working" }));
     expect(html).toMatch(/data-close-session[^>]*>.*Close session<\/button>.*data-open-page/s);
@@ -606,7 +636,7 @@ describe("SessionModal", () => {
     expect(html).toContain("Waiting for your approval");
     expect(html).toContain("Done:");
     expect(html).toContain("Asked permission for Bash");
-    expect(html).toContain("tmux pane %3");
+    expect(html).not.toContain("tmux pane %3");
   });
 });
 

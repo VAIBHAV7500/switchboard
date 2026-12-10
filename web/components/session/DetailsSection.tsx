@@ -62,14 +62,14 @@ export function DetailsSection({ session: s, now }: { session: SessionState; now
         <Row term="Branch">
           <Value>{s.gitBranch ?? "—"}</Value>
         </Row>
-        <Row term="Terminal">
-          <Value>{s.tmuxPane ? `tmux pane ${s.tmuxPane}` : "not in tmux"}</Value>
-        </Row>
         <Row term="Process">
           <Value>{s.pid !== undefined ? String(s.pid) : "—"}</Value>
         </Row>
         <Row term="Model">
-          <Value>{s.model ?? s.usage?.model ?? "—"}</Value>
+          <Value>{s.usage?.model ?? s.model ?? "—"}</Value>
+        </Row>
+        <Row term="Effort">
+          <Value>{s.usage?.effort ?? "—"}</Value>
         </Row>
         <Row term="Permissions">
           <Value>{mode?.label ?? s.permissionMode ?? "default"}</Value>

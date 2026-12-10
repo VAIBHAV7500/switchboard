@@ -43,6 +43,26 @@ describe("migrations", () => {
     expect(createStore(db).getApproval("0123456789abcdef")).toMatchObject({ sessionId: "a", input: {} });
   });
 
+  test("a fresh database has the effort column", () => {
+    const { db } = fresh();
+    expect(db.query<{ name: string }, []>("PRAGMA table_info(session_usage)").all().some((column) => column.name === "effort")).toBe(true);
+  });
+
+  test("a higher-version database gains effort without losing usage", () => {
+    const { db } = fresh();
+    db.exec("ALTER TABLE session_usage DROP COLUMN effort");
+    db.exec("PRAGMA user_version = 99");
+    db.exec("INSERT INTO session_usage (session_id, cost_usd, sample_ts) VALUES ('kept', 1, '2026-01-01')");
+    expect(migrate(db)).toBe(99);
+    const store = createStore(db);
+    expect(store.getUsage("kept")).toEqual({ costUsd: 1, sampleTs: "2026-01-01" });
+    const usage = { costUsd: 2, sampleTs: "2026-01-02", effort: "high" };
+    store.putUsage("kept", usage);
+    expect(store.getUsage("kept")).toEqual(usage);
+    expect(migrate(db)).toBe(99);
+    expect(store.getUsage("kept")).toEqual(usage);
+  });
+
   test("a version 3 database upgrades to 4 and keeps its sessions", () => {
     const db = openDb(join(tmp(), "switchboard.db"));
     // Recreate a version 3 database: everything except the v4 table, with one session in it.
@@ -51,6 +71,7 @@ describe("migrations", () => {
     db.exec("DROP TABLE web_sessions");
     db.exec("DROP TABLE approvals");
     dropGroupTables(db);
+    db.exec("ALTER TABLE session_usage DROP COLUMN effort");
     db.exec("PRAGMA user_version = 3");
     db.query("INSERT INTO sessions (session_id, status, updated_at, data) VALUES ('kept', 'idle', $ts, $data)").run({ ts: at(0), data: JSON.stringify(session({ sessionId: "kept" })) });
     expect(migrate(db)).toBe(11);
@@ -87,6 +108,7 @@ describe("artifacts table (removed with /sb:share)", () => {
     db.exec("CREATE TABLE artifacts (id TEXT PRIMARY KEY, session_id TEXT NOT NULL)");
     db.exec("INSERT INTO artifacts VALUES ('00000001', 'a')");
     dropGroupTables(db);
+    db.exec("ALTER TABLE session_usage DROP COLUMN effort");
     db.exec("PRAGMA user_version = 7");
     db.query("INSERT INTO sessions (session_id, status, updated_at, data) VALUES ('kept', 'idle', $ts, $data)").run({ ts: at(0), data: JSON.stringify(session({ sessionId: "kept" })) });
     expect(migrate(db)).toBe(11);
