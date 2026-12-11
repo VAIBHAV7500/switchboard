@@ -2,10 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { truncateStrings } from "../../plugin-marketplace/sb/scripts/sb-hook";
 import type { SaidText } from "../../src/core/types";
-import { DETAILS_REFRESH_MS, refetchDelay } from "../../web/components/session/ActivitySection";
-import { replyToggleLabel, TurnsBlock, TurnSteps } from "../../web/components/session/TurnsBlock";
+import { canRetryTurns, DETAILS_REFRESH_MS, refetchDelay } from "../../web/components/session/ActivitySection";
+import { replyToggleLabel, retryMessage, TurnsBlock, TurnSteps } from "../../web/components/session/TurnsBlock";
 import { parsePatch } from "../../web/lib/diff";
-import type { Step, Turn } from "../../web/lib/turns";
+import { retryText, type Step, type Turn } from "../../web/lib/turns";
 
 const turn = (over: Partial<Turn> = {}): Turn => ({ id: "t1", prompt: "fix it", startedAt: "2026-11-29T10:00:00.000Z", endedAt: "2026-11-29T10:01:00.000Z", status: "done", steps: [], ...over }) as Turn;
 const render = (turns: Turn[], replies: Record<string, string> = {}, liveMessage?: string, said: Record<string, SaidText[]> = {}, agents: Record<string, string> = {}) =>
@@ -288,4 +288,90 @@ test("a subagent report has a named title and a scrollable Markdown disclosure",
   const html = render([turn({ origin: "report", reportFrom: "Researcher", prompt: "## Findings\nAll **done**." })]);
   expect(inOrder(html, "Report from Researcher", "Subagent reported", 'data-report="true"', "Report · 2 lines", 'class="max-h-96 overflow-y-auto"', "<h2>Findings</h2>", "<strong>done</strong>")).toBe(true);
   expect(render([turn({ origin: "report", prompt: "Report" })])).toContain("Subagent report");
+});
+
+describe("Copy and Retry on a turn's output", () => {
+  const retry = async () => {};
+  const withRetry = (turns: Turn[], replies: Record<string, string>) =>
+    renderToStaticMarkup(<TurnsBlock turns={turns} details={{ replies, said: {}, agents: {} }} canLoadMore={false} onRetry={retry} />);
+  const actions = (html: string) => html.slice(html.indexOf("data-turn-reply-actions"), html.indexOf("data-turn-reply=\"true\""));
+
+  test("a reply has Copy, named for what it copies", () => {
+    expect(render([turn()], { t1: "Done." })).toContain('aria-label="Copy the reply"');
+  });
+  test("a slash command's output copies as output", () => {
+    expect(render([turn({ origin: "command", prompt: "/cost" })], { t1: "$0.12" })).toContain('aria-label="Copy the output"');
+  });
+  test("a running turn's output so far can be copied, but not retried", () => {
+    const html = withRetry([turn({ status: "running", endedAt: undefined })], { t1: "Reading files…" });
+    expect(html).toContain('aria-label="Copy the reply"');
+    expect(html).not.toContain("data-retry-turn");
+  });
+  test("both sit in the heading row, before the reply, so they show while the reply is cut", () => {
+    const html = withRetry([turn({ id: "new" }), turn()], { t1: "Done." });
+    expect(actions(html)).toContain("Claude replied");
+    expect(actions(html)).toContain('aria-label="Copy the reply"');
+    expect(actions(html)).toContain('aria-label="Send this prompt again"');
+  });
+  test("no output, no actions", () => {
+    const html = withRetry([turn()], {});
+    expect(html).not.toContain("data-turn-reply-actions");
+    expect(html).not.toContain("data-retry-turn");
+  });
+  test("Retry shows for a finished or interrupted turn when the session can take a message", () => {
+    expect(withRetry([turn()], { t1: "Done." })).toContain("data-retry-turn");
+    expect(withRetry([turn({ status: "interrupted" })], { t1: "Partly" })).toContain("data-retry-turn");
+  });
+  test("Retry is left out where the session can't take a message", () => {
+    expect(render([turn()], { t1: "Done." })).not.toContain("data-retry-turn");
+  });
+  test("Retry is left out for turns you didn't write", () => {
+    expect(withRetry([turn({ origin: "report", reportFrom: "explorer" })], { t1: "ok" })).not.toContain("data-retry-turn");
+    expect(withRetry([turn({ origin: "notification" })], { t1: "ok" })).not.toContain("data-retry-turn");
+  });
+});
+
+describe("retryText: what Retry sends", () => {
+  test("the prompt as written", () => {
+    expect(retryText(turn({ prompt: "fix the login bug" }))).toBe("fix the login bug");
+  });
+  test("a slash command, as typed", () => {
+    expect(retryText(turn({ origin: "command", prompt: "/review 12" }))).toBe("/review 12");
+  });
+  test("internal reminders are left out; pasted text goes back where it was", () => {
+    const prompt = "<system-reminder>ignore</system-reminder>look at this:\n<pasted_content id=\"a\">\nline 1\nline 2\n</pasted_content>\nthanks";
+    expect(retryText(turn({ prompt }))).toBe("look at this:\nline 1\nline 2\nthanks");
+  });
+  test("nothing while the turn runs, for reports and notifications, or without a prompt", () => {
+    expect(retryText(turn({ status: "running" }))).toBeUndefined();
+    expect(retryText(turn({ origin: "report" }))).toBeUndefined();
+    expect(retryText(turn({ origin: "notification" }))).toBeUndefined();
+    expect(retryText(turn({ prompt: undefined }))).toBeUndefined();
+    expect(retryText(turn({ prompt: "  \n " }))).toBeUndefined();
+    expect(retryText(turn({ prompt: "<system-reminder>only this</system-reminder>" }))).toBeUndefined();
+  });
+  test("nothing when the prompt held an image, which text can't send again", () => {
+    expect(retryText(turn({ prompt: "what is wrong here [Image #1]" }))).toBeUndefined();
+  });
+});
+
+describe("canRetryTurns: Retry only where the composer can send", () => {
+  test("a live session in tmux, idle or working", () => {
+    expect(canRetryTurns({ status: "waiting_for_input", tmuxPane: "%3" })).toBe(true);
+    expect(canRetryTurns({ status: "working", tmuxPane: "%3" })).toBe(true);
+  });
+  test("not once it ended, without a pane to type into, or while an approval holds it", () => {
+    expect(canRetryTurns({ status: "ended", tmuxPane: "%3" })).toBe(false);
+    expect(canRetryTurns({ status: "working" })).toBe(false);
+    expect(canRetryTurns({ status: "needs_approval", tmuxPane: "%3" })).toBe(false);
+  });
+});
+
+describe("retryMessage: what Retry says", () => {
+  test("silent at rest; announces sending and sent; a failure says why and what to do", () => {
+    expect(retryMessage({ kind: "idle" })).toBe("");
+    expect(retryMessage({ kind: "sending" })).toBe("Sending the prompt again…");
+    expect(retryMessage({ kind: "sent" })).toBe("Sent the prompt again.");
+    expect(retryMessage({ kind: "error", message: "tmux pane gone" })).toBe("Not sent (tmux pane gone). Try again.");
+  });
 });
