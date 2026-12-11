@@ -2,6 +2,13 @@
 
 One place to see every coding-agent session on this machine (Claude Code today): what each is doing, which one needs you, and when one has ended. You can answer its permission prompts, open its terminal in the browser, and see what it costs. It works for sessions in tmux and in plain terminals. It is local-only, and it does nothing to your sessions when it isn't running.
 
+![The Switchboard Kanban board in dark mode: five columns (Working, Needs approval, Your turn, Idle, Done) and one swimlane per repository. Each session card shows its status and wait time, task, branch, subagents, cost and context ring; cards that need you have an amber border.](docs/images/kanban-board.png)
+
+<sub>Illustration of the board; the sessions are made up.</sub>
+
+### Watch the launch video (1:37)
+[![SwitchBoard launch video: Stop checking tabs. Start shipping.](docs/media/switchboard-launch-poster.jpg)](docs/media/switchboard-launch.mp4)
+
 ## Requirements
 - macOS (built and tested on macOS only; off macOS, `sb open --print` prints the sign-in URL)
 - [Bun](https://bun.sh) ≥ 1.4
