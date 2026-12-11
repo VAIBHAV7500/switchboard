@@ -885,3 +885,93 @@ describe("typing safety", () => {
     expect((await first).status).toBe(200);
   });
 });
+
+describe("POST session model and effort", () => {
+  const post = (id: string, setting: "model" | "effort", body: unknown) =>
+    fetch(`${base()}/api/sessions/${encodeURIComponent(id)}/${setting}`, { method: "POST", headers: headers({ "Content-Type": "application/json" }), body: JSON.stringify(body) });
+  let calls: string[][];
+  let command: string;
+  let confirm: boolean;
+  let draft: boolean;
+  let fail: boolean;
+  let sent: (() => void) | undefined;
+  const run: TmuxRun = (args, input) => {
+    if (args.includes("display-message")) return { code: 0, stdout: "0", stderr: "" };
+    if (args.includes("capture-pane")) return { code: 0, stdout: draft && args.includes("-e") ? `${"─".repeat(20)}\n❯ draft\n${"─".repeat(20)}` : "", stderr: "" };
+    calls.push(input === undefined ? args : [...args, input]);
+    if (input !== undefined) command = input;
+    if (fail && args.includes("paste-buffer")) return { code: 1, stdout: "", stderr: "no buffer" };
+    if (args.includes("Enter")) {
+      if (confirm) {
+        const [, setting, value] = command.match(/^\/(model|effort) (.+)$/) ?? [];
+        store.putUsage("live", { costUsd: 1, sampleTs: new Date().toISOString(), ...store.getSession("live")?.usage, [setting!]: value });
+      }
+      sent?.();
+    }
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  beforeEach(() => {
+    calls = []; command = ""; confirm = true; draft = false; fail = false; sent = undefined;
+    server.stop(true);
+    start({ terminal: { run, open: fakeOpen, env: {} }, settingWaitMs: 50, modeRedrawMs: 0 });
+  });
+
+  test.each([["model", "sonnet"], ["effort", "high"]] as const)("sends and confirms %s", async (setting, value) => {
+    const res = await post("live", setting, { [setting]: value });
+    expect(res.status).toBe(200);
+    expect((await res.json() as { session: { usage: Record<string, string> } }).session.usage[setting]).toBe(value);
+    expect(store.getSession("live")?.usage?.[setting]).toBe(value);
+    expect(calls.map((c) => c[2])).toEqual(["load-buffer", "paste-buffer", "send-keys"]);
+    expect(calls[0]?.at(-1)).toBe(`/${setting} ${value}`);
+    expect(calls[2]?.slice(-3)).toEqual(["-t", "%3", "Enter"]);
+  });
+
+  test.each([["model", "opus"], ["effort", "low"]] as const)("returns pending and skips an already current %s", async (setting, value) => {
+    confirm = false;
+    const res = await post("live", setting, { [setting]: value });
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ pending: true });
+    calls = [];
+    store.putUsage("live", { costUsd: 0, sampleTs: new Date().toISOString(), [setting]: setting === "model" ? "Claude Opus 4.6" : value });
+    expect((await post("live", setting, { [setting]: value })).status).toBe(200);
+    expect(calls).toEqual([]);
+  });
+
+  test.each(["model", "effort"] as const)("rejects invalid %s and unreachable sessions", async (setting) => {
+    for (const body of [{}, { [setting]: 5 }, { [setting]: "invalid" }]) expect((await post("live", setting, body)).status).toBe(400);
+    const body = { [setting]: setting === "model" ? "sonnet" : "high" };
+    for (const [id, status] of [["nope", 404], [SESSION_ID, 409], ["plain", 409], ["badpane", 400], ["nosock", 409]] as const) expect((await post(id, setting, body)).status).toBe(status);
+    expect(calls).toEqual([]);
+    expect((await fetch(`${base()}/api/sessions/live/${setting}`, { method: "POST", headers: { Origin: base(), "Content-Type": "application/json" }, body: JSON.stringify(body) })).status).toBe(401);
+    server.stop(true); start({ terminal: undefined });
+    expect((await post("live", setting, body)).status).toBe(501);
+  });
+
+  test.each(["model", "effort"] as const)("blocks approval and draft, and releases the lock after tmux failure for %s", async (setting) => {
+    const body = { [setting]: setting === "model" ? "sonnet" : "high" };
+    store.putSession(session({ sessionId: "live", status: "needs_approval", tmuxSocket: sockPath, tmuxPane: "%3" }));
+    expect((await post("live", setting, body)).status).toBe(409);
+    store.putSession(session({ sessionId: "live", status: "working", tmuxSocket: sockPath, tmuxPane: "%3" }));
+    draft = true;
+    expect((await post("live", setting, body)).status).toBe(409);
+    expect(calls).toEqual([]);
+    draft = false; fail = true;
+    expect((await post("live", setting, body)).status).toBe(502);
+    expect(calls.some((c) => c.includes("Enter"))).toBe(false);
+    fail = false;
+    expect((await post("live", setting, body)).status).toBe(200);
+  });
+
+  test("serializes settings with each other and mode, and releases the lock after success", async () => {
+    confirm = false;
+    const started = new Promise<void>((resolve) => { sent = resolve; });
+    const first = post("live", "model", { model: "sonnet" });
+    await started;
+    expect((await post("live", "effort", { effort: "high" })).status).toBe(409);
+    const mode = await fetch(`${base()}/api/sessions/live/mode`, { method: "POST", headers: headers({ "Content-Type": "application/json" }), body: '{"mode":"plan"}' });
+    expect(mode.status).toBe(409);
+    expect((await first).status).toBe(202);
+    confirm = true;
+    expect((await post("live", "effort", { effort: "high" })).status).toBe(200);
+  });
+});

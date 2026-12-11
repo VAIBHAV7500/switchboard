@@ -66,6 +66,17 @@ describe("applyStatusRecord: spend per process, attributed to session and day", 
     expect(store.getUsage("A")).toEqual({ costUsd: 0.02, sampleTs: ts(11), contextPct: 7, inputTokens: 65055, outputTokens: 81, contextWindow: 1000000, model: "Haiku 5.5" });
   });
 
+  test("effort persists, is merged into session reads, and survives missing samples", () => {
+    const store = freshStore();
+    store.putSession(session({ sessionId: "A" }));
+    applyStatusRecord(store, sample("A", 0, ts(9), 100, { effort: { level: "high" } }), UTC);
+    applyStatusRecord(store, sample("A", 0, ts(10)), UTC);
+    expect(store.getUsage("A")?.effort).toBe("high");
+    expect(store.getSession("A")?.usage?.effort).toBe("high");
+    applyStatusRecord(store, sample("A", 0, ts(11), 100, { effort: { level: "max" } }), UTC);
+    expect(store.listSessions({ all: true })[0]?.usage?.effort).toBe("max");
+  });
+
   test("spend is attributed to the local day of each sample", () => {
     const store = freshStore();
     applyStatusRecord(store, sample("A", 0, "2026-11-28T22:00:00.000Z"), UTC); // process starts: baseline, books nothing

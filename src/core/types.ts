@@ -163,6 +163,7 @@ export interface SessionUsage {
   outputTokens?: number;
   contextWindow?: number;
   model?: string;
+  effort?: string;
   sampleTs: string;
 }
 
@@ -195,6 +196,7 @@ export interface StatusSample {
   cwd?: string;
   version?: string;
   model?: { id?: string; display_name?: string };
+  effort?: { level?: string };
   cost?: { total_cost_usd?: number; total_duration_ms?: number; total_api_duration_ms?: number };
   context_window?: { total_input_tokens?: number; total_output_tokens?: number; context_window_size?: number; used_percentage?: number };
   rate_limits?: Partial<Record<RateLimitName, { used_percentage?: number; resets_at?: number; used_usd?: number; limit_usd?: number; period?: string }>>;
