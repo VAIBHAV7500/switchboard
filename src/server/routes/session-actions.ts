@@ -1,4 +1,5 @@
 import { isRecord } from "../../core/json";
+import { EFFORT_LEVELS, MODEL_ALIASES, modelAlias } from "../../core/model";
 import { SESSION_NAME_MAX, sessionName } from "../../core/story";
 import type { SessionState } from "../../core/types";
 import { attachmentName, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, saveAttachment, savedAttachment } from "../attachments";
@@ -125,6 +126,60 @@ export async function renameRoute(req: Request, ctx: Ctx, id: string): Promise<R
     if (r.code !== 0) return json({ error: `could not type into the session (${r.stderr.trim() || `tmux exit ${r.code}`})` }, 502);
   }
   return readBackName(ctx, id, name);
+}
+
+/** How long a setting waits for a statusline confirmation. */
+export const SETTING_WAIT_MS = 3000;
+const SETTING_POLL_MS = 100;
+type Setting = "model" | "effort";
+
+/** Reads the current setting from the session's latest status. */
+function currentSetting(session: SessionState, setting: Setting): string | undefined {
+  return setting === "model" ? modelAlias(session.usage?.model ?? session.model) : session.usage?.effort;
+}
+
+/** Waits for the statusline to confirm a requested setting. */
+async function readBackSetting(ctx: Ctx, id: string, setting: Setting, want: string): Promise<Response> {
+  const deadline = Date.now() + (ctx.deps.settingWaitMs ?? SETTING_WAIT_MS);
+  do {
+    const session = ctx.deps.store.getSession(id);
+    if (session && currentSetting(session, setting) === want) return json({ session });
+    if (Date.now() >= deadline) break;
+    await Bun.sleep(Math.min(SETTING_POLL_MS, Math.max(0, deadline - Date.now())));
+  } while (true);
+  return json({ pending: true }, 202);
+}
+
+/** Sends a setting command and waits for the statusline to report it. */
+export async function setSettingRoute(req: Request, ctx: Ctx, id: string, setting: Setting): Promise<Response> {
+  const t = ctx.deps.terminal;
+  if (!t) return json({ error: "the terminal is not available" }, 501);
+  const body = await readJson(req);
+  if (body instanceof Response) return body;
+  const want = isRecord(body) ? body[setting] : undefined;
+  const options: readonly string[] = setting === "model" ? MODEL_ALIASES : EFFORT_LEVELS;
+  if (typeof want !== "string" || !options.includes(want)) return json({ error: `${setting} must be one of ${options.join(", ")}` }, 400);
+  const target = sessionTarget(ctx.deps.store, id);
+  if (target instanceof Response) return target;
+  const session = ctx.deps.store.getSession(id);
+  if (session && currentSetting(session, setting) === want) return json({ session });
+  if (!isPaneId(target.pane)) return json({ error: "invalid tmux pane" }, 400);
+  const sock = checkSocket(target.sock, t.uid);
+  if (!sock.ok) return json({ error: `tmux socket rejected (${sock.reason})` }, 409);
+  if (ctx.modeChanges.has(id)) return json({ error: "another change to this session is running" }, 409);
+  ctx.modeChanges.add(id);
+  try {
+    const guard = typingGuard(ctx, id, target) ?? draftGuard(ctx, target);
+    if (guard) return guard;
+    for (const command of promptInputCommands(target.sock, target.pane, `/${setting} ${want}`, [])) {
+      const result = t.run(command.args, command.input);
+      if (result.code !== 0) return json({ error: `could not type into the session (${result.stderr.trim() || `tmux exit ${result.code}`})` }, 502);
+    }
+    ctx.deps.log?.(`sb: set ${id} ${setting} to ${want} from the dashboard`);
+    return await readBackSetting(ctx, id, setting, want);
+  } finally {
+    ctx.modeChanges.delete(id);
+  }
 }
 
 /** POST /api/sessions/:id/attachments?name=…, the file as the body: saves it for the session's next message and answers its path. */

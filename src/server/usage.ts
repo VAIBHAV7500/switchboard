@@ -21,6 +21,7 @@ function nextUsage(prev: SessionUsage | undefined, sample: StatusSample, spent: 
   const outputTokens = pick(cw?.total_output_tokens, prev?.outputTokens);
   const contextWindow = pick(cw?.context_window_size, prev?.contextWindow);
   const model = sample.model?.display_name ?? sample.model?.id ?? prev?.model;
+  const effort = sample.effort?.level ?? prev?.effort;
   return {
     costUsd: (prev?.costUsd ?? 0) + spent,
     sampleTs: ts,
@@ -29,6 +30,7 @@ function nextUsage(prev: SessionUsage | undefined, sample: StatusSample, spent: 
     ...(outputTokens !== undefined ? { outputTokens } : {}),
     ...(contextWindow !== undefined ? { contextWindow } : {}),
     ...(model !== undefined ? { model } : {}),
+    ...(effort !== undefined ? { effort } : {}),
   };
 }
 

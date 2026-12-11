@@ -46,6 +46,7 @@ export function compactStatus(raw: unknown): Json {
       session_id: text(raw.session_id),
       cwd: text(at(raw, "workspace", "current_dir"), 1000) ?? text(raw.cwd, 1000),
       version: text(raw.version, 40),
+      effort: defined({ level: text(at(raw, "effort", "level"), 20) }),
       model: defined({ id: text(at(raw, "model", "id")), display_name: text(at(raw, "model", "display_name")) }),
       cost: defined({
         total_cost_usd: num(at(raw, "cost", "total_cost_usd")),

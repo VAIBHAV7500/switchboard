@@ -1,4 +1,4 @@
-import { Check, Copy, GitBranch, Layers, Maximize2, SquareTerminal, Terminal } from "lucide-react";
+import { Check, Copy, GitBranch, Layers, Maximize2, SquareTerminal } from "lucide-react";
 import { useState, type MouseEvent } from "react";
 import type { Group, SessionState } from "../../../src/core/types";
 import { GroupSelect } from "../GroupSelect";
@@ -8,6 +8,7 @@ import { cn } from "../../lib/utils";
 import { formatCost, permissionModeBadge, relative, terminalAvailability, waitingFor } from "../../lib/view";
 import { CloseSessionButton } from "../CloseSessionButton";
 import { ModeSelect } from "../ModeSelect";
+import { ModelEffortControls } from "../ModelEffortSelect";
 import { CloseButton } from "../Modal";
 import { ContextRingIcon } from "../SessionCard";
 import { StatusBadge } from "../StatusBadge";
@@ -150,22 +151,18 @@ export function SessionHeader(p: Props) {
           <GitBranch aria-hidden="true" className="size-4 shrink-0" />
           <span className="truncate">{where}</span>
         </span>
-        {s.model ? <span>{s.model}</span> : null}
         {p.groups && p.onNewGroup ? (
           <span className="inline-flex min-w-0 items-center gap-1.5">
             <Layers aria-hidden="true" className="size-4 shrink-0" />
             <GroupSelect session={s} groups={p.groups} title={asked} onNewGroup={p.onNewGroup} onMoved={p.onSessionMoved} />
           </span>
         ) : null}
+        <ModelEffortControls session={s} title={asked} />
         {s.status !== "ended" && s.tmuxPane ? (
           <ModeSelect sessionId={s.sessionId} mode={s.permissionMode} title={asked} disabled={s.status === "needs_approval"} />
         ) : mode ? (
           <Badge variant={mode.risky ? "attention-outline" : "neutral"}>{mode.label}</Badge>
         ) : null}
-        <span className="inline-flex items-center gap-1.5">
-          <Terminal aria-hidden="true" className="size-4 shrink-0" />
-          {s.tmuxPane ? `tmux ${s.tmuxPane}` : "not in tmux"}
-        </span>
         {s.usage ? (
           <span className="inline-flex items-center gap-1.5 tabular-nums">
             {formatCost(s.usage.costUsd)}

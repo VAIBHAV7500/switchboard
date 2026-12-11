@@ -297,6 +297,15 @@ export function setMode(sessionId: string, mode: string, fetchImpl: Fetch = fetc
   return postJson(`/api/sessions/${encodeURIComponent(sessionId)}/mode`, { mode }, fetchImpl);
 }
 
+/** Change the live session's model or effort through its terminal. */
+export function setModel(sessionId: string, model: string, fetchImpl: Fetch = fetch): Promise<{ session?: SessionState; pending?: true }> {
+  return postJson(`/api/sessions/${encodeURIComponent(sessionId)}/model`, { model }, fetchImpl);
+}
+
+export function setEffort(sessionId: string, effort: string, fetchImpl: Fetch = fetch): Promise<{ session?: SessionState; pending?: true }> {
+  return postJson(`/api/sessions/${encodeURIComponent(sessionId)}/effort`, { effort }, fetchImpl);
+}
+
 /** Server-side preferences (config.json); `macNotificationsForcedOff` means SWITCHBOARD_NOTIFY=off overrides the switch. */
 export interface ServerSettings {
   /** Older servers do not send updateCheck; absent means on. */

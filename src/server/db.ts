@@ -151,6 +151,9 @@ const MIGRATIONS: string[][] = [
   ["ALTER TABLE approvals ADD COLUMN decision_detail TEXT"],
 ];
 
+/** Nullable columns added independently of numbered migrations to avoid collisions across branches. */
+const ADDED_COLUMNS = [{ table: "session_usage", column: "effort", type: "TEXT" }] as const;
+
 /** The database holds prompts and tool inputs: keep it (and its WAL files, which inherit this) owner-only. */
 function makePrivate(path: string): void {
   for (const file of [path, `${path}-wal`, `${path}-shm`]) {
@@ -182,6 +185,14 @@ export function migrate(db: Database): number {
       db.exec(`PRAGMA user_version = ${version + 1}`);
     })();
   }
+  for (const { table, column, type } of ADDED_COLUMNS) {
+    const hasColumn = () => db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().some((existing) => existing.name === column);
+    if (!hasColumn()) {
+      db.transaction(() => {
+        if (!hasColumn()) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+      }).immediate();
+    }
+  }
   return schemaVersion(db);
 }
 
@@ -199,6 +210,7 @@ interface DataRow {
   uOut: number | null;
   uWin: number | null;
   uModel: string | null;
+  uEffort: string | null;
   uTs: string | null;
 }
 
@@ -209,6 +221,7 @@ interface UsageRow {
   output_tokens: number | null;
   context_window: number | null;
   model: string | null;
+  effort: string | null;
   sample_ts: string;
 }
 
@@ -267,7 +280,7 @@ interface EventRow {
   payload: string;
 }
 
-function usageOf(cost: number, r: { ctx: number | null; inTok: number | null; outTok: number | null; win: number | null; model: string | null; ts: string }): SessionUsage {
+function usageOf(cost: number, r: { ctx: number | null; inTok: number | null; outTok: number | null; win: number | null; model: string | null; effort: string | null; ts: string }): SessionUsage {
   return {
     costUsd: cost,
     sampleTs: r.ts,
@@ -276,6 +289,7 @@ function usageOf(cost: number, r: { ctx: number | null; inTok: number | null; ou
     ...(r.outTok !== null ? { outputTokens: r.outTok } : {}),
     ...(r.win !== null ? { contextWindow: r.win } : {}),
     ...(r.model !== null ? { model: r.model } : {}),
+    ...(r.effort !== null ? { effort: r.effort } : {}),
   };
 }
 
@@ -283,7 +297,7 @@ function toState(row: DataRow): SessionState {
   const parsed = JSON.parse(row.data) as SessionState;
   const state = row.gSet === null ? parsed : { ...parsed, assignedGroup: row.gId };
   if (row.uCost === null || row.uTs === null) return state;
-  return { ...state, usage: usageOf(row.uCost, { ctx: row.uCtx, inTok: row.uIn, outTok: row.uOut, win: row.uWin, model: row.uModel, ts: row.uTs }) };
+  return { ...state, usage: usageOf(row.uCost, { ctx: row.uCtx, inTok: row.uIn, outTok: row.uOut, win: row.uWin, model: row.uModel, effort: row.uEffort, ts: row.uTs }) };
 }
 
 interface GroupRow {
@@ -303,7 +317,7 @@ const toWindow = (r: RateRow): RateLimitWindow => ({
 });
 
 const SESSION_SELECT = `SELECT s.data, u.cost_usd AS uCost, u.context_pct AS uCtx, u.input_tokens AS uIn, u.output_tokens AS uOut,
-  u.context_window AS uWin, u.model AS uModel, u.sample_ts AS uTs, g.session_id AS gSet, g.group_id AS gId
+  u.context_window AS uWin, u.model AS uModel, u.effort AS uEffort, u.sample_ts AS uTs, g.session_id AS gSet, g.group_id AS gId
   FROM sessions s LEFT JOIN session_usage u ON u.session_id = s.session_id LEFT JOIN session_groups g ON g.session_id = s.session_id`;
 
 export function createStore(db: Database): Store {
@@ -356,10 +370,10 @@ export function createStore(db: Database): Store {
     ),
     getUsage: db.query<UsageRow, { id: string }>("SELECT * FROM session_usage WHERE session_id = $id"),
     putUsage: db.query(
-      `INSERT INTO session_usage (session_id, cost_usd, context_pct, input_tokens, output_tokens, context_window, model, sample_ts)
-       VALUES ($id, $cost, $ctx, $inTok, $outTok, $win, $model, $ts)
+      `INSERT INTO session_usage (session_id, cost_usd, context_pct, input_tokens, output_tokens, context_window, model, effort, sample_ts)
+       VALUES ($id, $cost, $ctx, $inTok, $outTok, $win, $model, $effort, $ts)
        ON CONFLICT(session_id) DO UPDATE SET cost_usd = excluded.cost_usd, context_pct = excluded.context_pct, input_tokens = excluded.input_tokens,
-         output_tokens = excluded.output_tokens, context_window = excluded.context_window, model = excluded.model, sample_ts = excluded.sample_ts`,
+         output_tokens = excluded.output_tokens, context_window = excluded.context_window, model = excluded.model, effort = excluded.effort, sample_ts = excluded.sample_ts`,
     ),
     putRate: db.query(
       `INSERT INTO rate_limits (window, used_pct, resets_at, used_usd, limit_usd, period, sample_ts) VALUES ($window, $usedPct, $resetsAt, $usedUsd, $limitUsd, $period, $ts)
@@ -478,10 +492,10 @@ export function createStore(db: Database): Store {
     dailyTotals: (since) => q.dailyTotals.all({ since }),
     getUsage: (id) => {
       const r = q.getUsage.get({ id });
-      return r ? usageOf(r.cost_usd, { ctx: r.context_pct, inTok: r.input_tokens, outTok: r.output_tokens, win: r.context_window, model: r.model, ts: r.sample_ts }) : undefined;
+      return r ? usageOf(r.cost_usd, { ctx: r.context_pct, inTok: r.input_tokens, outTok: r.output_tokens, win: r.context_window, model: r.model, effort: r.effort, ts: r.sample_ts }) : undefined;
     },
     putUsage: (id, u) => {
-      q.putUsage.run({ id, cost: u.costUsd, ctx: u.contextPct ?? null, inTok: u.inputTokens ?? null, outTok: u.outputTokens ?? null, win: u.contextWindow ?? null, model: u.model ?? null, ts: u.sampleTs });
+      q.putUsage.run({ id, cost: u.costUsd, ctx: u.contextPct ?? null, inTok: u.inputTokens ?? null, outTok: u.outputTokens ?? null, win: u.contextWindow ?? null, model: u.model ?? null, effort: u.effort ?? null, ts: u.sampleTs });
     },
     putRateLimit: (w) => {
       q.putRate.run({ window: w.window, usedPct: w.usedPct, resetsAt: w.resetsAt ?? null, usedUsd: w.usedUsd ?? null, limitUsd: w.limitUsd ?? null, period: w.period ?? null, ts: w.sampleTs });
