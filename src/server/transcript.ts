@@ -62,15 +62,24 @@ export function firstSentence(text: string): string {
   return text;
 }
 
-/** The last non-empty text block of an assistant message. */
+/** Text blocks and non-empty thinking updates are visible to the user. */
+function visibleText(rec: Record<string, unknown>, block: unknown): string | undefined {
+  if (str(block, ["type"]) === "text") return str(block, ["text"]) ?? "";
+  if (str(block, ["type"]) !== "thinking" || rec.thinkingDisplay !== "updates") return undefined;
+  const text = str(block, ["thinking"]);
+  return text?.trim() ? text : undefined;
+}
+
+/** The last non-empty visible block of an assistant message. */
 function assistantText(rec: Record<string, unknown>): string | undefined {
   const content = getPath(rec, ["message", "content"]);
   if (!Array.isArray(content)) return undefined;
   for (let i = content.length - 1; i >= 0; i--) {
     const block: unknown = content[i];
-    if (str(block, ["type"]) !== "text") continue;
+    const visible = visibleText(rec, block);
+    if (visible === undefined) continue;
     // Plain words before the cut, while line breaks still show where a heading or list item ends.
-    const flat = oneLine(plainText(str(block, ["text"])), Number.MAX_SAFE_INTEGER, true);
+    const flat = oneLine(plainText(visible), Number.MAX_SAFE_INTEGER, true);
     const text = flat && oneLine(firstSentence(flat), NARRATION_MAX, true);
     if (text) return text;
   }
@@ -128,13 +137,13 @@ export function readTail(path: string, max: number): string {
   return readLines(path, undefined, max).text;
 }
 
-/** Every text block of an assistant message, joined. */
+/** Every visible block of an assistant message, joined. */
 function fullText(rec: Record<string, unknown>): string | undefined {
   const content = getPath(rec, ["message", "content"]);
   if (!Array.isArray(content)) return undefined;
   const text = content
-    .filter((b: unknown) => str(b, ["type"]) === "text")
-    .map((b: unknown) => str(b, ["text"]) ?? "")
+    .map((b: unknown) => visibleText(rec, b))
+    .filter((text): text is string => text !== undefined)
     .join("\n")
     .trim();
   return text || undefined;

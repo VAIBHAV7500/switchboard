@@ -133,11 +133,14 @@ export const DETAILS_REFRESH_MS = 1500;
 /** How long to wait before the next fetch: none for the first, else whatever is left of DETAILS_REFRESH_MS since the last. */
 export const refetchDelay = (lastFetch: number, now: number) => Math.max(0, lastFetch + DETAILS_REFRESH_MS - now);
 
+/** Follow timeline polls only while the newest turn is running. */
+export const detailsPoll = (newestStatus: string | undefined, events: EventItem[]): EventItem[] | undefined => newestStatus === "running" ? events : undefined;
+
 /**
- * The transcript's side of each turn (replies, Claude's text, tool errors, subagent links): refetched when the `key`
- * changes, at most every DETAILS_REFRESH_MS. A failed fetch keeps what was there.
+ * The transcript's side of each turn: refetched when a turn finishes or a running turn is polled,
+ * at most every DETAILS_REFRESH_MS. A failed fetch keeps what was there.
  */
-function useTurnDetails(sessionId: string, key: string): TurnDetails {
+function useTurnDetails(sessionId: string, finished: number, poll: unknown): TurnDetails {
   const [details, setDetails] = useState(NO_DETAILS);
   const shown = useRef(sessionId);
   const last = useRef(0);
@@ -163,7 +166,7 @@ function useTurnDetails(sessionId: string, key: string): TurnDetails {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [sessionId, key]);
+  }, [sessionId, finished, poll]);
   return details;
 }
 
@@ -179,9 +182,9 @@ export function ActivitySection({ session: s, events, now, canLoadMore = false, 
   const footerRef = useRef<HTMLDivElement>(null);
   const { pinned, jumpToLatest } = useStickToBottom(contentRef, footerRef, s.sessionId);
   const built = useMemo(() => buildTurns(events, s.status !== "ended"), [events, s.status]);
-  // Refetch when a turn finishes, and as a running turn's events arrive.
+  // Refetch when a turn finishes, and on each timeline poll while it runs.
   const finished = built.filter((t) => t.status === "done").length;
-  const details = useTurnDetails(s.sessionId, `${finished}:${built[0]?.status === "running" ? events.length : ""}`);
+  const details = useTurnDetails(s.sessionId, finished, detailsPoll(built[0]?.status, events));
   const turns = useMemo(() => withToolErrors(built, details.errors), [built, details.errors]);
   const newest = turns[0];
   const reply = newest ? turnReply(newest, details.replies, s.narration, true) : undefined;
