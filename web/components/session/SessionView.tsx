@@ -71,6 +71,12 @@ function useDetectedArtifacts(sessionId: string, latest: string | undefined): De
 export function SessionView(p: Props) {
   const s = p.session;
   const base = useId();
+  const [opened, setOpened] = useState<{ sessionId: string; value: string } | null>(null);
+  const openDocument = opened?.sessionId === s.sessionId ? opened.value : undefined;
+  const readDocument = (value: string) => {
+    setOpened({ sessionId: s.sessionId, value });
+    p.onTab("artifacts");
+  };
   const sessionLayout = layoutFor(p.layout, !!p.wide);
   const wide = isWide(sessionLayout);
   const active = shownTab(p.tab, sessionLayout);
@@ -81,7 +87,7 @@ export function SessionView(p: Props) {
     activity: <ActivitySection session={s} events={p.events} now={p.now} canLoadMore={p.canLoadMoreEvents} onMoreEvents={p.onMoreEvents} progress={!wide} surface={p.layout === "modal" ? "background" : "card"} />,
     terminal: <TerminalTab session={s} shown={active === "terminal"} />,
     usage: <UsageSection session={s} now={p.now} />,
-    artifacts: <SessionArtifacts key={s.sessionId} detected={detected} now={p.now} />,
+    artifacts: <SessionArtifacts key={s.sessionId} detected={detected} now={p.now} sessionId={s.sessionId} openDocument={openDocument} onReadDocument={readDocument} onCloseDocument={() => setOpened(null)} />,
     details: <DetailsSection session={s} now={p.now} />,
   };
   // Activity's sticky footer ends the panel; Chrome sticks inside the scroller's padding, leaving content visible beneath it.
@@ -107,7 +113,7 @@ export function SessionView(p: Props) {
     document.getElementById(tabId(base, "artifacts"))?.focus();
   };
   const pane: { id: string; node: ReactNode; hidden?: boolean }[] = [
-    { id: "artifacts", node: <SessionArtifacts detected={detected} now={p.now} contained onOpenTab={openArtifacts} />, hidden: active === "artifacts" },
+    { id: "artifacts", node: <SessionArtifacts key={s.sessionId} detected={detected} now={p.now} contained onOpenTab={openArtifacts} onReadDocument={readDocument} />, hidden: active === "artifacts" },
     ...(progress ? [{ id: "progress", node: progress }] : []),
     { id: "usage", node: sections.usage },
   ];
