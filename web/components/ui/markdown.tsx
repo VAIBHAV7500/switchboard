@@ -15,7 +15,14 @@ const COMPONENTS: Components = {
  * Renders Claude's markdown. Raw HTML is never rendered, so transcript text can't inject markup; a mermaid diagram's
  * SVG comes from mermaid in strict mode, which sanitises it (web/lib/mermaid.ts).
  */
-export const Markdown = memo(function Markdown({ text, className }: { text: string; className?: string }) {
+const DOCUMENT_COMPONENTS: Components = {
+  ...COMPONENTS,
+  a: ({ node: _node, href, children, ...props }) =>
+    href && /^https?:\/\//i.test(href) ? <a {...props} href={href} target="_blank" rel="noreferrer noopener">{children}</a> : <span>{children}</span>,
+  img: ({ alt }) => <span className="italic text-muted-foreground" data-image-omitted>{alt || "Image"} (image not shown)</span>,
+};
+
+export const Markdown = memo(function Markdown({ text, className, variant = "message" }: { text: string; className?: string; variant?: "message" | "document" }) {
   return (
     <div
       className={cn(
@@ -27,10 +34,11 @@ export const Markdown = memo(function Markdown({ text, className }: { text: stri
         "[&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground",
         "[&_table]:block [&_table]:overflow-auto [&_table]:text-xs [&_th,&_td]:border [&_th,&_td]:px-2 [&_th,&_td]:py-1 [&_th]:text-left [&_th]:font-medium",
         "[&_hr]:border-border",
+        variant === "document" && "max-w-[70ch] gap-4 text-base leading-relaxed [&_p]:text-pretty [&_h1]:mt-6 [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:mt-5 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:mt-4 [&_h3]:text-base [&_h3]:font-semibold [&_h4]:mt-4 [&_h5]:mt-4 [&_h6]:mt-4 [&_h4]:text-sm [&_h5]:text-sm [&_h6]:text-sm [&_h4]:font-semibold [&_h5]:font-semibold [&_h6]:font-semibold [&_:is(h1,h2,h3,h4,h5,h6):first-child]:mt-0",
         className,
       )}
     >
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={COMPONENTS}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={variant === "document" ? DOCUMENT_COMPONENTS : COMPONENTS}>
         {text}
       </ReactMarkdown>
     </div>

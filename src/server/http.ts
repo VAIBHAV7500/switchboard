@@ -20,6 +20,7 @@ import { LaunchError, randomSessionName, resumeArgs, resumeName, type LaunchErro
 import type { OpenTerminal, TerminalHandle } from "./terminal";
 import { attachArgs, checkSocket, clampSize, isPaneId, paneLocation, webSessionName, type TmuxRun } from "./tmux";
 import { detectArtifacts } from "./detect-artifacts";
+import { readDocument } from "./document";
 import { PickerBusyError, type FolderPicker } from "./folder-picker";
 import { sessionSkills } from "./skills";
 import { lastTurns, transcriptTimeline } from "./timeline";
@@ -389,7 +390,7 @@ const API_ROUTES: readonly ApiRoute[] = [
   ["GET", /^\/api\/metrics$/, (_req, url, ctx) => json(ctx.deps.metrics?.(clampDays(url.searchParams.get("days"))) ?? {})],
   ["GET", /^\/api\/usage$/, (_req, url, ctx) => ctx.deps.usage ? json(ctx.deps.usage(clampDays(url.searchParams.get("days")))) : json({ error: "usage is not available" }, 501)],
   ["GET", /^\/api\/sessions\/([^/]+)\/suggestion$/, (_req, _url, ctx, match) => withId(match, (id) => suggestionRoute(ctx, id))],
-  ["GET", /^\/api\/sessions\/([^/]+)(\/events|\/timeline|\/replies|\/artifacts|\/skills)?$/, (_req, url, ctx, match) => sessionReadRoute(url, ctx.deps.store, match)],
+  ["GET", /^\/api\/sessions\/([^/]+)(\/events|\/timeline|\/replies|\/artifacts|\/skills|\/document)?$/, (_req, url, ctx, match) => sessionReadRoute(url, ctx.deps.store, match)],
 ];
 
 function withId(match: RegExpMatchArray, handler: (id: string) => Response | Promise<Response>): Response | Promise<Response> {
@@ -414,6 +415,10 @@ function sessionReadRoute(url: URL, store: Store, pathMatch: RegExpMatchArray): 
   if (!match?.[2]) return json({ session });
   // The path came from the session's own hooks; only a transcript (.jsonl) is ever read.
   const transcript = session.transcriptPath?.endsWith(".jsonl") ? session.transcriptPath : undefined;
+  if (match[2] === "/document") {
+    const result = readDocument(transcript, url.searchParams.get("path") ?? "");
+    return json(result.body, result.status);
+  }
   if (match[2] === "/replies") return json(transcript ? transcriptTimeline(transcript).details : { replies: {}, said: {}, errors: {}, agents: {} });
   if (match[2] === "/timeline") {
     if (!transcript || !existsSync(transcript)) return json({ events: store.eventsFor(id, clampLimit(url.searchParams.get("limit") ?? "500")), hasOlder: false, source: "hooks" });

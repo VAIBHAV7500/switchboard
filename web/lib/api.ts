@@ -1,4 +1,4 @@
-import type { Approval, ApprovalOutcome, ChannelKind, DetectedArtifact, Group, SessionState, SessionStatus, TurnDetails, UsageSummary } from "../../src/core/types";
+import type { Approval, ApprovalOutcome, ChannelKind, DetectedArtifact, Group, SessionDocument, SessionState, SessionStatus, TurnDetails, UsageSummary } from "../../src/core/types";
 import type { PickResult } from "../../src/server/folder-picker";
 import type { IntegrationStatus } from "../../src/server/integrations/manager";
 import type { LaunchResult } from "../../src/server/launcher";
@@ -133,6 +133,30 @@ export async function fetchTurnDetails(sessionId: string, fetchImpl: Fetch = fet
 export async function fetchDetectedArtifacts(sessionId: string, fetchImpl: Fetch = fetch): Promise<DetectedArtifact[]> {
   const path = `/api/sessions/${encodeURIComponent(sessionId)}/artifacts`;
   return (await getJson<{ artifacts: DetectedArtifact[] }>(path, fetchImpl)).artifacts;
+}
+
+export type DocumentLoad =
+  | { kind: "ok"; doc: SessionDocument }
+  | { kind: "gone" }
+  | { kind: "binary" }
+  | { kind: "error"; message: string };
+
+/** Read a detected document through the authenticated session endpoint. */
+export async function fetchDocument(sessionId: string, path: string, fetchImpl: Fetch = fetch): Promise<DocumentLoad> {
+  try {
+    const res = await fetchImpl(`/api/sessions/${encodeURIComponent(sessionId)}/document?path=${encodeURIComponent(path)}`, authed());
+    if (res.status === 401) signedOut();
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({})) as { error?: string; gone?: boolean; binary?: boolean };
+      if (res.status === 404 && data.gone) return { kind: "gone" };
+      if (res.status === 415 && data.binary) return { kind: "binary" };
+      return { kind: "error", message: data.error || `HTTP ${res.status}` };
+    }
+    return { kind: "ok", doc: await res.json() as SessionDocument };
+  } catch (error) {
+    if (error instanceof SignedOutError) throw error;
+    return { kind: "error", message: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 type Loc = { protocol: string; host: string };

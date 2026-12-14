@@ -1,5 +1,6 @@
-import { ChevronRight, Copy, ExternalLink, X } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { BookOpen, ChevronRight, Copy, ExternalLink, X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { documentFormat } from "../../../src/core/documents";
 import type { DetectedArtifact, DetectedKind, DetectedOrigin } from "../../../src/core/types";
 import { homeRelative, relative } from "../../lib/view";
 import { cn } from "../../lib/utils";
@@ -7,6 +8,7 @@ import { Button } from "../ui/button";
 import { Count } from "../ui/count";
 import { ToggleChip } from "../ui/toggle-chip";
 import { BrandIcon } from "./BrandIcon";
+import { DocumentReader } from "./DocumentReader";
 
 export const KIND_LABEL: Record<DetectedKind, string> = {
   pr: "PR",
@@ -97,7 +99,7 @@ const isUrl = (a: DetectedArtifact) => a.value.startsWith("http");
 const what = (a: DetectedArtifact) => (isUrl(a) ? "link" : "path");
 /** How to copy by hand when the clipboard fails: a link's row is clickable, so its text can't be drag-selected. */
 const byHand = (a: DetectedArtifact) =>
-  isUrl(a) ? "right-click the link and copy its address" : "select the path";
+  isUrl(a) ? "right-click the link and copy its address" : documentFormat(a.value) && (a.kind === "plan" || a.kind === "file") ? "open the document and select the path" : "select the path";
 
 /**
  * Most recently seen first (then most recently found), whatever order the server capped them in, so a link that
@@ -118,6 +120,10 @@ interface Props {
   contained?: boolean;
   /** In the right pane: the heading becomes a button that opens the Artifacts tab, where the whole list has the width. */
   onOpenTab?(): void;
+  sessionId?: string;
+  openDocument?: string;
+  onReadDocument?(value: string): void;
+  onCloseDocument?(): void;
 }
 
 /**
@@ -125,7 +131,19 @@ interface Props {
  * clicking a link's row opens it in a new tab. A label cut short by the width shows in full on hover. The tab (not the
  * pane) can filter by source when there is more than one.
  */
-export function SessionArtifacts({ detected, now, contained = false, onOpenTab }: Props) {
+export function SessionArtifacts({ detected, now, contained = false, onOpenTab, sessionId, openDocument, onReadDocument, onCloseDocument }: Props) {
+  const section = useRef<HTMLElement>(null);
+  const returnTo = useRef<string | null>(null);
+  const reading = !contained && sessionId && openDocument
+    ? detected.find((a) => a.value === openDocument && !isUrl(a) && (a.kind === "plan" || a.kind === "file") && documentFormat(a.value))
+    : undefined;
+  useEffect(() => {
+    if (reading || !returnTo.current) return;
+    const target = Array.from(section.current?.querySelectorAll<HTMLButtonElement>("[data-read-document]") ?? [])
+      .find((button) => button.dataset.readDocument === returnTo.current);
+    target?.focus();
+    returnTo.current = null;
+  }, [reading]);
   const titleId = useId();
   const [status, setStatus] = useState("");
   const [sources, setSources] = useState<DetectedOrigin[]>([]);
@@ -146,6 +164,7 @@ export function SessionArtifacts({ detected, now, contained = false, onOpenTab }
   const count = detected.length > 0 ? <Count n={detected.length} /> : null;
   return (
     <section
+      ref={section}
       aria-labelledby={titleId}
       className="flex flex-col gap-3"
       data-session-artifacts
@@ -179,6 +198,13 @@ export function SessionArtifacts({ detected, now, contained = false, onOpenTab }
           </>
         )}
       </h3>
+      {reading && sessionId ? (
+        <DocumentReader sessionId={sessionId} artifact={reading} now={now} onBack={() => {
+          returnTo.current = reading.value;
+          if (selected.length > 0 && !selected.includes(reading.origin)) setSources([]);
+          onCloseDocument?.();
+        }} />
+      ) : <>
       {showFilter ? (
         <ArtifactSourceFilter
           options={options}
@@ -202,12 +228,14 @@ export function SessionArtifacts({ detected, now, contained = false, onOpenTab }
           )}
           data-artifact-list
         >
-          {shown.map((a) => (
+          {shown.map((a) => {
+            const readable = !isUrl(a) && (a.kind === "plan" || a.kind === "file") && !!documentFormat(a.value);
+            return (
             <li
               key={a.value}
               className={cn(
                 "flex items-center justify-between gap-4 px-4 py-3",
-                isUrl(a) && "relative hover:bg-muted/50",
+                (isUrl(a) || readable) && "relative hover:bg-muted/50",
               )}
               data-detected-artifact={a.kind}
             >
@@ -231,6 +259,16 @@ export function SessionArtifacts({ detected, now, contained = false, onOpenTab }
                       {a.label}
                       <span className="sr-only"> (opens in a new tab)</span>
                     </a>
+                  ) : readable ? (
+                    <button
+                      type="button"
+                      title={a.label}
+                      className="truncate text-start text-sm font-medium underline-offset-2 outline-none after:absolute after:inset-0 hover:underline focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring"
+                      data-read-document={a.value}
+                      onClick={() => onReadDocument?.(a.value)}
+                    >
+                      {a.label}<span className="sr-only"> (read it here)</span>
+                    </button>
                   ) : (
                     <span
                       className="truncate text-sm font-medium"
@@ -262,6 +300,10 @@ export function SessionArtifacts({ detected, now, contained = false, onOpenTab }
                   >
                     <ExternalLink className="size-4" />
                   </span>
+                ) : readable ? (
+                  <span aria-hidden="true" className="flex size-8 items-center justify-center">
+                    <BookOpen className="size-4" />
+                  </span>
                 ) : null}
                 <Button
                   variant="ghost"
@@ -275,9 +317,10 @@ export function SessionArtifacts({ detected, now, contained = false, onOpenTab }
                 </Button>
               </span>
             </li>
-          ))}
+          ); })}
         </ul>
       )}
+      </>}
       <p
         role="status"
         aria-live="polite"

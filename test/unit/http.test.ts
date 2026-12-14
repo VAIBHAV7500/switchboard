@@ -76,6 +76,22 @@ describe("auth and request checks", () => {
 });
 
 describe("routes", () => {
+  test("document route requires authentication and a document from this session", async () => {
+    const dir = tmp();
+    const path = join(dir, "notes.md");
+    const transcript = join(dir, "session.jsonl");
+    writeFileSync(path, "# Notes");
+    writeFileSync(transcript, JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Write", input: { file_path: path } }] } }) + "\n");
+    store.putSession(session({ sessionId: "with-doc", transcriptPath: transcript }));
+    const url = `${base()}/api/sessions/with-doc/document?path=${encodeURIComponent(path)}`;
+    expect((await fetch(url)).status).toBe(401);
+    const res = await fetch(url, { headers: auth });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ path, name: "notes.md", format: "markdown", text: "# Notes" });
+    expect((await fetch(`${base()}/api/sessions/live-1/document?path=${encodeURIComponent(path)}`, { headers: auth })).status).toBe(404);
+    expect((await fetch(`${base()}/api/sessions/with-doc/document`, { headers: auth })).status).toBe(400);
+    expect((await fetch(`${base()}/api/sessions/nope/document?path=${encodeURIComponent(path)}`, { headers: auth })).status).toBe(404);
+  });
   test("sessions list shows live sessions and hides long-ended ones unless all=1", async () => {
     const recent = (await (await fetch(`${base()}/api/sessions`, { headers: auth })).json()) as { sessions: { sessionId: string }[] };
     expect(recent.sessions.map((s) => s.sessionId)).toEqual(["live-1"]);
