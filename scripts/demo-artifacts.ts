@@ -2,7 +2,7 @@
 /**
  * Artifact auto-detection demo: a scripted "agent" session (no Claude, no tokens) runs step by step, writing its
  * transcript and hook events the way Claude Code does, while an in-process Switchboard serves the dashboard.
- * Open the printed URL, click the "demo-agent" card → Artifacts, and watch the list fill in.
+ * Open the printed URL, click the "demo-agent" card → Artifacts, and watch the list fill in; plans and documents can be read there.
  *
  * Every detection rule is exercised, plus every case that must NOT be picked up:
  *   detected  PR/Slack/Jira in the prompt · plan file (Write + ExitPlanMode) · design doc written · `gh pr create`
@@ -11,11 +11,11 @@
  *             code file written · subagent (sidechain) line
  *
  *   bun run demo:artifacts            # 1.5s per step, then keeps serving until Ctrl-C
- *   bun run demo:artifacts --check    # no delay; verify the detected list and exit (0 = pass)
+ *   bun run demo:artifacts --check    # no delay; verify detection and document access, then exit (0 = pass)
  */
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { issueLoginTicket } from "../src/cli/open";
 import { detectArtifacts } from "../src/server/detect-artifacts";
 import { runServer } from "../src/server/main";
@@ -59,6 +59,38 @@ function tool(name: string, input: Record<string, unknown>, output: string, isEr
 }
 
 const PR = "https://github.com/acme/payments/pull/481";
+const PLAN = [
+  "# Payment retry plan",
+  "",
+  "## Approach",
+  "Give each payment request a stable key so retries return the original result.",
+  "",
+  "- Generate a key before the first request.",
+  "- Store the result alongside the key.",
+  "- Return the stored result on a retry.",
+  "",
+  "| Case | Response |",
+  "| --- | --- |",
+  "| First request | Process payment |",
+  "| Repeated key | Return saved result |",
+  "",
+  "## Implementation and checks",
+  "```ts",
+  "const key = request.headers.get('Idempotency-Key');",
+  "if (key && saved.has(key)) return saved.get(key);",
+  "```",
+  "",
+  "```mermaid",
+  "flowchart LR",
+  "  Request --> CheckKey --> Result",
+  "```",
+  "",
+].join("\n");
+function writeDocument(path: string, content: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, content);
+  tool("Write", { file_path: path, content }, "File created");
+}
 const STEPS: [string, () => void][] = [
   [
     "user hands in a PR, a Slack thread and a Jira ticket (a system-reminder link is ignored)",
@@ -77,12 +109,12 @@ const STEPS: [string, () => void][] = [
       tool("WebSearch", { query: "idempotent payment retries" }, "https://acme.atlassian.net/browse/OLD-1\nhttps://blog.example.com/retries");
     },
   ],
-  ["Claude writes a plan file", () => tool("Write", { file_path: planPath, content: "# Plan\n1. Add idempotency keys" }, "File created")],
+  ["Claude writes a plan file", () => writeDocument(planPath, PLAN)],
   ["Claude leaves plan mode (ExitPlanMode carries the plan path)", () => tool("ExitPlanMode", { plan: "# Plan", planFilePath: planPath }, "User approved the plan")],
   [
     "Claude writes a design doc (kept) and a code file (ignored)",
     () => {
-      tool("Write", { file_path: join(project, "docs", "IDEMPOTENCY.md"), content: "# Design" }, "File created");
+      writeDocument(join(project, "docs", "IDEMPOTENCY.md"), "# Design");
       tool("Write", { file_path: join(project, "src", "retry.ts"), content: "export {}" }, "File created");
     },
   ],
@@ -166,7 +198,20 @@ const ok = JSON.stringify(got) === JSON.stringify(EXPECTED) && merged?.count ===
 console.log(ok ? "\n✓ every expected artifact detected, nothing extra, repeats merged" : `\n✗ expected ${JSON.stringify(EXPECTED, null, 1)}\n  got ${JSON.stringify(got, null, 1)}\n  PR count ${merged?.count}`);
 
 if (CHECK) {
+  const token = (JSON.parse(readFileSync(join(appHome, "config.json"), "utf8")) as { token: string }).token;
+  const headers = { Authorization: `Bearer ${token}` };
+  const sessionUrl = `${base}/api/sessions/${SESSION}`;
+  let sessionReady = false;
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if ((await fetch(sessionUrl, { headers })).ok) { sessionReady = true; break; }
+    await Bun.sleep(100);
+  }
+  const response = await fetch(`${sessionUrl}/document?path=${encodeURIComponent(planPath)}`, { headers });
+  const doc = await response.json() as { format?: string; text?: string };
+  const missing = await fetch(`${sessionUrl}/document?path=${encodeURIComponent(join(root, "not-an-artifact.md"))}`, { headers });
+  const documentOk = sessionReady && response.status === 200 && doc.format === "markdown" && !!doc.text?.includes("# Payment retry plan") && missing.status === 404;
+  console.log(documentOk ? "✓ plan is readable and unrecorded paths are rejected" : `✗ document check: session ready ${sessionReady}, plan ${response.status}, format ${doc.format}, unrecorded ${missing.status}`);
   cleanup();
-  process.exit(ok ? 0 : 1);
+  process.exit(ok && documentOk ? 0 : 1);
 }
 console.log("Serving — Ctrl-C to stop.");

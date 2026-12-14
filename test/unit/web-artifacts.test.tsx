@@ -133,7 +133,7 @@ describe("SessionArtifacts: auto-detected links and documents", () => {
     const long: DetectedArtifact = { ...pr, value: "https://github.com/acme/long-example-service-name/pull/323", label: "acme/long-example-service-name#323" };
     const html = render([long, { ...plan, label: "example-long-project-dependency-plan.md" }]);
     expect(html).toMatch(/<a [^>]*title="acme\/long-example-service-name#323"[^>]*class="truncate[^"]*"[^>]*data-artifact-link/);
-    expect(html).toContain('<span class="truncate text-sm font-medium" title="example-long-project-dependency-plan.md">example-long-project-dependency-plan.md</span>');
+    expect(html).toMatch(/<button[^>]*title="example-long-project-dependency-plan.md"[^>]*data-read-document=/);
   });
 
   test("on its own (a tab, or below 1280px) the heading is plain text, not a button", () => {
@@ -179,12 +179,12 @@ describe("SessionArtifacts: clicking a link's row opens it in a new tab", () => 
     expect(a).toContain("focus-visible:after:outline-2");
   });
 
-  test("documents are not links: no href, no open icon, no hover, and the row isn't clickable", () => {
+  test("readable documents open in the dashboard rather than as links", () => {
     const html = render([plan]);
     expect(html).not.toContain("<a ");
     expect(html).not.toContain("data-artifact-opens");
-    expect(rowTag(html)).not.toContain("hover:");
-    expect(rowTag(html)).not.toMatch(/\brelative\b/);
+    expect(rowTag(html)).toContain("hover:");
+    expect(html).toContain("data-read-document");
   });
 
   test("each link row opens its own URL; documents in between don't shift them", () => {
