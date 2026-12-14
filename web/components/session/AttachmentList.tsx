@@ -1,6 +1,6 @@
 import { FileText, X } from "lucide-react";
 import type { Attachment } from "../../lib/api";
-import { formatBytes } from "../../lib/composer";
+import { formatBytes, imageToken } from "../../lib/composer";
 import { ErrorText } from "../ui/error-text";
 
 /** A file added to the message: saving on the server, saved, or refused (with why). */
@@ -10,6 +10,7 @@ export interface PendingFile {
   size: number;
   /** An object URL for an image's thumbnail. */
   preview?: string;
+  n?: number;
   state: "uploading" | "ready" | "failed";
   attachment?: Attachment;
   error?: string;
@@ -35,7 +36,7 @@ export function AttachmentList({ items, onRemove }: Props) {
           )}
           <span className="flex min-w-0 flex-col">
             <span className="truncate font-medium" title={f.name}>
-              {f.name}
+              {f.name} {f.n !== undefined && f.state !== "failed" && (f.state !== "ready" || f.attachment?.image) ? <span className="font-normal text-muted-foreground">{imageToken(f.n)}</span> : null}
             </span>
             {f.state === "failed" ? <ErrorText>{f.error ?? "Not attached"}</ErrorText> : <span className="text-muted-foreground">{f.state === "uploading" ? "Attaching…" : formatBytes(f.size)}</span>}
           </span>

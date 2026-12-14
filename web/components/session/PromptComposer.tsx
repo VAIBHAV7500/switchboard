@@ -2,7 +2,7 @@ import type { SessionStatus } from "../../../src/core/types";
 import { Paperclip, SendHorizontal } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { fetchSkills, MAX_ATTACHMENT_BYTES, sendInput, uploadAttachment, type SkillItem } from "../../lib/api";
-import { formatBytes, matchSkills, slashQuery } from "../../lib/composer";
+import { formatBytes, imageToken, insertTokens, matchSkills, positionalText, removeToken, slashQuery } from "../../lib/composer";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { ErrorText } from "../ui/error-text";
@@ -61,11 +61,12 @@ function refusal(file: File, index: number, room: number): string | undefined {
 }
 
 /** Files added to the message, each saved on the server as soon as it's added. */
-function useAttachments(sessionId: string, upload: typeof uploadAttachment) {
+function useAttachments(sessionId: string, upload: typeof uploadAttachment, onFailure: (n: number) => void) {
   const [items, setItems] = useState<PendingFile[]>([]);
   const latest = useRef(items);
   latest.current = items;
   const nextKey = useRef(0);
+  const nextImage = useRef(1);
   useEffect(() => () => latest.current.forEach((f) => f.preview && URL.revokeObjectURL(f.preview)), []);
   const patch = (key: string, change: Partial<PendingFile>) => setItems((list) => list.map((f) => (f.key === key ? { ...f, ...change } : f)));
 
@@ -74,12 +75,14 @@ function useAttachments(sessionId: string, upload: typeof uploadAttachment) {
     const added = files.map((file, i): PendingFile => {
       const error = refusal(file, i, room);
       const preview = file.type.startsWith("image/") ? { preview: URL.createObjectURL(file) } : {};
-      const item: PendingFile = { key: `f${nextKey.current++}`, name: file.name || "Pasted file", size: file.size, state: error ? "failed" : "uploading", ...(error ? { error } : {}), ...preview };
-      if (!error) upload(sessionId, file).then((attachment) => patch(item.key, { state: "ready", attachment }), (err) => patch(item.key, { state: "failed", error: `Not attached: ${errorText(err)}` }));
+      const n = !error && file.type.startsWith("image/") ? nextImage.current++ : undefined;
+      const item: PendingFile = { n, key: `f${nextKey.current++}`, name: file.name || "Pasted file", size: file.size, state: error ? "failed" : "uploading", ...(error ? { error } : {}), ...preview };
+      if (!error) upload(sessionId, file).then((attachment) => { patch(item.key, { state: "ready", attachment }); if (n !== undefined && !attachment.image) onFailure(n); }, (err) => { patch(item.key, { state: "failed", error: `Not attached: ${errorText(err)}` }); if (n !== undefined) onFailure(n); });
       return item;
     });
     latest.current = [...latest.current, ...added];
     setItems((list) => [...list, ...added]);
+    return added.flatMap((item) => item.n === undefined ? [] : [imageToken(item.n)]);
   }
   function remove(key: string) {
     const preview = latest.current.find((f) => f.key === key)?.preview;
@@ -88,16 +91,19 @@ function useAttachments(sessionId: string, upload: typeof uploadAttachment) {
   }
   function clear() {
     latest.current.forEach((f) => f.preview && URL.revokeObjectURL(f.preview));
+    latest.current = [];
+    nextImage.current = 1;
     setItems([]);
   }
-  const ready = items.flatMap((f) => (f.state === "ready" && f.attachment ? [f.attachment] : []));
+  const ready = items.flatMap((f) => (f.state === "ready" && f.attachment ? [{ ...f.attachment, n: f.n }] : []));
   return { items, add, remove, clear, ready, uploading: items.some((f) => f.state === "uploading"), failed: items.some((f) => f.state === "failed") };
 }
 
 /**
  * Writes a message to the agent from the dashboard: Enter sends, Shift+Enter starts a new line. Files can be pasted,
- * dropped or picked; images reach Claude as its own [Image #N] attachments, other files as `@` mentions. Typing / at
- * the start lists the session's skills and commands, as Claude Code's own menu does.
+ * dropped or picked; images reach Claude as its own [Image #N] attachments, other files as `@` mentions. Image
+ * references can be positioned in the text. Typing / at the start lists the session's skills and commands, as
+ * Claude Code's own menu does.
  */
 export function PromptComposer({ sessionId, sessionStatus, blocked = false, suggestion, onSent, send = sendInput, upload = uploadAttachment, loadSkills = fetchSkills }: Props) {
   const [text, setText] = useState("");
@@ -107,7 +113,7 @@ export function PromptComposer({ sessionId, sessionStatus, blocked = false, sugg
   const [active, setActive] = useState(0);
   /** The text the menu was closed at (Esc); typing opens it again. */
   const [dismissed, setDismissed] = useState<string>();
-  const files = useAttachments(sessionId, upload);
+  const files = useAttachments(sessionId, upload, (n) => setText((current) => removeToken(current, n)));
   const query = slashQuery(text);
   const skills = useSkills(sessionId, query !== undefined, loadSkills);
   const matches = useMemo(() => (skills.kind === "ready" && query !== undefined ? matchSkills(skills.skills, query) : []), [skills, query]);
@@ -136,7 +142,7 @@ export function PromptComposer({ sessionId, sessionStatus, blocked = false, sugg
     input.current?.focus();
     setStatus({ kind: "sending" });
     try {
-      await send(sessionId, text, files.ready.map((a) => a.path));
+      await send(sessionId, positionalText(text, files.ready.flatMap((a) => a.image && a.n !== undefined ? [a.n] : [])), files.ready.map((a) => a.path));
       setText((current) => remainingDraft(current, text));
       files.clear();
       setStatus({ kind: "sent", sessionStatus: sentWhile });
@@ -179,11 +185,28 @@ export function PromptComposer({ sessionId, sessionStatus, blocked = false, sugg
     if (e.key === "Enter" && !e.shiftKey) void submit(e);
   }
 
+  function addFiles(added: File[]) {
+    const tokens = files.add(added);
+    if (!tokens.length) return;
+    const start = input.current?.selectionStart ?? text.length;
+    const end = input.current?.selectionEnd ?? text.length;
+    const next = insertTokens(text, start, end, tokens);
+    edit(next.text);
+    requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(next.caret, next.caret); });
+  }
+
+  function removeFile(key: string) {
+    if (sending) return;
+    const n = files.items.find((f) => f.key === key)?.n;
+    if (n !== undefined) edit(removeToken(text, n));
+    files.remove(key);
+  }
+
   function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
     const pasted = [...e.clipboardData.files];
     if (!pasted.length) return;
     e.preventDefault();
-    if (!sending) files.add(pasted);
+    if (!sending) addFiles(pasted);
   }
 
   /** The system file picker, from a detached input: nothing to keep in the form, and the same file can be picked again. */
@@ -191,7 +214,7 @@ export function PromptComposer({ sessionId, sessionStatus, blocked = false, sugg
     const input = document.createElement("input");
     input.type = "file";
     input.multiple = true;
-    input.onchange = () => files.add([...(input.files ?? [])]);
+    input.onchange = () => addFiles([...(input.files ?? [])]);
     input.click();
   }
 
@@ -223,7 +246,7 @@ export function PromptComposer({ sessionId, sessionStatus, blocked = false, sugg
         e.preventDefault();
         setDragging(false);
         if (sending) return;
-        files.add([...e.dataTransfer.files]);
+        addFiles([...e.dataTransfer.files]);
       }}
       className={cn("flex flex-col gap-2 rounded-md", dragging && "outline-2 outline-offset-4 outline-ring outline-dashed")}
       data-prompt-composer
@@ -231,7 +254,7 @@ export function PromptComposer({ sessionId, sessionStatus, blocked = false, sugg
       <label htmlFor={`${hintId}-input`} className="sr-only">
         Message the agent
       </label>
-      {files.items.length ? <AttachmentList items={files.items} onRemove={(key) => { if (!sending) files.remove(key); }} /> : null}
+      {files.items.length ? <AttachmentList items={files.items} onRemove={removeFile} /> : null}
       {suggestion && !text && !sending && !blocked ? (
         <div className="flex min-w-0 items-center gap-2" data-suggestion>
           <span className="shrink-0 text-xs text-muted-foreground">Suggested</span>

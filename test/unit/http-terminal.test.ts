@@ -492,21 +492,86 @@ describe("POST /api/sessions/:id/input: type a message into the session", () => 
     start({ terminal: { run: okRun, open: fakeOpen, env: {} } });
   });
 
-  test("direct typing uses terminal guards and the same paste sequence", () => {
+  test("direct typing uses terminal guards and the same paste sequence", async () => {
     const deps = { store, terminal: { run: okRun } };
-    expect(typeMessage(deps, "live", "hello")).toEqual({ ok: true });
+    expect(await typeMessage(deps, "live", "hello")).toEqual({ ok: true });
     expect(calls.map((c) => c[2])).toEqual(["load-buffer", "paste-buffer", "send-keys"]);
     calls = [];
     const blocked: TmuxRun = (args) => args.includes("display-message")
       ? { code: 0, stdout: "1", stderr: "" } : okRun(args);
-    expect(typeMessage({ store, terminal: { run: blocked } }, "live", "hello")).toMatchObject({ ok: false, status: 409 });
+    expect(await typeMessage({ store, terminal: { run: blocked } }, "live", "hello")).toMatchObject({ ok: false, status: 409 });
     expect(calls).toEqual([]);
     const dialog: TmuxRun = (args) => args.includes("capture-pane")
       ? { code: 0, stdout: "Do you want to proceed?", stderr: "" } : okRun(args);
-    expect(typeMessage({ store, terminal: { run: dialog } }, "live", "hello")).toMatchObject({ ok: false, status: 409 });
+    expect(await typeMessage({ store, terminal: { run: dialog } }, "live", "hello")).toMatchObject({ ok: false, status: 409 });
     store.putSession({ ...store.getSession("live")!, status: "needs_approval" });
-    expect(typeMessage(deps, "live", "hello")).toMatchObject({ ok: false, status: 409 });
+    expect(await typeMessage(deps, "live", "hello")).toMatchObject({ ok: false, status: 409 });
     expect(calls).toEqual([]);
+  });
+
+  test("waits for new images and falls back on timeout", async () => {
+    const box = (n: number) => `────────────────────\n❯ ${Array.from({ length: n }, (_, i) => `[Image #${i + 7}]`).join(" ")}\n────────────────────`;
+    for (const baseline of [0, 1]) {
+      const commands: string[] = [];
+      let captures = 0;
+      const run: TmuxRun = (args) => {
+        const command = args[2]!;
+        commands.push(command);
+        if (command === "display-message") return { code: 0, stdout: "0", stderr: "" };
+        if (command === "capture-pane") return { code: 0, stdout: box(++captures < 4 ? baseline : baseline + 1), stderr: "" };
+        return { code: 0, stdout: "", stderr: "" };
+      };
+      expect(await typeMessage({ store, terminal: { run }, pollMs: 1, waitMs: 100 }, "live", "look", [{ path: "/image", image: true }])).toEqual({ ok: true });
+      expect(captures).toBe(4);
+      expect(commands.at(-1)).toBe("send-keys");
+      expect(commands.lastIndexOf("capture-pane")).toBeGreaterThan(commands.lastIndexOf("paste-buffer"));
+    }
+    const commands: string[] = [];
+    const run: TmuxRun = (args) => { commands.push(args[2]!); return { code: 0, stdout: args.includes("display-message") ? "0" : box(0), stderr: "" }; };
+    expect(await typeMessage({ store, terminal: { run }, waitMs: 2, pollMs: 1 }, "live", "look", [{ path: "/image", image: true }])).toEqual({ ok: true });
+    expect(commands.at(-1)).toBe("send-keys");
+    expect(commands.filter((c) => c === "capture-pane").length).toBeGreaterThan(2);
+    commands.length = 0;
+    await typeMessage({ store, terminal: { run } }, "live", "look");
+    expect(commands).toEqual(["display-message", "capture-pane", "load-buffer", "paste-buffer", "send-keys"]);
+  });
+
+  test("serializes concurrent image sends to the same pane", async () => {
+    const commands: string[] = [];
+    let imagePending = false;
+    let release!: () => void;
+    let waiting!: () => void;
+    const paused = new Promise<void>((resolve) => { release = resolve; });
+    const reachedWait = new Promise<void>((resolve) => { waiting = resolve; });
+    let sleeps = 0;
+    const run: TmuxRun = (args, input) => {
+      const command = args[2]!;
+      commands.push(input === undefined ? command : `${command}:${input}`);
+      if (command === "display-message") return { code: 0, stdout: "0", stderr: "" };
+      if (command === "load-buffer" && input?.startsWith("/image")) imagePending = true;
+      if (command === "send-keys") imagePending = false;
+      const screen = `────────────────────\n❯ ${imagePending ? "[Image #7]" : ""}\n────────────────────`;
+      return { code: 0, stdout: command === "capture-pane" ? screen : "", stderr: "" };
+    };
+    const deps = { store, terminal: { run }, waitMs: 1000, sleep: async () => { if (++sleeps === 1) { waiting(); await paused; } } };
+    const first = typeMessage(deps, "live", "first", [{ path: "/image1", image: true }]);
+    await reachedWait;
+    const second = typeMessage(deps, "live", "second", [{ path: "/image2", image: true }]);
+    await Promise.resolve();
+    expect(commands.filter((command) => command === "display-message")).toHaveLength(1);
+    expect(commands).not.toContain("load-buffer:second ");
+    release();
+    expect(await Promise.all([first, second])).toEqual([{ ok: true }, { ok: true }]);
+    expect(commands.indexOf("send-keys")).toBeLessThan(commands.indexOf("load-buffer:second "));
+    expect(commands.filter((command) => command === "send-keys")).toHaveLength(2);
+  });
+
+  test("a rejected send does not block the next send", async () => {
+    const rejected = typeMessage({ store, terminal: { run: okRun }, sleep: async () => { throw new Error("sleep failed"); } }, "live", "first", [{ path: "/image", image: true }]);
+    const next = typeMessage({ store, terminal: { run: okRun } }, "live", "second");
+    await expect(rejected).rejects.toThrow("sleep failed");
+    expect(await next).toEqual({ ok: true });
+    expect(calls.at(-1)?.at(-1)).toBe("Enter");
   });
 
   test("pastes the text as one bracketed paste into the pane, then presses Enter", async () => {
@@ -568,7 +633,7 @@ describe("attachments: files saved for a message, then sent with it", () => {
   const pastes = () => calls.filter((c) => c[2] === "load-buffer").map((c) => c.at(-1));
   let uploads: string;
   let calls: string[][];
-  const okRun: TmuxRun = (args, input) => args.includes("display-message") ? { code: 0, stdout: "0", stderr: "" } : args.includes("capture-pane") ? { code: 0, stdout: "", stderr: "" } : (calls.push(input === undefined ? args : [...args, input]), { code: 0, stdout: "", stderr: "" });
+  const okRun: TmuxRun = (args, input) => args.includes("display-message") ? { code: 0, stdout: "0", stderr: "" } : args.includes("capture-pane") ? { code: 0, stdout: `────────────────────\n❯ ${calls.some((c) => c.includes("paste-buffer")) ? "[Image #1]" : ""}\n────────────────────`, stderr: "" } : (calls.push(input === undefined ? args : [...args, input]), { code: 0, stdout: "", stderr: "" });
   beforeEach(() => {
     calls = [];
     uploads = join(tmp(), "uploads");

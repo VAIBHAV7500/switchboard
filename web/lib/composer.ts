@@ -32,3 +32,26 @@ export function formatBytes(n: number): string {
   if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+/** Image references use stable draft numbers until the message is sent. */
+export const imageToken = (n: number): string => `[Image #${n}]`;
+
+/** Replace a selection with spaced image tokens and return the new caret position. */
+export function insertTokens(text: string, start: number, end: number, tokens: string[]): { text: string; caret: number } {
+  if (!tokens.length) return { text, caret: start };
+  const insertion = `${start && !/\s/.test(text[start - 1]!) ? " " : ""}${tokens.join(" ")} `;
+  return { text: text.slice(0, start) + insertion + text.slice(end), caret: start + insertion.length };
+}
+
+/** Remove every occurrence of an image reference and an adjacent space. */
+export function removeToken(text: string, n: number): string {
+  return text.replace(new RegExp(` ?\\[Image #${n}\\] ?`, "g"), (match, offset: number) => match.startsWith(" ") && match.endsWith(" ") && offset > 0 ? " " : "");
+}
+
+/** Map stable draft image numbers to their positions in the attachment list. */
+export function positionalText(text: string, numbers: number[]): string {
+  return text.replace(/\[Image #(\d+)\]/g, (token, n: string) => {
+    const index = numbers.indexOf(Number(n));
+    return index < 0 ? token : imageToken(index + 1);
+  });
+}
