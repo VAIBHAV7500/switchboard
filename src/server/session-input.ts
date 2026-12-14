@@ -1,7 +1,7 @@
 import type { SessionState } from "../core/types";
 import type { Store } from "./db";
 import type { TermTarget, Ctx } from "./http";
-import { captureCommand, checkSocket, isPaneId, promptInputCommands, type InputAttachment } from "./tmux";
+import { captureCommand, checkSocket, enterCommand, imagesInInputBox, isPaneId, promptInputCommands, type InputAttachment } from "./tmux";
 
 type InputDeps = { terminal: Pick<NonNullable<Ctx["deps"]["terminal"]>, "run" | "uid"> };
 type Problem = { ok: false; status: number; error: string };
@@ -23,20 +23,48 @@ export function readScreen(deps: InputDeps, session: SessionState): { ok: true; 
   return result.code === 0 ? { ok: true, text: result.stdout } : { ok: false, error: "Could not read the session’s screen from tmux." };
 }
 
+/** Pending sends by tmux target; a rejected send must not prevent the next one. */
+const inputQueues = new Map<string, Promise<void>>();
+
 /** Type into a session using the same terminal guards as the dashboard. */
-export function typeMessage(deps: { store: Store; terminal: Pick<NonNullable<Ctx["deps"]["terminal"]>, "run" | "uid"> }, id: string, text: string, attachments: InputAttachment[] = []): { ok: true } | { ok: false; status: number; error: string } {
+export async function typeMessage(deps: { store: Store; terminal: Pick<NonNullable<Ctx["deps"]["terminal"]>, "run" | "uid">; waitMs?: number; pollMs?: number; sleep?: (ms: number) => Promise<void> }, id: string, text: string, attachments: InputAttachment[] = []): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
   const resolved = resolveSessionTarget(deps.store.getSession(id), id);
   if (!resolved.ok) return resolved;
   const target = resolved.target;
+  const key = `${target.sock}\n${target.pane}`;
+  const previous = inputQueues.get(key) ?? Promise.resolve();
+  const result = previous.then(() => typeMessageInTarget(deps, id, text, attachments, target));
+  const tail = result.then(() => {}, () => {});
+  inputQueues.set(key, tail);
+  void tail.then(() => { if (inputQueues.get(key) === tail) inputQueues.delete(key); });
+  return result;
+}
+
+async function typeMessageInTarget(deps: { store: Store; terminal: Pick<NonNullable<Ctx["deps"]["terminal"]>, "run" | "uid">; waitMs?: number; pollMs?: number; sleep?: (ms: number) => Promise<void> }, id: string, text: string, attachments: InputAttachment[], target: TermTarget): Promise<{ ok: true } | Problem> {
+  const resolved = resolveSessionTarget(deps.store.getSession(id), id);
+  if (!resolved.ok) return resolved;
+  if (resolved.target.sock !== target.sock || resolved.target.pane !== target.pane) return { ok: false, status: 409, error: "the session's tmux target changed; send again" };
   if (!isPaneId(target.pane)) return { ok: false, status: 400, error: "invalid tmux pane" };
   const sock = checkSocket(target.sock, deps.terminal.uid);
   if (!sock.ok) return { ok: false, status: 409, error: `tmux socket rejected (${sock.reason})` };
   const guard = typingProblem(deps, id, target);
   if (guard) return { ok: false, ...guard };
+  const imageCount = attachments.filter((a) => a.image).length;
+  const baseline = imageCount ? imagesInInputBox(deps.terminal.run(captureCommand(target.sock, target.pane)).stdout) ?? 0 : 0;
   for (const command of promptInputCommands(target.sock, target.pane, text, attachments)) {
     const r = deps.terminal.run(command.args, command.input);
     if (r.code !== 0) return { ok: false, status: 502, error: `could not type into the session (${r.stderr.trim() || `tmux exit ${r.code}`})` };
   }
+  if (imageCount) {
+    const deadline = Date.now() + (deps.waitMs ?? 5000);
+    while (Date.now() < deadline) {
+      await (deps.sleep ?? Bun.sleep)(Math.min(deps.pollMs ?? 50, Math.max(0, deadline - Date.now())));
+      const screen = deps.terminal.run(captureCommand(target.sock, target.pane));
+      if (screen.code === 0 && (imagesInInputBox(screen.stdout) ?? -1) >= baseline + imageCount) break;
+    }
+  }
+  const result = deps.terminal.run(enterCommand(target.sock, target.pane));
+  if (result.code !== 0) return { ok: false, status: 502, error: `could not type into the session (${result.stderr.trim() || `tmux exit ${result.code}`})` };
   return { ok: true };
 }
 

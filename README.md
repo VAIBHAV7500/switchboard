@@ -158,6 +158,7 @@ Any session running in tmux can be opened as a live terminal in its Terminal sec
   - **One row per PR, issue, Jira issue or Confluence page:** links to its comments, reviews, file views or with a query or `#fragment` fold into it, and the row opens the item itself. A Confluence page is named by the title in its address, or else `Page <id> in <SPACE>` until a link that carries the title turns up.
   - **Links in shell and MCP output:** only the recognised kinds above (so `gh pr create`'s PR is caught, search results are not).
   - **Documents:** plan files and documents Claude writes (`.md`, `.txt`, `.html`, `.pdf`, …); code files are left out.
+  - **Read documents here:** click a plan or document (Markdown, text, CSV, HTML as source) to read it in the Artifacts tab, Markdown rendered with its code blocks and diagrams; **Artifacts** returns to the list. It shows the file as it is now (with when it was last modified), up to 1 MB. Images aren't shown and relative links aren't followed. PDFs and code files can only be copied.
   - Never scanned: Read/Grep/web-search output, failed tool calls, subagent lines and text the system injects.
 - **Hover** a row to read a label the sidebar cuts short (`acme/api#323`). **Copy** puts the URL or the absolute path on the clipboard, to paste into another session. Clicking anywhere on a link's row (or Tab to it and Enter) opens it in a new tab; ⌘/middle-click and right-click → Copy Link Address work as on any link.
 - **Filter by source:** when a session's artifacts come from more than one place, the tab shows a chip per source with its count (**Your prompts**, **Claude's replies**, **Tool output**, **Files Claude wrote**); press one or several to narrow the list, **Clear** to see it all again. Each artifact counts under where it was first seen, so a PR Claude opened with `gh` stays under Tool output even after you paste it back. The sidebar always lists everything.
@@ -192,6 +193,7 @@ Switchboard is a local tool for one user. The browser terminal is shell access a
   - Invisible and direction-changing characters in a request are shown as `⟨U+…⟩`.
   - `sb status` strips escape sequences.
   - Artifacts are read only from the session's own `.jsonl` transcript; links open with `rel="noopener noreferrer"`.
+  - A document is opened only if the session's transcript shows Claude wrote it (or it is its plan), it is a regular file (not a symlink) of a readable type, and only its first 1 MB is read; Markdown is rendered without raw HTML or images.
   - A dashboard decision is a file named by a random id that only the hook waiting for it reads. Requests too large to show can't be approved from the dashboard.
 - **Hooks fail open, and a project can't hijack them:**
   - Hooks never write to stdout (except the approval hook's own decision), always exit 0, and never touch the network.
@@ -259,6 +261,7 @@ Everything stays on this machine; Switchboard makes no network requests (except 
 | `GET /api/usage?days=` | `{today, todayUsd, days, rateLimits}` (1–90 days, local dates) |
 | `WS /api/stream` | `{type: "session" \| "usage" \| "approval" \| "settings", …}` live updates (`settings` when AFK mode or the connected apps change, from any tab or `sb afk`) |
 | `GET /api/sessions/:id/artifacts` | links and documents detected in the session's transcript `{artifacts: [{value, kind, label, origin, count, firstSeen?, lastSeen?}]}` |
+| `GET /api/sessions/:id/document?path=<abs>` | the text of a plan or document the session wrote `{path, name, format, text, size, mtime, truncated}`; only paths in its artifacts, no symlinks, first 1 MB |
 | `GET /api/approvals` · `POST /api/approvals/:id` `{decision}` | waiting permission requests · answer one (`allow`/`deny`; 409 if already answered) |
 | `POST /api/sessions` `{name, dir}` · `/:id/resume` | start `claude` in tmux · resume an ended session in tmux |
 | `GET /api/integrations` · `POST /api/integrations/:kind` `{…credentials}` · `/:kind/check` `{…credentials}` · `/:kind/disconnect` · `/:kind/test` | Slack and Telegram for AFK mode: each one's state (never its tokens) · connect (Telegram then waits for its pairing link) · test credentials without saving them → `{detail}` · forget · send a test message. The others answer the new states |

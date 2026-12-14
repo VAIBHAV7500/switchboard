@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { argLiteral, attachArgs, checkSocket, clampSize, formatLiteral, isPaneId, killSessionCommand, ownedSessions, paneLocation, promptInputCommands, serverArgs, terminalEnv, tmuxRunner, webSessionName, type TmuxRun } from "../../src/server/tmux";
+import { argLiteral, attachArgs, checkSocket, clampSize, formatLiteral, isPaneId, killSessionCommand, enterCommand, imagesInInputBox, ownedSessions, paneLocation, promptInputCommands, serverArgs, terminalEnv, tmuxRunner, webSessionName, type TmuxRun } from "../../src/server/tmux";
 import { tmp } from "../helpers";
 
 const dir = tmp("sbtmux-");
@@ -195,6 +195,29 @@ describe("promptInputCommands", () => {
     const commands = promptInputCommands("/s", "%3", text, [], () => "b");
     expect(commands[0]).toEqual({ args: ["-S", "/s", "load-buffer", "-b", "b", "-"], input: text });
     expect(commands[1]?.args).toEqual(["-S", "/s", "paste-buffer", "-p", "-d", "-b", "b", "-t", "%3"]);
-    expect(commands[2]?.args.at(-1)).toBe("Enter");
+    expect(commands).toHaveLength(2);
+  });
+});
+
+
+describe("inline image pastes", () => {
+  const images = [{ path: "/one.png", image: true }, { path: "/two.png", image: true }];
+  const parts = (text: string, attachments = images) => promptInputCommands("/s", "%3", text, attachments, () => "b").flatMap((c) => c.input === undefined ? [] : [c.input]);
+  test("orders text, tokens, unmatched images, and literal references", () => {
+    expect(parts("hello", [])).toEqual(["hello"]);
+    expect(parts("hello", images.slice(0, 1))).toEqual(["hello ", "/one.png"]);
+    expect(parts("A [Image #1] B [Image #2]")).toEqual(["A ", "/one.png", " B ", "/two.png"]);
+    expect(parts("[Image #1] look", images.slice(0, 1))).toEqual(["/one.png", " look "]);
+    expect(parts("[Image #2]")).toEqual(["/two.png", "/one.png"]);
+    expect(parts("[Image #3]", images.slice(0, 1))).toEqual(["[Image #3] ", "/one.png"]);
+    expect(parts("[Image #1] ... [Image #1]", images.slice(0, 1))).toEqual(["/one.png", " ... [Image #1] "]);
+    expect(parts("A [Image #1] B [Image #2]", [...images, { path: "/file", image: false }])).toEqual(["A ", "/one.png", " B @/file ", "/two.png"]);
+    expect(enterCommand("/s", "%3")).toEqual(["-S", "/s", "send-keys", "-t", "%3", "Enter"]);
+  });
+  test("counts references only in the last box, including multiline and styles", () => {
+    const rule = "─".repeat(20);
+    expect(imagesInInputBox(`${rule}\n❯ \n${rule}`)).toBe(0);
+    expect(imagesInInputBox(`❯ old [Image #9]\n  ⎿  [Image #9]\n${rule}\n❯ \x1b[2m[Image #1]\x1b[0m\n[Image #2]\n${rule}\nfooter`)).toBe(2);
+    expect(imagesInInputBox("no box [Image #1]")).toBeUndefined();
   });
 });

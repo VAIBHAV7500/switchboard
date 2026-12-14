@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { fetchSkills, RequestFailed, sendInput, SignedOutError, uploadAttachment } from "../../web/lib/api";
-import { formatBytes, matchSkills, slashQuery } from "../../web/lib/composer";
+import { formatBytes, imageToken, insertTokens, matchSkills, positionalText, removeToken, slashQuery } from "../../web/lib/composer";
 import { ActivitySection } from "../../web/components/session/ActivitySection";
 import { AttachmentList } from "../../web/components/session/AttachmentList";
 import { PromptComposer, sentHint } from "../../web/components/session/PromptComposer";
@@ -219,4 +219,22 @@ test("suggestion is offered only when the composer is available", () => {
   expect(html).toContain('title="done now"');
   expect(renderToStaticMarkup(<PromptComposer sessionId="s1" suggestion="done now" blocked />)).not.toContain("data-suggestion");
   expect(renderToStaticMarkup(<PromptComposer sessionId="s1" />)).not.toContain("data-suggestion");
+});
+
+
+describe("image reference helpers", () => {
+  test("inserts at the selection with spacing and a caret", () => {
+    expect(insertTokens("", 0, 0, [imageToken(1)])).toEqual({ text: "[Image #1] ", caret: 11 });
+    expect(insertTokens("abcd", 2, 2, [imageToken(1)])).toEqual({ text: "ab [Image #1] cd", caret: 14 });
+    expect(insertTokens("a bc", 2, 4, [imageToken(1), imageToken(2)])).toEqual({ text: "a [Image #1] [Image #2] ", caret: 24 });
+  });
+  test("removes references without doubling adjacent spaces", () => {
+    expect(removeToken("[Image #1] hello", 1)).toBe("hello");
+    expect(removeToken("a [Image #1] b", 1)).toBe("a b");
+    expect(removeToken("a [Image #1]", 1)).toBe("a");
+    expect(removeToken("unchanged", 1)).toBe("unchanged");
+  });
+  test("maps stable image numbers to attachment positions", () => {
+    expect(positionalText("[Image #2] [Image #5] [Image #9] [Image #2]", [2, 5])).toBe("[Image #1] [Image #2] [Image #9] [Image #1]");
+  });
 });

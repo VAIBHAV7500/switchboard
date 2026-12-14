@@ -1,3 +1,5 @@
+import type { DocumentFormat } from "./documents";
+
 export const SESSION_STATUSES = ["idle", "working", "background", "needs_approval", "waiting_for_input", "compacting", "error", "ended"] as const;
 export type SessionStatus = (typeof SESSION_STATUSES)[number];
 
@@ -274,3 +276,5 @@ export interface Approval {
  * (plugin-marketplace/sb/scripts/sb-approve.ts, self-contained) keeps an identical copy; a test checks it.
  */
 export const TERMINAL_ONLY_TOOLS: readonly string[] = ["ExitPlanMode"];
+
+export type SessionDocument = { path: string; name: string; format: DocumentFormat; text: string; size: number; mtime: string; truncated: boolean };

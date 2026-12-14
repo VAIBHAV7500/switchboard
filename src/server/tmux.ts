@@ -180,22 +180,55 @@ export const mention = (path: string): string => (/\s/.test(path) ? `@"${path}"`
 const newBuffer = () => `sb-input-${randomBytes(4).toString("hex")}`;
 
 /**
- * tmux commands that type a message into `pane` and press Enter. Each part goes in as a bracketed paste (newlines
- * stay part of the message) through a one-off buffer: first the text with an `@` mention per file, then each image's
- * bare path on its own, which Claude Code turns into [Image #N]. With attachments the text ends in a space, so a
- * trailing mention can't leave Claude's file menu open to take the Enter, and the first image doesn't run into the text.
+ * Each part is a bracketed paste through a one-off buffer. [Image #k] places the k-th image attachment
+ * (1-based, counting images only) at that position; unmatched and duplicate tokens remain literal, and images
+ * without a token follow the text. Non-image files become @ mentions on the last text part.
+ *
+ * With attachments, text before an image or at the end gets a trailing space: a mention cannot leave Claude's file
+ * menu open to take Enter, and an image path cannot run into text. Enter is not included: callers send enterCommand,
+ * and typeMessage waits until the images show before doing so.
  */
 export function promptInputCommands(sock: string, pane: string, text: string, attachments: InputAttachment[] = [], buffer = newBuffer): { args: string[]; input?: string }[] {
-  const lead = [text, ...attachments.filter((a) => !a.image).map((a) => mention(a.path))].filter(Boolean).join(" ");
-  const pastes = [...(lead ? [attachments.length ? `${lead} ` : lead] : []), ...attachments.filter((a) => a.image).map((a) => a.path)];
-  const typed = pastes.flatMap((part) => {
+  const images = attachments.filter((a) => a.image);
+  const used = new Set<number>();
+  const parts: { text: string; image: boolean }[] = [];
+  let last = 0;
+  for (const match of text.matchAll(/\[Image #(\d+)\]/g)) {
+    const index = Number(match[1]) - 1;
+    if (!images[index] || used.has(index)) continue;
+    const segment = text.slice(last, match.index);
+    if (segment) parts.push({ text: segment, image: false });
+    parts.push({ text: images[index]!.path, image: true });
+    used.add(index);
+    last = match.index! + match[0].length;
+  }
+  if (text.slice(last)) parts.push({ text: text.slice(last), image: false });
+  const mentions = attachments.filter((a) => !a.image).map((a) => mention(a.path)).join(" ");
+  if (mentions) {
+    const lastText = parts.findLast((part) => !part.image);
+    if (lastText) lastText.text += `${lastText.text && !/\s$/.test(lastText.text) ? " " : ""}${mentions}`;
+    else parts.push({ text: mentions, image: false });
+  }
+  images.forEach((image, index) => { if (!used.has(index)) parts.push({ text: image.path, image: true }); });
+  return parts.flatMap((part, index) => {
+    const value = attachments.length && !part.image && (index === parts.length - 1 || parts[index + 1]?.image) && !/\s$/.test(part.text) ? `${part.text} ` : part.text;
     const b = buffer();
     return [
-      { args: ["-S", sock, "load-buffer", "-b", b, "-"], input: part },
+      { args: ["-S", sock, "load-buffer", "-b", b, "-"], input: value },
       { args: ["-S", sock, "paste-buffer", "-p", "-d", "-b", b, "-t", pane] },
     ];
   });
-  return [...typed, { args: ["-S", sock, "send-keys", "-t", pane, "Enter"] }];
+}
+
+/** Submit the current prompt. */
+export const enterCommand = (sock: string, pane: string): string[] => ["-S", sock, "send-keys", "-t", pane, "Enter"];
+
+/** Count image references only within the last visible input box. */
+export function imagesInInputBox(screen: string): number | undefined {
+  const lines = screen.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "").replace(/\x1b\[[0-9;]*m/g, "").split("\n").slice(-40);
+  const rules = lines.flatMap((line, index) => /^─{10,}(?: .+ ─+)?$/.test(line.trim()) ? [index] : []);
+  if (rules.length < 2) return undefined;
+  return [...lines.slice(rules[rules.length - 2]! + 1, rules[rules.length - 1]).join("\n").matchAll(/\[Image #\d+\]/g)].length;
 }
 
 /** Shift+Tab: Claude's own key for cycling the permission mode. */
