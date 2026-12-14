@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { truncateStrings } from "../../plugin-marketplace/sb/scripts/sb-hook";
 import type { SaidText } from "../../src/core/types";
-import { canRetryTurns, DETAILS_REFRESH_MS, refetchDelay } from "../../web/components/session/ActivitySection";
+import { canRetryTurns, DETAILS_REFRESH_MS, detailsPoll, refetchDelay } from "../../web/components/session/ActivitySection";
 import { replyToggleLabel, retryMessage, TurnsBlock, TurnSteps } from "../../web/components/session/TurnsBlock";
 import { parsePatch } from "../../web/lib/diff";
 import { retryText, type Step, type Turn } from "../../web/lib/turns";
@@ -275,6 +275,12 @@ describe("refetchDelay: the transcript is re-read at most every DETAILS_REFRESH_
     expect(refetchDelay(10_000, 10_500)).toBe(DETAILS_REFRESH_MS - 500);
     expect(refetchDelay(10_000, 10_000 + DETAILS_REFRESH_MS + 1)).toBe(0);
   });
+});
+
+test("detailsPoll follows the events array only for a running turn", () => {
+  const events: Parameters<typeof detailsPoll>[1] = [];
+  expect(detailsPoll("running", events)).toBe(events);
+  for (const status of ["done", "waiting", "other", undefined]) expect(detailsPoll(status, events)).toBeUndefined();
 });
 
 test("a pasted prompt is summarized and its full text is available in a disclosure", () => {

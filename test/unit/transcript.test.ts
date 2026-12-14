@@ -7,6 +7,8 @@ import { tmp } from "../helpers";
 const j = (o: unknown) => JSON.stringify(o) + "\n";
 const say = (text: string, ts = "2026-11-29T10:00:00.000Z", extra: Record<string, unknown> = {}) =>
   j({ type: "assistant", timestamp: ts, message: { content: [{ type: "text", text }, { type: "tool_use", name: "Read" }] }, ...extra });
+const thinking = (text: string, extra: Record<string, unknown> = {}) =>
+  j({ type: "assistant", message: { content: [{ type: "thinking", thinking: text, signature: "sig" }] }, ...extra });
 const file = (body: string) => {
   const path = join(tmp(), "t.jsonl");
   writeFileSync(path, body);
@@ -65,6 +67,16 @@ describe("scanTranscript", () => {
     const sub = j({ type: "assistant", isSidechain: true, message: { content: [{ type: "tool_use" }] } });
     expect(scanTranscript(file(tool + say("Checking") + tool + tool + sub)).toolsSince).toBe(3);
     expect(scanTranscript(file(tool + tool)).toolsSince).toBe(2);
+  });
+
+  test("thinking updates set clipped first-sentence narration and reset tools since; other modes do not", () => {
+    const tool = j({ type: "assistant", message: { content: [{ type: "tool_use" }] } });
+    const update = "The dashboard reproduces the bug and now I am checking the transcript. Then I'll fix it.";
+    const s = scanTranscript(file(tool + tool + thinking(update, { thinkingDisplay: "updates" }) + tool + thinking("Hidden", { thinkingDisplay: "omitted" }) + thinking("Also hidden")));
+    expect(s.narration).toBe("The dashboard reproduces the bug and now I am checking the transcript.");
+    expect(s.toolsSince).toBe(1);
+    expect(scanTranscript(file(thinking("x".repeat(500), { thinkingDisplay: "updates" }))).narration).toHaveLength(NARRATION_MAX);
+    expect(scanTranscript(file(thinking("Hidden", { thinkingDisplay: "omitted" }) + thinking("Also hidden"))).narration).toBeUndefined();
   });
 
   test("completed and failed task enqueues do not count as killed tasks", () => {
@@ -126,6 +138,20 @@ describe("turnDetails", () => {
   });
 
   describe("said: everything Claude wrote in a turn", () => {
+    test("visible thinking updates join text blocks in order and lead into the next call", () => {
+      const update = j({ type: "assistant", thinkingDisplay: "updates", message: { content: [{ type: "text", text: "First." }, { type: "thinking", thinking: "Checking now.", signature: "sig" }, { type: "text", text: "Next." }] } });
+      const details = turnDetails(file(user("p") + update + call("t1")));
+      expect(details.replies).toEqual({ p: "First.\nChecking now.\nNext." });
+      expect(details.said).toEqual({ p: [{ text: "First.\nChecking now.\nNext.", before: "t1" }] });
+    });
+
+    test("empty, hidden and sidechain thinking never appear as said or replies", () => {
+      const body = user("p") + thinking("", { thinkingDisplay: "updates" }) + thinking("  ", { thinkingDisplay: "updates" }) + thinking("Hidden", { thinkingDisplay: "omitted" }) + thinking("Hidden too") + thinking("Sidechain", { thinkingDisplay: "updates", isSidechain: true });
+      const details = turnDetails(file(body));
+      expect(details.said).toEqual({});
+      expect(details.replies).toEqual({});
+    });
+
     test("each text is tied to the tool call it led into; the last, with no call after it, to none", () => {
       const body = user("p1") + reply("Looking at the tests.") + call("t1") + user("p1") + reply("Now the fix.") + reply("And one more check.") + call("t2") + user("p1") + reply("All done.");
       expect(turnDetails(file(body)).said).toEqual({
