@@ -7,7 +7,7 @@ import type { Store } from "../db";
 import { resolveSessionTarget, typeMessage, typingProblem } from "../session-input";
 import { applyTranscript } from "../ingest";
 import { ended } from "../liveness";
-import { captureCommand, captureStyledCommand, suggestionFromScreen, draftFromScreen, checkSocket, cleanInput, cycleModeCommand, isPaneId, killSessionCommand, MAX_INPUT_CHARS, modeFromScreen, ownedSessions, promptInputCommands, type InputAttachment } from "../tmux";
+import { captureCommand, captureStyledCommand, suggestionFromScreen, draftFromScreen, checkSocket, cleanInput, cycleModeCommand, enterCommand, isPaneId, killSessionCommand, MAX_INPUT_CHARS, modeFromScreen, ownedSessions, promptInputCommands, type InputAttachment } from "../tmux";
 import type { Ctx, TermTarget } from "../http";
 import { json, notFound, readCapped, readJson } from "./shared";
 
@@ -67,7 +67,7 @@ export async function inputRoute(req: Request, ctx: Ctx, id: string): Promise<Re
   const text = cleaned.trim() ? cleaned : "";
   if (!text && !attachments.length) return json({ error: "text is empty" }, 400);
   if (text.length > MAX_INPUT_CHARS) return json({ error: `text is longer than ${MAX_INPUT_CHARS} characters` }, 413);
-  const result = typeMessage({ store: ctx.deps.store, terminal: t }, id, text, attachments);
+  const result = await typeMessage({ store: ctx.deps.store, terminal: t }, id, text, attachments);
   if (!result.ok) return json({ error: result.error }, result.status);
   const extra = attachments.length ? ` with ${attachments.length} attachment(s)` : "";
   ctx.deps.log?.(`sb: sent a message to ${id} from the dashboard${extra}`);
@@ -125,6 +125,8 @@ export async function renameRoute(req: Request, ctx: Ctx, id: string): Promise<R
     const r = t.run(command.args, command.input);
     if (r.code !== 0) return json({ error: `could not type into the session (${r.stderr.trim() || `tmux exit ${r.code}`})` }, 502);
   }
+  const enter = t.run(enterCommand(target.sock, target.pane));
+  if (enter.code !== 0) return json({ error: `could not type into the session (${enter.stderr.trim() || `tmux exit ${enter.code}`})` }, 502);
   return readBackName(ctx, id, name);
 }
 
@@ -175,6 +177,8 @@ export async function setSettingRoute(req: Request, ctx: Ctx, id: string, settin
       const result = t.run(command.args, command.input);
       if (result.code !== 0) return json({ error: `could not type into the session (${result.stderr.trim() || `tmux exit ${result.code}`})` }, 502);
     }
+    const enter = t.run(enterCommand(target.sock, target.pane));
+    if (enter.code !== 0) return json({ error: `could not type into the session (${enter.stderr.trim() || `tmux exit ${enter.code}`})` }, 502);
     ctx.deps.log?.(`sb: set ${id} ${setting} to ${want} from the dashboard`);
     return await readBackSetting(ctx, id, setting, want);
   } finally {
