@@ -142,6 +142,18 @@ describe("BoardFilter bar", () => {
     expect(html).toContain("Clear");
   });
 
+  test("the search box shows a labelled clear button only while it holds a query", () => {
+    expect(render(EMPTY_FILTER)).not.toContain('aria-label="Clear search"');
+    expect(render(f({ stages: ["working"] }), undefined, 1)).not.toContain('aria-label="Clear search"');
+    const html = render(f({ query: "api" }), undefined, 1);
+    expect(html.match(/aria-label="Clear search"/g)).toHaveLength(1);
+    expect(html).toMatch(/<button type="button"[^>]*aria-label="Clear search"/);
+  });
+
+  test("the browser's own search clear button is hidden so only one × ever shows", () => {
+    expect(render(EMPTY_FILTER)).toContain("[&amp;::-webkit-search-cancel-button]:appearance-none");
+  });
+
   test("repository and model selects only when there is more than one choice", () => {
     expect(render(EMPTY_FILTER)).toContain("Repository");
     expect(render(EMPTY_FILTER)).toContain("Model");
