@@ -1,4 +1,5 @@
 import { Search, X } from "lucide-react";
+import { useRef } from "react";
 import { STAGES, type StageId } from "../lib/board";
 import { EMPTY_FILTER, isFiltering, type BoardFilter as Filter, type FilterOptions } from "../lib/filter";
 import { cn } from "../lib/utils";
@@ -22,11 +23,18 @@ export function BoardFilter({ filter, options, shown, total, onChange }: Props) 
   const set = (patch: Partial<Filter>) => onChange({ ...filter, ...patch });
   const toggleStage = (id: StageId) => set({ stages: filter.stages.includes(id) ? filter.stages.filter((s) => s !== id) : [...filter.stages, id] });
   const active = isFiltering(filter);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const clearQuery = () => {
+    set({ query: "" });
+    // The button unmounts once the query is empty; keep focus in the field instead of dropping it to <body>.
+    searchRef.current?.focus();
+  };
   return (
     <div role="search" aria-label="Filter sessions" className="flex flex-wrap items-center gap-x-4 gap-y-2" data-board-filter>
       <div className="relative w-full sm:w-64">
         <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 start-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
         <input
+          ref={searchRef}
           type="search"
           aria-label="Search sessions"
           placeholder="Search title, branch, folder…"
@@ -40,8 +48,19 @@ export function BoardFilter({ filter, options, shown, total, onChange }: Props) 
               set({ query: "" });
             }
           }}
-          className={cn(filterControl, "w-full ps-8 pe-2")}
+          className={cn(filterControl, "w-full ps-8 pe-8 [&::-webkit-search-cancel-button]:appearance-none")}
         />
+        {filter.query ? (
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label="Clear search"
+            onClick={clearQuery}
+            className="absolute top-1/2 end-1 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+          >
+            <X aria-hidden="true" />
+          </Button>
+        ) : null}
       </div>
 
       {/* The shared toggle chip: pressed fills and shows a check, so a chosen stage never rests on the fill alone. */}
