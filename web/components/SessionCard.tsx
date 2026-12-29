@@ -188,15 +188,17 @@ export function SessionCard({ session: s, now, onOpen, compact = false, showRepo
   const agents = subagentSummary(s);
   const jobs = backgroundJobs(s);
   const where = [repo, s.gitBranch ?? "no branch", folderNote(s)].filter(Boolean).join(" · ");
-  const timing = waitingFor(s, now) ?? `updated ${relative(now - Date.parse(s.updatedAt))} ago`;
+  const updated = `${relative(now - Date.parse(s.updatedAt))} ago`;
+  const timing = waitingFor(s, now) ?? updated;
   return (
     <div className="relative">
       <CardButton session={s} label={label} onOpen={onOpen} className={cn("flex flex-col gap-2 p-3 shadow-sm", STATUS_META[s.status].needsYou && "border-attention")}>
         {/* A live card's top-right corner stays free for the Close button laid over it. */}
-        <span className={cn("flex flex-wrap items-center gap-x-2 gap-y-1", live && "pr-8")}>
-          <StatusBadge status={s.status} />
+        {/* One line at any width: the timestamp keeps its width, the status label ellipsizes if it must. */}
+        <span className={cn("flex min-w-0 items-center gap-2", live && "pr-8")} data-card-header>
+          <StatusBadge status={s.status} className="min-w-0" />
           <HarnessMark session={s} />
-          <span className="ml-auto text-xs text-muted-foreground tabular-nums">{timing}</span>
+          <span className="ms-auto shrink-0 whitespace-nowrap text-xs text-muted-foreground tabular-nums" title={`updated ${updated}`}>{timing}</span>
         </span>
         <span className="min-w-0">
           <span className="line-clamp-2 font-medium break-words" data-story-title>
