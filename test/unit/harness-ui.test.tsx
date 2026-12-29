@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { HarnessMark } from "../../web/components/HarnessIcon";
 import { BoardFilter } from "../../web/components/BoardFilter";
 import { SessionCard } from "../../web/components/SessionCard";
 import { PromptComposer, sentHint } from "../../web/components/session/PromptComposer";
@@ -17,12 +18,21 @@ const card = (s: typeof claude, compact = false) => renderToStaticMarkup(<Sessio
 describe("harness-aware UI", () => {
   test("cards and headers label non-Claude sessions", () => {
     expect(card(claude)).not.toContain("data-harness");
+    expect(card(claude, true)).not.toContain("data-harness");
     expect(header(claude)).not.toContain("data-harness");
     for (const [s, label] of [[codex, "Codex"], [session({ ...codex, harness: "opencode" }), "OpenCode"]] as const) {
-      expect(card(s)).toContain(`data-harness="true">${label}`);
-      expect(card(s, true)).toContain(`data-harness="true">${label}`);
-      expect(header(s)).toContain(`data-harness="true">${label}`);
+      for (const html of [card(s), card(s, true), header(s)]) {
+        expect(html).toContain(`role="img" aria-label="${label}"`);
+        expect(html).toContain(`data-harness="true"><title>${label}</title>`);
+        expect(html).not.toContain(`data-harness="true">${label}</span>`);
+      }
     }
+  });
+
+  test("missing icons fall back to the harness label badge", () => {
+    const html = renderToStaticMarkup(<HarnessMark session={codex} icons={{}} />);
+    expect(html).toContain('data-harness="true">Codex</span>');
+    expect(html).not.toContain('role="img"');
   });
 
   test("harness filter matches legacy Claude and persists valid selections", () => {

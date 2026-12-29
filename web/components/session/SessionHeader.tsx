@@ -8,6 +8,7 @@ import { sessionHref, type SessionTab } from "../../lib/route";
 import { cn } from "../../lib/utils";
 import { formatCost, permissionModeBadge, relative, terminalAvailability, waitingFor } from "../../lib/view";
 import { CloseSessionButton } from "../CloseSessionButton";
+import { HarnessMark } from "../HarnessIcon";
 import { ModeSelect } from "../ModeSelect";
 import { ModelEffortControls } from "../ModelEffortSelect";
 import { CloseButton } from "../Modal";
@@ -124,7 +125,7 @@ export function SessionHeader(p: Props) {
       <div className="flex items-start gap-2">
         <div className="flex min-h-10 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
           <StatusBadge status={s.status} />
-          {descriptor.id !== DEFAULT_HARNESS ? <Badge variant="neutral" data-harness>{descriptor.label}</Badge> : null}
+          {descriptor.id !== DEFAULT_HARNESS ? <HarnessMark session={s} /> : null}
           <span className="text-sm text-muted-foreground tabular-nums">{timing(s, p.now)}</span>
           <CopySessionId id={s.sessionId} />
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
