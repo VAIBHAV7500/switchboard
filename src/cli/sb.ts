@@ -164,7 +164,7 @@ export async function main(argv: string[]): Promise<number> {
       const deps = realDoctorDeps(REPO_ROOT);
       const checks = await doctor(deps);
       console.log(renderChecks(checks));
-      for (const id of HARNESS_IDS.filter((id) => id !== "claude" && HARNESSES[id].setup.detect(process.env).installed)) {
+      for (const id of HARNESS_IDS.filter((id) => id !== DEFAULT_HARNESS && HARNESSES[id].setup.detect(process.env).installed)) {
         console.log(`${HARNESSES[id].descriptor.label}:`);
         const extra = await HARNESSES[id].setup.doctor({ repoRoot: REPO_ROOT, env: process.env, doctorDeps: deps });
         console.log(renderChecks(extra));

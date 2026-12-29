@@ -1,4 +1,4 @@
-import { descriptorFor, HARNESS_DESCRIPTORS } from "../../src/core/harnesses";
+import { DEFAULT_HARNESS, descriptorFor, HARNESS_DESCRIPTORS } from "../../src/core/harnesses";
 import type { SessionState, UsageSummary } from "../../src/core/types";
 import { cn } from "../lib/utils";
 import { formatCost, resetLabel, windowLabel } from "../lib/view";
@@ -32,11 +32,11 @@ export function UsageHeader({ usage, now, sessions = [] }: Props) {
         const label = windowLabel(w.window);
         const reset = resetLabel(w.resetsAt, now);
         return (
-          <span key={`${w.harness ?? "claude"}-${w.window}`} className="flex items-center gap-2" data-quota={w.window}>
-            <span className="text-muted-foreground">{w.harness && w.harness !== "claude" ? `${descriptorFor(w).label} ` : ""}{label.short}</span>
+          <span key={`${w.harness ?? DEFAULT_HARNESS}-${w.window}`} className="flex items-center gap-2" data-quota={w.window}>
+            <span className="text-muted-foreground">{w.harness && w.harness !== DEFAULT_HARNESS ? `${descriptorFor(w).label} ` : ""}{label.short}</span>
             <span
               role="meter"
-              aria-label={w.harness && w.harness !== "claude" ? `${descriptorFor(w).label} ${label.long}` : label.long}
+              aria-label={w.harness && w.harness !== DEFAULT_HARNESS ? `${descriptorFor(w).label} ${label.long}` : label.long}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={pct}

@@ -16,14 +16,28 @@ function bindingMap(store: Store): Map<string, Binding> {
   return map;
 }
 
+const MAX_BINDINGS = 256;
+
+// Map order tracks the last accepted change, so inactive entries are evicted oldest first.
+// Active entries are retained; an evicted TUI's next show is accepted as new.
+function rememberBinding(map: Map<string, Binding>, binding: Binding): void {
+  map.delete(binding.tuiId);
+  map.set(binding.tuiId, binding);
+  if (map.size <= MAX_BINDINGS) return;
+  for (const [id, entry] of map) {
+    if (!entry.active) map.delete(id);
+    if (map.size <= MAX_BINDINGS) break;
+  }
+}
+
 export function invalidateBinding(store: Store, session: SessionState): void {
   const b = session.binding && bindingMap(store).get(session.binding.tuiId);
-  if (b && b.generation === session.binding?.generation) b.active = false;
+  if (b && b.generation === session.binding?.generation) rememberBinding(bindingMap(store), { ...b, active: false });
 }
 
 export function currentBinding(store: Store, session: SessionState): boolean {
   const b = session.binding && bindingMap(store).get(session.binding.tuiId);
-  if (!b || !b.active || b.sessionId !== session.sessionId) return false;
+  if (!b || !b.active || b.sessionId !== session.sessionId || !uniquePane(b, [...bindingMap(store).values()])) return false;
   if (b.generation !== session.binding?.generation || b.pid !== session.pid) return false;
   return b.tmux?.socket === session.tmuxSocket && b.tmux?.pane === session.tmuxPane;
 }
@@ -81,14 +95,14 @@ export function applyBinding(store: Store, rec: SpoolRecord, changed: Set<string
     if (event === "show") {
       // Equal generations are idempotent only for the same show; a detach is a tombstone.
       if (!old.active || sameShow(old, sessionId, rec)) return true;
-      map.set(tuiId, { ...old, active: false });
+      rememberBinding(map, { ...old, active: false });
       refreshBinding(store, old.sessionId, changed);
       return true;
     }
     if (!old.active) return true;
   }
-  map.set(tuiId, { sessionId, tuiId, generation, pid: rec.pid, tmux: rec.tmux, active: event === "show" });
-  const affected = new Set([...map.values()].map((b) => b.sessionId));
+  rememberBinding(map, { sessionId, tuiId, generation, pid: rec.pid, tmux: rec.tmux, active: event === "show" });
+  const affected = new Set([sessionId]);
   if (old) affected.add(old.sessionId);
   for (const id of affected) refreshBinding(store, id, changed);
   return true;

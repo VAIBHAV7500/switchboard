@@ -19,3 +19,28 @@ test("Codex rollout usage reads complete token_count records without a process i
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("large rollouts are consumed across bounded polls", () => {
+  const dir = mkdtempSync(join(tmpdir(), "codex-usage-large-"));
+  try {
+    const path = join(dir, "rollout.jsonl");
+    const record = JSON.stringify({ type: "turn_context", payload: { model: "final-model" } }) + "\n";
+    writeFileSync(path, "{}\n".repeat(1_500_000) + record);
+    const session = { sessionId: "s", nativeTranscriptPath: path } as SessionState;
+    expect(readCodexUsage(session)).toBeUndefined();
+    expect(readCodexUsage(session)?.model?.id).toBe("final-model");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("oversized lines are skipped across polls and later records remain readable", () => {
+  const dir = mkdtempSync(join(tmpdir(), "codex-usage-oversized-"));
+  try {
+    const path = join(dir, "rollout.jsonl");
+    const record = JSON.stringify({ type: "turn_context", payload: { model: "after-oversized" } }) + "\n";
+    writeFileSync(path, "x".repeat(9 * 1024 * 1024) + "\n" + record);
+    const session = { sessionId: "s", nativeTranscriptPath: path } as SessionState;
+    expect(readCodexUsage(session)).toBeUndefined();
+    expect(readCodexUsage(session)).toBeUndefined();
+    expect(readCodexUsage(session)?.model?.id).toBe("after-oversized");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

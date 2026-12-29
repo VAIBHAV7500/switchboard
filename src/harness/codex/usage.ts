@@ -2,15 +2,16 @@ import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { isRecord } from "../../core/json";
 import type { RateLimitName, SessionState, StatusSample } from "../../core/types";
 
-type Cursor = { offset: number; sample: StatusSample };
+type Cursor = { offset: number; sample: StatusSample; discarding?: boolean };
 const cursors = new Map<string, Cursor>();
 const number = (v: unknown): number | undefined => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
 
 const useful = (sample: StatusSample): boolean => !!(sample.model || sample.effort || (sample.context_window && Object.keys(sample.context_window).length) || (sample.rate_limits && Object.keys(sample.rate_limits).length));
 
 /** Read only complete lines, leaving any partial line for the next poll. */
-function readCompleteLines(path: string, offset: number, size: number): { lines: string[]; offset: number } {
-  const buf = Buffer.alloc(size - offset);
+function readCompleteLines(path: string, offset: number, size: number, discarding = false): { lines: string[]; offset: number; discarding: boolean } {
+  const limit = 4 * 1024 * 1024;
+  const buf = Buffer.alloc(Math.min(size - offset, limit));
   const fd = openSync(path, "r");
   let bytes: number;
   try {
@@ -18,8 +19,20 @@ function readCompleteLines(path: string, offset: number, size: number): { lines:
   } finally {
     closeSync(fd);
   }
-  const end = buf.subarray(0, bytes).lastIndexOf(10);
-  return end < 0 ? { lines: [], offset } : { lines: buf.subarray(0, end).toString("utf8").split("\n"), offset: offset + end + 1 };
+  const chunk = buf.subarray(0, bytes);
+  let start = 0;
+  if (discarding) {
+    const newline = chunk.indexOf(10);
+    if (newline < 0) return { lines: [], offset: offset + bytes, discarding: true };
+    start = newline + 1;
+    discarding = false;
+  }
+  const end = chunk.lastIndexOf(10);
+  if (end < start) {
+    if (start === 0 && bytes === limit) return { lines: [], offset: offset + bytes, discarding: true };
+    return { lines: [], offset: offset + start, discarding };
+  }
+  return { lines: chunk.subarray(start, end).toString("utf8").split("\n"), offset: offset + end + 1, discarding };
 }
 
 function applyTurnContext(sample: StatusSample, payload: Record<string, unknown>): StatusSample {
@@ -73,9 +86,9 @@ export function readCodexUsage(session: SessionState): StatusSample | undefined 
     let cursor = cursors.get(path);
     if (!cursor || cursor.offset > size) cursor = { offset: 0, sample: { session_id: session.sessionId } };
     if (size === cursor.offset) return useful(cursor.sample) ? cursor.sample : undefined;
-    const read = readCompleteLines(path, cursor.offset, size);
+    const read = readCompleteLines(path, cursor.offset, size, cursor.discarding);
     const sample = read.lines.reduce(applyLine, cursor.sample);
-    cursors.set(path, { offset: read.offset, sample });
+    cursors.set(path, { offset: read.offset, sample, discarding: read.discarding });
     return useful(sample) ? sample : undefined;
   } catch {
     const sample = cursors.get(path)?.sample;

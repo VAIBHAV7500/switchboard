@@ -3,7 +3,8 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createStore, migrate, openDb } from "../../src/server/db";
 import { ingestOnce } from "../../src/server/ingest";
-import { currentBinding } from "../../src/server/bindings";
+import { applyBinding, currentBinding } from "../../src/server/bindings";
+import type { SpoolRecord } from "../../src/core/types";
 import { checkSession } from "../../src/server/liveness";
 import { typingProblem } from "../../src/server/session-input";
 import { at, tmp } from "../helpers";
@@ -162,4 +163,51 @@ test("typing checks the injected process probe for a current binding", () => {
   expect(calls).toBe(0);
   expect(typingProblem({ store, terminal, probe: { alive: () => true, startTime: () => "start" } }, "ses_a", target)).toBeUndefined();
   expect(calls).toBe(2);
+});
+
+
+test("binding updates refresh only the new and previous sessions", () => {
+  const db = openDb(join(tmp(), "db")); migrate(db); const store = createStore(db);
+  const visited: string[] = [];
+  const getSession = store.getSession;
+  store.getSession = (id) => { visited.push(id); return getSession(id); };
+  const show = (session: string, tui: string, generation: number): SpoolRecord => ({
+    v: 1, ts: at(1), harness: "opencode", kind: "binding", pid: 42,
+    payload: { event: "show", session_id: session, tui_id: tui, generation },
+  });
+  applyBinding(store, show("unrelated", "other", 1), new Set());
+  applyBinding(store, show("old", "tui", 1), new Set());
+  visited.length = 0;
+  applyBinding(store, show("new", "tui", 2), new Set());
+  expect(visited).toEqual(["new", "old"]);
+});
+
+test("binding history evicts oldest inactive entries while preserving active entries", () => {
+  const db = openDb(join(tmp(), "db")); migrate(db); const store = createStore(db);
+  const session = { harness: "opencode" as const, sessionId: "ses_a", status: "idle" as const, statusTs: at(1), cwd: "/tmp", project: "tmp", tasks: [], startedAt: at(1), updatedAt: at(1), eventCount: 1 };
+  store.putSession(session);
+  const record = (event: "show" | "detach", tui: string, generation: number): SpoolRecord => ({
+    v: 1, ts: at(1), harness: "opencode", kind: "binding", pid: 42,
+    payload: { event, session_id: "ses_a", tui_id: tui, generation },
+  });
+  applyBinding(store, record("show", "active", 10), new Set());
+  for (let i = 0; i < 256; i++) applyBinding(store, record("detach", `old-${i}`, 10), new Set());
+  // The first tombstone was evicted, while the next tombstone still rejects stale shows.
+  applyBinding(store, record("show", "old-1", 1), new Set());
+  expect(store.getSession("ses_a")?.binding?.tuiId).toBe("active");
+  applyBinding(store, record("show", "active", 1), new Set());
+  expect(store.getSession("ses_a")?.binding?.generation).toBe(10);
+  applyBinding(store, record("show", "old-0", 1), new Set());
+  expect(store.getSession("ses_a")?.binding).toBeUndefined(); // Both active shows now conflict.
+});
+
+test("a pane collision revokes access to a previously current binding", () => {
+  const db = openDb(join(tmp(), "db")); migrate(db); const store = createStore(db);
+  const session = { harness: "opencode" as const, sessionId: "ses_a", status: "idle" as const, statusTs: at(1), cwd: "/tmp", project: "tmp", tasks: [], startedAt: at(1), updatedAt: at(1), eventCount: 1 };
+  store.putSession(session);
+  const show = (sessionId: string, tuiId: string): SpoolRecord => ({ v: 1, ts: at(1), harness: "opencode", kind: "binding", pid: 42, tmux: { socket: "/tmp/tmux", pane: "%1" }, payload: { event: "show", session_id: sessionId, tui_id: tuiId, generation: 1 } });
+  applyBinding(store, show("ses_a", "a"), new Set());
+  expect(currentBinding(store, store.getSession("ses_a")!)).toBe(true);
+  applyBinding(store, show("ses_b", "b"), new Set());
+  expect(currentBinding(store, store.getSession("ses_a")!)).toBe(false);
 });
