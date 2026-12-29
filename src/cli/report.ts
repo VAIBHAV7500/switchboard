@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import type { Env } from "../core/env";
 import { appPaths } from "../core/paths";
-import { createStore, openDb } from "../server/db";
+import { createStore, migrate, openDb } from "../server/db";
 import { compareRows, defaultWindows, parseWindow, windowMetrics, type DayWindow, type ReportRow } from "../server/report";
 import { formatDuration } from "./stats";
 
@@ -35,6 +35,7 @@ export function reportCommand(argv: string[], env: Env, now: Date = new Date()):
   if (!existsSync(paths.db)) return { text: "No database yet. Run `sb install` and `sb start` first.", code: 1 };
   const db = openDb(paths.db);
   try {
+    migrate(db);
     const store = createStore(db);
     const defaults = defaultWindows(store, now);
     const baseline = baselineArg !== undefined ? parseWindow(baselineArg) : defaults?.baseline;
@@ -44,7 +45,7 @@ export function reportCommand(argv: string[], env: Env, now: Date = new Date()):
     const nowIso = now.toISOString();
     return { text: renderReport(compareRows(windowMetrics(store, baseline, nowIso), windowMetrics(store, compare, nowIso), formatDuration), baseline, compare), code: 0 };
   } catch (e) {
-    return { text: `The report needs the latest database schema. Restart the server (sb stop && sb start). (${e})`, code: 1 };
+    return { text: `Could not read ${paths.db}: ${e}`, code: 1 };
   } finally {
     db.close();
   }

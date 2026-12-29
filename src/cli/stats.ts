@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import type { Env } from "../core/env";
 import { appPaths } from "../core/paths";
-import { createStore, openDb } from "../server/db";
+import { createStore, migrate, openDb } from "../server/db";
 import { computeMetrics, WAIT_STATUSES, type Metrics } from "../server/metrics";
 
 const LABELS: Record<(typeof WAIT_STATUSES)[number], string> = { needs_approval: "Needs approval", waiting_for_input: "Your turn" };
@@ -37,9 +37,10 @@ export function statsText(env: Env = process.env, days = 7, nowIso = new Date().
   if (!existsSync(paths.db)) return { text: "No database yet. Run `sb install` and `sb start` first.", code: 1 };
   const db = openDb(paths.db);
   try {
+    migrate(db);
     return { text: renderStats(computeMetrics(createStore(db), days, nowIso)), code: 0 };
   } catch (e) {
-    return { text: `Metrics need the latest database schema. Restart the server (sb stop && sb start). (${e})`, code: 1 };
+    return { text: `Could not read ${paths.db}: ${e}`, code: 1 };
   } finally {
     db.close();
   }

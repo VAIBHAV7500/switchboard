@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { activityText, relativeTime, renderStatus, sortForStatus, statusText, terminalSafe } from "../../src/cli/status";
 import { createStore, migrate, openDb } from "../../src/server/db";
@@ -84,6 +84,37 @@ describe("statusText", () => {
     const result = statusText({ SWITCHBOARD_HOME: home }, NOW);
     expect(result.code).toBe(0);
     expect(result.text).toContain("abcdef12");
+  });
+
+  test("migrates an older database before listing sessions", () => {
+    const home = tmp();
+    const path = join(home, "switchboard.db");
+    const db = openDb(path);
+    migrate(db);
+    createStore(db).putSession(session({ sessionId: "old-session", status: "working", updatedAt: new Date(NOW).toISOString() }));
+    db.run("ALTER TABLE session_usage DROP COLUMN has_cost");
+    db.run("ALTER TABLE session_usage DROP COLUMN effort");
+    db.close();
+    const result = statusText({ SWITCHBOARD_HOME: home }, NOW);
+    expect(result.code).toBe(0);
+    expect(result.text).toContain("old-sess");
+    const migrated = openDb(path);
+    const columns = migrated.query<{ name: string }, []>("PRAGMA table_info(session_usage)").all().map((column) => column.name);
+    expect(columns).toContain("has_cost");
+    expect(columns).toContain("effort");
+    migrated.close();
+  });
+
+  test("initializes an empty database file", () => {
+    const home = tmp();
+    writeFileSync(join(home, "switchboard.db"), "");
+    expect(statusText({ SWITCHBOARD_HOME: home }, NOW)).toMatchObject({ code: 0, text: expect.stringContaining("No sessions yet") });
+  });
+
+  test("reports an error when the database cannot be opened", () => {
+    const home = tmp();
+    mkdirSync(join(home, "switchboard.db"));
+    expect(statusText({ SWITCHBOARD_HOME: home }, NOW)).toMatchObject({ code: 1, text: expect.stringContaining("Could not read") });
   });
 
   test("hints at setup when no database exists", () => {

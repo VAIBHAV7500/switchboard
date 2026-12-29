@@ -7,7 +7,7 @@ import { HARNESS_IDS } from "../core/harnesses";
 import { adapterFor } from "../harness/registry";
 import { envVar, type Env } from "../core/env";
 import { appHome, appPaths, type AppPaths } from "../core/paths";
-import { createStore, openDb } from "../server/db";
+import { createStore, migrate, openDb } from "../server/db";
 import { isRecord } from "../core/json";
 import {
   claudeConfigDir,
@@ -122,6 +122,7 @@ function recentSessionCount(paths: AppPaths, now: number): { live: number; recen
   if (!existsSync(paths.db)) return undefined;
   const db = openDb(paths.db);
   try {
+    migrate(db);
     const store = createStore(db);
     const since = new Date(now - DAY_MS).toISOString();
     return { live: store.liveSessions().length, recent: store.listSessions({ all: true }).filter((s) => s.updatedAt >= since).length };

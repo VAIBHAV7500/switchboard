@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { copyFileSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { compareSemver, countRecentTranscripts, doctor, doctorExitCode, newestFixtureVersion, PLUGIN_FILES, renderChecks, type DoctorDeps } from "../../src/cli/doctor";
-import { REPO, tmp } from "../helpers";
+import { createStore, migrate, openDb } from "../../src/server/db";
+import { REPO, session, tmp } from "../helpers";
 
 function deps(overrides: { version?: string; list?: string; healthy?: boolean } = {}): DoctorDeps {
   const env = { SWITCHBOARD_HOME: tmp("sbhome-"), CLAUDE_CONFIG_DIR: tmp("sbcfg-"), SWITCHBOARD_PORT: "1" };
@@ -26,6 +27,19 @@ describe("doctor", () => {
     expect(find(checks, "plugin")?.level).toBe("fail");
     expect(find(checks, "server")?.level).toBe("fail");
     expect(doctorExitCode(checks)).toBe(1);
+  });
+
+  test("counts sessions in an older database", async () => {
+    const d = deps();
+    const db = openDb(join(d.env.SWITCHBOARD_HOME!, "switchboard.db"));
+    migrate(db);
+    createStore(db).putSession(session({ sessionId: "old", status: "working", updatedAt: new Date(d.now).toISOString() }));
+    db.run("ALTER TABLE session_usage DROP COLUMN has_cost");
+    db.run("ALTER TABLE session_usage DROP COLUMN effort");
+    db.close();
+    const checks = await doctor(d);
+    expect(find(checks, "sessions")).toMatchObject({ level: "ok", detail: "1 live" });
+    expect(find(checks, "coverage (24h)")?.detail).toContain("1 sessions recorded");
   });
 
   test("a Claude Code version newer than the fixtures is a warning", async () => {
