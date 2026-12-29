@@ -22,8 +22,10 @@ import { attachArgs, checkSocket, clampSize, isPaneId, paneLocation, webSessionN
 import { detectArtifacts } from "./detect-artifacts";
 import { readDocument } from "./document";
 import { PickerBusyError, type FolderPicker } from "./folder-picker";
+import { harnessOf } from "../core/harnesses";
+import { adapterFor } from "../harness/registry";
+import { lastTurns } from "./timeline";
 import { sessionSkills } from "./skills";
-import { lastTurns, transcriptTimeline } from "./timeline";
 import { serveUi } from "./ui";
 import { API_HEADERS, json, methodNotAllowed, notFound, readJson, safeDecode } from "./routes/shared";
 export { MAX_BODY_BYTES } from "./routes/shared";
@@ -223,7 +225,7 @@ function resumeRoute(ctx: Ctx, id: string): Response {
   if (session.status !== "ended") return json({ error: "the session is still running" }, 409);
   let args: string[];
   try {
-    args = resumeArgs(id);
+    args = resumeArgs(id, harnessOf(session));
   } catch (e) {
     return json({ error: (e as Error).message }, 400);
   }
@@ -419,12 +421,13 @@ function sessionReadRoute(url: URL, store: Store, pathMatch: RegExpMatchArray): 
     const result = readDocument(transcript, url.searchParams.get("path") ?? "");
     return json(result.body, result.status);
   }
-  if (match[2] === "/replies") return json(transcript ? transcriptTimeline(transcript).details : { replies: {}, said: {}, errors: {}, agents: {} });
+  const transcriptAdapter = adapterFor(session).transcript;
+  if (match[2] === "/replies") return json(transcript && transcriptAdapter ? transcriptAdapter.timeline(transcript).details : { replies: {}, said: {}, errors: {}, agents: {} });
   if (match[2] === "/timeline") {
-    if (!transcript || !existsSync(transcript)) return json({ events: store.eventsFor(id, clampLimit(url.searchParams.get("limit") ?? "500")), hasOlder: false, source: "hooks" });
+    if (!transcript || !transcriptAdapter || !existsSync(transcript)) return json({ events: store.eventsFor(id, clampLimit(url.searchParams.get("limit") ?? "500")), hasOlder: false, source: "hooks" });
     const raw = Number(url.searchParams.get("turns") ?? 20);
     const count = Number.isFinite(raw) ? Math.min(1000, Math.max(1, Math.floor(raw))) : 20;
-    const win = lastTurns(transcriptTimeline(transcript).events, count);
+    const win = lastTurns(transcriptAdapter.timeline(transcript).events, count);
     const ids = new Set(win.promptIds);
     const extra = store.hookExtrasSince(id, win.events[0]?.ts ?? "", 5000).filter((e) =>
       isRecord(e.payload) && typeof e.payload.prompt_id === "string" && ids.has(e.payload.prompt_id));
@@ -432,7 +435,7 @@ function sessionReadRoute(url: URL, store: Store, pathMatch: RegExpMatchArray): 
     return json({ events, hasOlder: win.hasOlder, source: "transcript" });
   }
   if (match[2] === "/artifacts") return json({ artifacts: transcript ? detectArtifacts(transcript) : [] });
-  if (match[2] === "/skills") return json({ skills: sessionSkills(transcript, session.cwd) });
+  if (match[2] === "/skills") return json({ skills: transcriptAdapter ? transcriptAdapter.skills(transcript, session.cwd) : sessionSkills(undefined, session.cwd) });
   return json({ events: store.eventsFor(id, clampLimit(url.searchParams.get("limit"))) });
 }
 

@@ -1,5 +1,7 @@
 import { isRecord } from "../../core/json";
-import { EFFORT_LEVELS, MODEL_ALIASES, modelAlias } from "../../core/model";
+import { modelAlias } from "../../core/model";
+import { descriptorFor } from "../../core/harnesses";
+import { adapterFor } from "../../harness/registry";
 import { SESSION_NAME_MAX, sessionName } from "../../core/story";
 import type { SessionState } from "../../core/types";
 import { attachmentName, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, saveAttachment, savedAttachment } from "../attachments";
@@ -115,13 +117,17 @@ export async function renameRoute(req: Request, ctx: Ctx, id: string): Promise<R
   const target = sessionTarget(ctx.deps.store, id);
   if (target instanceof Response) return target;
   const session = ctx.deps.store.getSession(id);
-  if (session?.customTitle === name) return json({ session });
+  if (!session) return notFound();
+  const rename = adapterFor(session).controls.rename;
+  const descriptor = descriptorFor(session);
+  if (!descriptor.caps.rename || !rename) return json({ error: `renaming isn't supported for ${descriptor.label} sessions` }, 409);
+  if (session.customTitle === name) return json({ session });
   if (!isPaneId(target.pane)) return json({ error: "invalid tmux pane" }, 400);
   const sock = checkSocket(target.sock, t.uid);
   if (!sock.ok) return json({ error: `tmux socket rejected (${sock.reason})` }, 409);
   const guard = typingGuard(ctx, id, target) ?? draftGuard(ctx, target);
   if (guard) return guard;
-  for (const command of promptInputCommands(target.sock, target.pane, `/rename ${name}`, [])) {
+  for (const command of promptInputCommands(target.sock, target.pane, rename(name), [])) {
     const r = t.run(command.args, command.input);
     if (r.code !== 0) return json({ error: `could not type into the session (${r.stderr.trim() || `tmux exit ${r.code}`})` }, 502);
   }
@@ -159,11 +165,14 @@ export async function setSettingRoute(req: Request, ctx: Ctx, id: string, settin
   const body = await readJson(req);
   if (body instanceof Response) return body;
   const want = isRecord(body) ? body[setting] : undefined;
-  const options: readonly string[] = setting === "model" ? MODEL_ALIASES : EFFORT_LEVELS;
+  const session = ctx.deps.store.getSession(id);
+  const descriptor = descriptorFor(session);
+  const options = setting === "model" ? descriptor.models : descriptor.efforts;
   if (typeof want !== "string" || !options.includes(want)) return json({ error: `${setting} must be one of ${options.join(", ")}` }, 400);
   const target = sessionTarget(ctx.deps.store, id);
   if (target instanceof Response) return target;
-  const session = ctx.deps.store.getSession(id);
+  const settingCommand = adapterFor(session).controls.setting;
+  if (!(setting === "model" ? descriptor.caps.liveModel : descriptor.caps.liveEffort) || !settingCommand) return json({ error: `changing ${setting} isn't supported for ${descriptor.label} sessions` }, 409);
   if (session && currentSetting(session, setting) === want) return json({ session });
   if (!isPaneId(target.pane)) return json({ error: "invalid tmux pane" }, 400);
   const sock = checkSocket(target.sock, t.uid);
@@ -173,7 +182,7 @@ export async function setSettingRoute(req: Request, ctx: Ctx, id: string, settin
   try {
     const guard = typingGuard(ctx, id, target) ?? draftGuard(ctx, target);
     if (guard) return guard;
-    for (const command of promptInputCommands(target.sock, target.pane, `/${setting} ${want}`, [])) {
+    for (const command of promptInputCommands(target.sock, target.pane, settingCommand(setting, want), [])) {
       const result = t.run(command.args, command.input);
       if (result.code !== 0) return json({ error: `could not type into the session (${result.stderr.trim() || `tmux exit ${result.code}`})` }, 502);
     }
@@ -223,6 +232,8 @@ export async function setModeRoute(req: Request, ctx: Ctx, id: string): Promise<
   if (!PERMISSION_MODES.includes(want as never)) return json({ error: `mode must be one of ${PERMISSION_MODES.join(", ")}` }, 400);
   const target = sessionTarget(ctx.deps.store, id);
   if (target instanceof Response) return target;
+  const descriptor = descriptorFor(ctx.deps.store.getSession(id));
+  if (!descriptor.caps.mode) return json({ error: `changing mode isn't supported for ${descriptor.label} sessions` }, 409);
   if (!isPaneId(target.pane)) return json({ error: "invalid tmux pane" }, 400);
   const sock = checkSocket(target.sock, t.uid);
   if (!sock.ok) return json({ error: `tmux socket rejected (${sock.reason})` }, 409);

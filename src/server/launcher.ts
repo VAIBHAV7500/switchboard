@@ -6,6 +6,8 @@ import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { envVar } from "../core/env";
+import type { HarnessId } from "../core/harnesses";
+import { adapterFor, resolveBin } from "../harness/registry";
 import { argLiteral, formatLiteral, isPaneId, serverArgs, SESSION_PREFIX, tmuxRunner, type Env, type TmuxRun } from "./tmux";
 
 export type LaunchErrorCode = "invalid-name" | "invalid-dir" | "invalid-session" | "exists" | "no-claude" | "tmux-failed";
@@ -48,7 +50,6 @@ export const NAME_MAX = 40;
 const LAUNCH_FORMAT = "#{session_name}\t#{pane_id}\t#{socket_path}\t#{pane_pid}";
 /** Always argv through env: no shell (tmux runs a lone argument via `sh -c`), and env execs, so pane_pid is claude's PID. */
 const ENV_BIN = "/usr/bin/env";
-const SESSION_ID_RE = /^[0-9a-f-]{8,64}$/i;
 
 /**
  * A name for a session started without one: the first 8 hex digits of a random UUID (the same length as the
@@ -143,9 +144,10 @@ export function launchSession(cfg: LaunchConfig, req: LaunchRequest): LaunchResu
   return parseLaunchOutput(r.stdout, dir);
 }
 
-export function resumeArgs(sessionId: string): string[] {
-  if (!SESSION_ID_RE.test(sessionId)) throw new LaunchError("invalid-session", "Not a Claude Code session id");
-  return ["--resume", sessionId];
+export function resumeArgs(sessionId: string, harness: HarnessId = "claude"): string[] {
+  const adapter = adapterFor(harness);
+  if (!adapter.launch.sessionIdRe.test(sessionId)) throw new LaunchError("invalid-session", `Not a ${adapter.descriptor.label} session id`);
+  return adapter.launch.resumeArgs(sessionId);
 }
 
 export const resumeName = (sessionId: string): string => `resume-${sessionId.slice(0, 8)}`;
@@ -156,7 +158,7 @@ export function launchConfig(env: Env = process.env): LaunchConfig {
   return {
     run: tmuxRunner(env),
     serverArgs: serverArgs(env.SWITCHBOARD_TMUX_SOCKET),
-    claude: env.SWITCHBOARD_CLAUDE_BIN || Bun.which("claude", { PATH: env.PATH ?? "" }) || undefined,
+    claude: resolveBin(adapterFor("claude"), env),
     env: home ? { SWITCHBOARD_HOME: home } : {},
     home: env.HOME || homedir(),
   };

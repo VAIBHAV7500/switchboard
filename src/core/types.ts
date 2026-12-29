@@ -1,4 +1,5 @@
 import type { DocumentFormat } from "./documents";
+import type { HarnessId } from "./harnesses";
 
 export const SESSION_STATUSES = ["idle", "working", "background", "needs_approval", "waiting_for_input", "compacting", "error", "ended"] as const;
 export type SessionStatus = (typeof SESSION_STATUSES)[number];
@@ -11,6 +12,8 @@ export interface TmuxRef {
 /** One line of the spool, as written by plugin-marketplace/sb/scripts/sb-hook.ts (v1). */
 export interface SpoolRecord {
   v: 1;
+  /** Absent means Claude; set by the hook shim writer. */
+  harness?: HarnessId;
   ts: string;
   pid?: number;
   tmux?: TmuxRef;
@@ -95,6 +98,8 @@ export interface TurnDetails {
 
 /** Derived, per-session state. This shape is the session API contract. */
 export interface SessionState {
+  /** Unset means Claude. */
+  harness?: HarnessId;
   sessionId: string;
   status: SessionStatus;
   statusTs: string;

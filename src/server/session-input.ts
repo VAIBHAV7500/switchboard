@@ -1,4 +1,5 @@
 import type { SessionState } from "../core/types";
+import { adapterFor } from "../harness/registry";
 import type { Store } from "./db";
 import type { TermTarget, Ctx } from "./http";
 import { captureCommand, checkSocket, enterCommand, imagesInInputBox, isPaneId, promptInputCommands, type InputAttachment } from "./tmux";
@@ -68,16 +69,15 @@ async function typeMessageInTarget(deps: { store: Store; terminal: Pick<NonNulla
   return { ok: true };
 }
 
-const DIALOG_RE = /Do you want to proceed\?|trust this folder|❯\s*\d+\.\s|Esc to cancel/i;
-
 export function typingProblem(deps: { store: Store; terminal: Pick<NonNullable<Ctx["deps"]["terminal"]>, "run" | "uid"> }, id: string, target: TermTarget): { status: number; error: string } | undefined {
-  if (deps.store.getSession(id)?.status === "needs_approval") return { status: 409, error: "the session is showing an approval prompt; answer it first" };
+  const session = deps.store.getSession(id);
+  if (session?.status === "needs_approval") return { status: 409, error: "the session is showing an approval prompt; answer it first" };
   const run = deps.terminal.run;
   const mode = run(["-S", target.sock, "display-message", "-p", "-t", target.pane, "#{pane_in_mode}"]);
   if (mode.code !== 0) return { status: 502, error: "tmux could not inspect the pane" };
   if (mode.stdout.trim() !== "0") return { status: 409, error: "the pane is in copy mode: leave it (q) and send again" };
   const screen = run(captureCommand(target.sock, target.pane));
   if (screen.code !== 0) return { status: 502, error: "tmux could not read the pane" };
-  if (DIALOG_RE.test(screen.stdout.split("\n").filter((line) => line.trim()).slice(-20).join("\n"))) return { status: 409, error: "the session is showing a prompt; answer it first" };
+  if (adapterFor(session).terminal.dialogRe.test(screen.stdout.split("\n").filter((line) => line.trim()).slice(-20).join("\n"))) return { status: 409, error: "the session is showing a prompt; answer it first" };
 }
 

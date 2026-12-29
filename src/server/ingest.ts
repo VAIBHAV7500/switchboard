@@ -12,7 +12,7 @@ import type { Approval, SessionState, SpoolRecord } from "../core/types";
 import { applyApprovalRecord } from "./approvals";
 import type { Store } from "./db";
 import { realEnrich, type Enricher } from "./enrich";
-import { scanTranscript } from "./transcript";
+import { adapterFor, adapterForRecord } from "../harness/registry";
 import { applyStatusRecord } from "./usage";
 
 export interface IngestResult {
@@ -317,7 +317,13 @@ function ingestFile(ctx: Context, dir: string, name: string): void {
   const chunk = readChunk(join(dir, name), offset);
   if (chunk.nextOffset === offset) return;
   const parsed = parseLines(chunk.text);
-  const records = parsed.records.map((r, i) => ({ r, i })).sort((a, b) => (a.r.ts < b.r.ts ? -1 : a.r.ts > b.r.ts ? 1 : a.i - b.i)).map((x) => x.r);
+  const sorted = parsed.records.map((r, i) => ({ r, i })).sort((a, b) => (a.r.ts < b.r.ts ? -1 : a.r.ts > b.r.ts ? 1 : a.i - b.i)).map((x) => x.r);
+  const records = sorted.flatMap((rec) => {
+    const adapter = adapterForRecord(rec);
+    if (adapter) return adapter.normalize(rec);
+    acc.skipped++;
+    return [];
+  });
   const git = lookupGit(records, ctx.enrich);
   acc.lines += parsed.lines;
   acc.skipped += parsed.skipped;
@@ -347,7 +353,9 @@ export function applyTranscript(store: Store, sessionId: string): boolean {
     transcriptOffsets.delete(path);
     return false;
   }
-  const scan = scanTranscript(path, transcriptOffsets.get(path));
+  const transcript = adapterFor(s).transcript;
+  if (!transcript) return false;
+  const scan = transcript.scan(path, transcriptOffsets.get(path));
   transcriptOffsets.set(path, scan.offset);
   // Narration only describes a turn in progress; a prompt or Stop clears it (core/state).
   const working = s.status === "working";

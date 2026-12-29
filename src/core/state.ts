@@ -73,6 +73,7 @@ export function initialState(sessionId: string, rec: SpoolRecord): SessionState 
   const cwd = str(rec.payload, ["cwd"]) ?? "";
   return {
     sessionId,
+    ...(rec.harness ? { harness: rec.harness } : {}),
     status: "idle",
     statusTs: rec.ts,
     cwd,
