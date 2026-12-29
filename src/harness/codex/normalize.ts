@@ -19,7 +19,7 @@ export function normalizeCodex(rec: SpoolRecord): SpoolRecord[] {
     payload.tool_name = tool.toolName;
     payload.tool_input = tool.toolInput;
   }
-  return [{ ...rec, payload }];
+  return [{ ...rec, ...(rec.pid === undefined ? { identityUnavailable: true } : {}), payload }];
 }
 
 export function canonicalCodexTool(toolName: string, toolInput: unknown): { toolName: string; toolInput: unknown } {

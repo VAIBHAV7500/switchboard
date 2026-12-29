@@ -4,11 +4,12 @@
  * $SWITCHBOARD_HOME/spool/<UTC date>.jsonl (default SWITCHBOARD_HOME: ~/.switchboard).
  *
  * Self-contained (node:* only) because Claude Code copies the plugin into its plugin cache.
- * NEVER writes stdout (stdout is the hook protocol). Always exits 0. No network, no subprocesses.
+ * NEVER writes stdout (stdout is the hook protocol). Always exits 0. No network.
  */
 import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 
 type Env = Record<string, string | undefined>;
 
@@ -26,6 +27,25 @@ export interface LineContext {
   pid: number;
   env: Env;
   harness?: string;
+  readParentCommand?: ParentCommandReader;
+}
+
+export type ParentCommandReader = (pid: number) => string | undefined;
+export const readParentCommand: ParentCommandReader = (pid) => {
+  try {
+    const result = spawnSync("/bin/ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8", timeout: 500 });
+    return result.status === 0 && result.stdout.trim() ? result.stdout.trim() : undefined;
+  } catch { return undefined; }
+};
+
+export function trustedParent(harness: string | undefined, pid: number, read: ParentCommandReader = readParentCommand): boolean {
+  if (harness !== "codex") return true;
+  try {
+    const command = read(pid);
+    if (!command?.trim()) return false;
+    const beforeServer = command.match(/^(.*?)\s+app-server(?:\s|$)/)?.[1];
+    return !(beforeServer && beforeServer.includes("codex"));
+  } catch { return false; }
 }
 
 export function harnessArg(args: string[]): string {
@@ -79,8 +99,9 @@ function fallbackPayload(payload: unknown): Record<string, unknown> {
 
 /** Build one spool line (newline-terminated). Oversized lines keep only identifying fields. */
 export function buildLine(payload: unknown, ctx: LineContext, parseError?: string): string {
-  const tmux = tmuxInfo(ctx.env);
-  const base = { v: 1, ts: ctx.ts, pid: ctx.pid, ...(ctx.harness && ctx.harness !== "claude" ? { harness: ctx.harness } : {}), ...(tmux ? { tmux } : {}), ...(parseError ? { parseError } : {}) };
+  const trusted = trustedParent(ctx.harness, ctx.pid, ctx.readParentCommand);
+  const tmux = trusted ? tmuxInfo(ctx.env) : undefined;
+  const base = { v: 1, ts: ctx.ts, ...(trusted ? { pid: ctx.pid } : {}), ...(ctx.harness && ctx.harness !== "claude" ? { harness: ctx.harness } : {}), ...(tmux ? { tmux } : {}), ...(parseError ? { parseError } : {}) };
   const line = JSON.stringify({ ...base, payload: truncateStrings(payload) }) + "\n";
   if (Buffer.byteLength(line) <= MAX_LINE_BYTES) return line;
   return JSON.stringify({ ...base, payload: fallbackPayload(payload) }) + "\n";

@@ -1,6 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { createConnection } from "node:net";
 import { join } from "node:path";
 import { isRecord } from "../../core/json";
 import { appPaths } from "../../core/paths";
@@ -12,6 +11,7 @@ import type { SetupCtx } from "../types";
 export const codexHome = (env: Env): string => env.CODEX_HOME || join(env.HOME || homedir(), ".codex");
 const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
 const events = ["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Stop", "Interrupt", "SubagentStart", "SubagentStop", "PreCompact", "PostCompact"];
+const hookTimeout = (event: string) => event === "Interrupt" || event === "SessionEnd" ? 3 : 10;
 const snapshotPath = (env: Env) => join(appPaths(env).backups, "codex-hooks.json");
 const commands = (root: string) => {
   const base = join(root, "plugin-marketplace", "sb");
@@ -43,7 +43,7 @@ function mergeHooks(parsed: Record<string, unknown>, root: string): string {
   for (const event of events) {
     const current = hooks[event];
     if (current !== undefined && !Array.isArray(current)) throw new Error(`hooks.${event} must be an array`);
-    const entry = { hooks: [{ type: "command", command: hook, timeout: 10 }, ...(event === "PermissionRequest" ? [{ type: "command", command: approve, timeout: 630 }] : [])] };
+    const entry = { hooks: [{ type: "command", command: hook, timeout: hookTimeout(event) }, ...(event === "PermissionRequest" ? [{ type: "command", command: approve, timeout: 630 }] : [])] };
     const entries = ((current ?? []) as unknown[]).flatMap((group) => {
       if (!isRecord(group) || !Array.isArray(group.hooks)) return [group];
       const remaining = group.hooks.filter((item: unknown) => !isRecord(item) || typeof item.command !== "string" || !/sb-(?:hook|approve)\.ts/.test(item.command) || !/--harness(?:=|\s+)codex(?:\s|$)/.test(item.command));
@@ -151,7 +151,8 @@ export async function doctorCodex(ctx: SetupCtx): Promise<DoctorCheck[]> {
   } catch {
     // Missing binary.
   }
-  const checks: DoctorCheck[] = [{ level: detected || version ? "ok" : "warn", label: "codex", detail: version ? `Codex ${version}` : detected ? "CLI found; version unavailable" : "CLI not found on PATH" }];
+  const supported = version !== undefined && /^0\.180\.\d+$/.test(version);
+  const checks: DoctorCheck[] = [{ level: supported ? "ok" : "warn", label: "codex", detail: version ? `Codex ${version}${supported ? "" : "; tested versions are 0.180.x"}` : detected ? "CLI found; version unavailable" : "CLI not found on PATH" }];
   const text = existsSync(file) ? readFileSync(file, "utf8") : "";
   let complete = false;
   try {
@@ -163,27 +164,13 @@ export async function doctorCodex(ctx: SetupCtx): Promise<DoctorCheck[]> {
       if (!Array.isArray(groups)) return false;
       const commandsInGroups = groups.flatMap((group) => isRecord(group) && Array.isArray(group.hooks) ? group.hooks : []);
       const has = (command: string, timeout: number) => commandsInGroups.some((item) => isRecord(item) && item.type === "command" && item.command === command && item.timeout === timeout);
-      return has(expected.hook, 10) && (event !== "PermissionRequest" || has(expected.approve, 630));
+      return has(expected.hook, hookTimeout(event)) && (event !== "PermissionRequest" || has(expected.approve, 630));
     });
   } catch {
     // Missing or malformed hooks.
   }
   checks.push({ level: complete ? "warn" : "fail", label: "codex hooks", detail: complete ? "Verify Switchboard hooks are trusted with /hooks in Codex" : "Switchboard hooks are missing or incomplete; run sb install" });
   if (text.includes("CLAUDE_PLUGIN_ROOT") && text.includes("sb-hook")) checks.push({ level: "warn", label: "codex duplicate hooks", detail: "Migrated Claude Switchboard hooks may report duplicate events" });
-  const socketPath = join(home, "app-server-control", "app-server-control.sock");
-  if (await socketAccepts(socketPath)) checks.push({ level: "warn", label: "codex daemon", detail: "A running app-server daemon may prevent terminal binding and process liveness" });
+  checks.push({ level: "warn", label: "codex daemon", detail: "Codex runs a shared daemon by default; sessions started outside Switchboard show status but no terminal. Start from the dashboard or sb new, or run codex --no-daemon." });
   return checks;
-}
-
-function socketAccepts(path: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = createConnection(path);
-    const finish = (result: boolean) => {
-      socket.destroy();
-      resolve(result);
-    };
-    socket.setTimeout(300, () => finish(false));
-    socket.once("connect", () => finish(true));
-    socket.once("error", () => finish(false));
-  });
 }

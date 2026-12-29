@@ -17,7 +17,7 @@
 import { randomBytes } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { harnessArg, homeOf, MAX_LINE_BYTES, parsePayload, spoolDir, spoolFile, tmuxInfo, truncateStrings } from "./sb-hook";
+import { harnessArg, homeOf, MAX_LINE_BYTES, parsePayload, readParentCommand, spoolDir, spoolFile, tmuxInfo, truncateStrings, trustedParent, type ParentCommandReader } from "./sb-hook";
 
 type Env = Record<string, string | undefined>;
 type Json = Record<string, unknown>;
@@ -177,8 +177,8 @@ export async function waitForDecision(o: WaitOptions): Promise<WaitResult> {
   }
 }
 
-function envelope(ts: string, env: Env, payload: Json, harness = "claude"): string {
-  const tmux = tmuxInfo(env);
+function envelope(ts: string, env: Env, payload: Json, harness = "claude", trusted = true): string {
+  const tmux = trusted ? tmuxInfo(env) : undefined;
   return `${JSON.stringify({ v: 1, ts, ...(harness !== "claude" ? { harness } : {}), ...(tmux ? { tmux } : {}), kind: "approval", payload })}\n`;
 }
 
@@ -193,22 +193,23 @@ export interface Waiting {
 }
 
 /** The request, as one spool line; an input too big for a line is dropped rather than the line. */
-export function waitingLine(w: Waiting, ts: string, env: Env, harness = "claude"): string {
+export function waitingLine(w: Waiting, ts: string, env: Env, harness = "claude", read?: ParentCommandReader): string {
+  const trusted = trustedParent(harness, process.ppid, read);
   const profile = profileFor(harness);
   const permissionSuggestions = profile?.suggestions ? suggestions(w.permissionSuggestions) : undefined;
   const input = w.toolName === "ExitPlanMode" && isObj(w.toolInput) && typeof w.toolInput.plan === "string"
     ? { ...(truncateStrings(w.toolInput) as Json), plan: truncateStrings(w.toolInput.plan, PLAN_MAX) }
     : truncateStrings(w.toolInput);
   const payload = { hook_caps: profile?.caps ?? [], ...(permissionSuggestions ? { permission_suggestions: permissionSuggestions } : {}), event: "waiting", request_id: w.id, session_id: w.sessionId, tool_name: text(w.toolName, 200), tool_input: input, cwd: text(w.cwd), wait_until: w.waitUntil };
-  const line = envelope(ts, env, payload, harness);
+  const line = envelope(ts, env, payload, harness, trusted);
   if (Buffer.byteLength(line) <= MAX_LINE_BYTES) return line;
   const { permission_suggestions: _dropped, ...withoutSuggestions } = payload;
-  const smaller = envelope(ts, env, withoutSuggestions, harness);
-  return Buffer.byteLength(smaller) <= MAX_LINE_BYTES ? smaller : envelope(ts, env, { ...withoutSuggestions, tool_input: {}, input_dropped: true }, harness);
+  const smaller = envelope(ts, env, withoutSuggestions, harness, trusted);
+  return Buffer.byteLength(smaller) <= MAX_LINE_BYTES ? smaller : envelope(ts, env, { ...withoutSuggestions, tool_input: {}, input_dropped: true }, harness, trusted);
 }
 
-export function endedLine(id: string, sessionId: string, outcome: Outcome, ts: string, env: Env, harness = "claude"): string {
-  return envelope(ts, env, { event: "ended", request_id: id, session_id: sessionId, outcome }, harness);
+export function endedLine(id: string, sessionId: string, outcome: Outcome, ts: string, env: Env, harness = "claude", read?: ParentCommandReader): string {
+  return envelope(ts, env, { event: "ended", request_id: id, session_id: sessionId, outcome }, harness, trustedParent(harness, process.ppid, read));
 }
 
 /**
@@ -248,8 +249,10 @@ async function main(env: Env): Promise<void> {
   if (!serverAlive(home, startMs) || (typeof p.tool_name === "string" && profile.terminalOnly.includes(p.tool_name)) || (p.tool_name === "ExitPlanMode" && !serverSupportsPlan(home))) return;
 
   const id = randomBytes(8).toString("hex");
+  const parentCommand = harness === "codex" ? readParentCommand(process.ppid) : undefined;
+  const parentReader: ParentCommandReader = () => parentCommand;
   const waitUntil = new Date(startMs + WAIT_MS).toISOString();
-  const line = waitingLine({ id, sessionId, toolName: text(p.tool_name), toolInput: p.tool_input ?? null, cwd: text(p.cwd), waitUntil, permissionSuggestions: p.permission_suggestions }, new Date(startMs).toISOString(), env, harness);
+  const line = waitingLine({ id, sessionId, toolName: text(p.tool_name), toolInput: p.tool_input ?? null, cwd: text(p.cwd), waitUntil, permissionSuggestions: p.permission_suggestions }, new Date(startMs).toISOString(), env, harness, parentReader);
   const sentSuggestions = (JSON.parse(line) as { payload: { permission_suggestions?: unknown[] } }).payload.permission_suggestions;
   append(env, line);
   let finished = false;
@@ -257,7 +260,7 @@ async function main(env: Env): Promise<void> {
     if (finished) return;
     finished = true;
     try {
-      append(env, endedLine(id, sessionId, outcome, new Date().toISOString(), env, harness));
+      append(env, endedLine(id, sessionId, outcome, new Date().toISOString(), env, harness, parentReader));
     } catch {
       // The server also settles requests it hears nothing more about.
     }

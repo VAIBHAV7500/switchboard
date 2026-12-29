@@ -32,6 +32,14 @@ describe("Codex 0.180.0 canonical conformance", () => {
     expect(state!.nativeTranscriptPath).toBe("/tmp/codex-rollout.jsonl");
   });
 
+  test("unattributed Codex hooks revoke prior process identity", () => {
+    const start = records[0]!;
+    const trusted = codexAdapter.normalize({ ...start, pid: 100, tmux: { socket: "/s", pane: "%1" } })[0]!;
+    const untrusted = codexAdapter.normalize({ ...start, ts: records[1]!.ts })[0]!;
+    const state = applyEvent(applyEvent(undefined, trusted), untrusted)!;
+    expect([state.pid, state.tmuxPane, state.tmuxSocket]).toEqual([undefined, undefined, undefined]);
+  });
+
   test("turn identifiers and tool call identifiers pair Activity events", () => {
     const events: EventItem[] = records.flatMap((rec, i) => codexAdapter.normalize(rec).map((canonical) => {
       const payload = canonical.payload as Record<string, unknown>;

@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { loadOrCreateConfig } from "../core/config";
+import { HARNESS_IDS } from "../core/harnesses";
+import { adapterFor } from "../harness/registry";
 import { envVar, type Env } from "../core/env";
 import { appHome, appPaths, type AppPaths } from "../core/paths";
 import { createStore, openDb } from "../server/db";
@@ -10,6 +12,7 @@ import { isRecord } from "../core/json";
 import {
   claudeConfigDir,
   claudeRunner,
+  definedEnv,
   isOurStatusLine,
   pluginStatus,
   settingsPath,
@@ -206,10 +209,23 @@ export async function doctor(deps: DoctorDeps): Promise<DoctorCheck[]> {
 
 export function realDoctorDeps(repoRoot: string, env: Env = process.env): DoctorDeps {
   const claude = claudeRunner(env);
+  const versionBinaries = new Set(HARNESS_IDS.map((id) => {
+    const launch = adapterFor(id).launch;
+    return env[launch.binEnvVar] || launch.binName;
+  }));
   return {
     env,
     repoRoot,
-    run: (cmd) => (cmd[0] === "claude" ? claude(cmd.slice(1)) : { code: -1, stdout: "", stderr: "unsupported" }),
+    run: (cmd) => {
+      if (cmd[0] === "claude") return claude(cmd.slice(1));
+      if (cmd.length !== 2 || cmd[1] !== "--version" || !cmd[0] || !versionBinaries.has(cmd[0])) return { code: -1, stdout: "", stderr: "unsupported" };
+      try {
+        const result = Bun.spawnSync(cmd, { env: definedEnv(env), stdout: "pipe", stderr: "pipe", timeout: 10_000 });
+        return { code: result.exitCode ?? -1, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
+      } catch (error) {
+        return { code: 127, stdout: "", stderr: `could not run ${cmd[0]}: ${error instanceof Error ? error.message : String(error)}` };
+      }
+    },
     fetchHealth: async (port) => {
       try {
         return (await fetch(`http://127.0.0.1:${port}/api/health`)).ok;

@@ -33,3 +33,5 @@ Generic code should dispatch through adapter members and descriptor capabilities
 4. Add reversible installation and diagnostics, including any user trust step. Implement launch and resume with validated IDs and argument arrays.
 5. Extend `test/unit/harness-conformance.test.ts` and add fixtures and tests for lifecycle and tool pairing, approvals, identity, launch/resume, unsupported capabilities, installation and restoration, and version skew. Verify that other agents' transcript readers never consume its native format.
 6. Run the relevant tests and typecheck, and update the user-facing requirements, capabilities and limitations in the root README.
+
+Codex defaults to a shared daemon whose hooks inherit the daemon’s environment. Switchboard launches Codex with `--no-daemon`; sessions started outside Switchboard with the shared daemon show status but have no terminal binding or PID liveness. Start them from the dashboard or `sb new`, or run `codex --no-daemon`.

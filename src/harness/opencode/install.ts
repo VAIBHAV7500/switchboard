@@ -62,7 +62,7 @@ export function doctorOpenCode(ctx: SetupCtx) {
   let version: string | undefined;
   try {
     const result = ctx.doctorDeps?.run([binary, "--version"]) ?? Bun.spawnSync([binary, "--version"], { env: Object.fromEntries(Object.entries(ctx.env).filter((entry): entry is [string, string] => entry[1] !== undefined)), stdout: "pipe", stderr: "pipe" });
-    version = result.stdout.toString().match(/\b(\d+\.\d+\.\d+)\b/)?.[1];
+    version = result.stdout.toString().match(/(\d+\.\d+\.\d+)\b/)?.[1];
   } catch { /* CLI unavailable. */ }
   const supported = version !== undefined && /^2\.[56]\.\d+$/.test(version);
   const current = matches(pluginPath(ctx.env), files(ctx.repoRoot));

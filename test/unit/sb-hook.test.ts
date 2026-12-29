@@ -99,6 +99,19 @@ describe("homeOf: where every plugin script writes", () => {
 describe("sb-hook pure helpers", () => {
   const ctx = { ts: "2026-11-27T10:00:00.000Z", pid: 7, env: {} };
 
+  test("Codex app-server and unreadable parents never supply process or tmux identity", () => {
+    const env = { TMUX: "/s,1,0", TMUX_PANE: "%1" };
+    for (const readParentCommand of [() => "/path/codex app-server --listen unix://", () => "/path/codex --flag app-server --listen unix://", () => undefined, () => { throw new Error("ps failed"); }]) {
+      const line = JSON.parse(buildLine({}, { ...ctx, env, harness: "codex", readParentCommand }));
+      expect(line.pid).toBeUndefined();
+      expect(line.tmux).toBeUndefined();
+    }
+    const line = JSON.parse(buildLine({}, { ...ctx, env, harness: "codex", readParentCommand: () => "/path/codex --no-daemon" }));
+    expect(line.pid).toBe(7);
+    expect(line.tmux).toEqual({ socket: "/s", pane: "%1" });
+    expect(JSON.parse(buildLine({}, { ...ctx, env, harness: "claude", readParentCommand: () => undefined })).pid).toBe(7);
+  });
+
   test("strings over 2000 chars are truncated with a marker", () => {
     const line = JSON.parse(buildLine({ session_id: "s", tool_input: { content: "c".repeat(10_000) } }, ctx));
     expect(line.payload.tool_input.content).toBe(`${"c".repeat(2000)}…[+8000 chars]`);

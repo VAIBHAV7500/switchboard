@@ -220,6 +220,28 @@ test("server forwards execution failures", async () => {
   expect(records().map((r) => r.payload.type)).toEqual(["session.execution.failed"]);
 });
 
+test("server attaches the latest completed assistant text to its session's stop and clears it", async () => {
+  setup();
+  const { default: server } = await import("../../harness-plugins/opencode/switchboard");
+  const ended = (sessionID: string, text: string) => ({ type: "session.text.ended", data: { sessionID, assistantMessageID: "msg_1", ordinal: 0, text } });
+  async function* events() {
+    yield ended("ses_1", "old");
+    yield ended("ses_2", "other");
+    yield ended("ses_1", "x".repeat(2100));
+    yield { type: "session.idle", data: { sessionID: "ses_1" } };
+    yield { type: "session.idle", data: { sessionID: "ses_1" } };
+    yield { type: "session.execution.succeeded", data: { sessionID: "ses_2" } };
+  }
+  const cleanup = await server.setup({ location: { directory: "/project" }, event: { subscribe: events }, session: { hook: async () => {} }, tool: { hook: async () => {} }, permission: { reply: async () => {} } });
+  await Bun.sleep(30);
+  cleanup();
+  const lines = records().map((r) => r.payload);
+  expect(lines).toHaveLength(3);
+  expect(lines[0].data.last_assistant_message).toBe("x".repeat(2000));
+  expect(lines[1].data.last_assistant_message).toBeUndefined();
+  expect(lines[2].data.last_assistant_message).toBe("other");
+});
+
 
 test("a no-op dashboard decision cancels the wait", async () => {
   setup();

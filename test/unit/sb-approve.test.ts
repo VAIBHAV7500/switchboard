@@ -171,6 +171,19 @@ describe("waiting for the dashboard", () => {
 });
 
 describe("pure parts", () => {
+  test("Codex approval records omit tmux for app-server or unreadable parents", () => {
+    const env = { TMUX: "/s,1,0", TMUX_PANE: "%1" };
+    const w = { id: "0000000000000003", sessionId: SID, toolName: "Bash", toolInput: {}, cwd: "/", waitUntil: "later" };
+    for (const read of [() => "/path/codex app-server --listen unix://", () => undefined]) {
+      expect(JSON.parse(waitingLine(w, "now", env, "codex", read)).tmux).toBeUndefined();
+      expect(JSON.parse(endedLine(w.id, SID, "timeout", "now", env, "codex", read)).tmux).toBeUndefined();
+    }
+    expect(JSON.parse(waitingLine(w, "now", env, "codex", () => "codex --no-daemon")).tmux).toEqual({ socket: "/s", pane: "%1" });
+    expect(JSON.parse(waitingLine(w, "now", env, "claude", () => undefined)).tmux).toEqual({ socket: "/s", pane: "%1" });
+    let reads = 0;
+    waitingLine({ ...w, toolInput: Array.from({ length: 100 }, () => "x".repeat(2000)) }, "now", env, "codex", () => { reads++; return "codex"; });
+    expect(reads).toBe(1);
+  });
   test("the hook's terminal-only tools match the server's and dashboard's", () => {
     expect([...TERMINAL_ONLY_TOOLS].sort()).toEqual([...CORE_TERMINAL_ONLY].sort());
     expect(ANSWER_MAX).toBe(CORE_ANSWER_MAX);

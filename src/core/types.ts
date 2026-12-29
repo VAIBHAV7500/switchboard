@@ -16,6 +16,8 @@ export interface SpoolRecord {
   harness?: HarnessId;
   ts: string;
   pid?: number;
+  /** Adapter could not safely attribute this event to a process. */
+  identityUnavailable?: boolean;
   tmux?: TmuxRef;
   /**
    * Not hook events: "status" is a statusline sample (cost/context/quota), "approval" a permission request waiting for (or released from) a dashboard decision.

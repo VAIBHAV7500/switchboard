@@ -101,9 +101,21 @@ function trackPermission(event: { type: string; data: unknown }, ctx: Context, p
   }
 }
 
-function handleEvent(event: { type: string; data: unknown }, ctx: Context, pending: Map<string, { cancelled: boolean }>, isStopped: () => boolean): void {
+function handleEvent(event: { type: string; data: unknown }, ctx: Context, pending: Map<string, { cancelled: boolean }>, messages: Map<string, string>, isStopped: () => boolean): void {
+  const data = event.data && typeof event.data === "object" ? event.data as Json : undefined;
+  const sessionID = typeof data?.sessionID === "string" ? data.sessionID : undefined;
+  if (event.type === "session.text.ended") {
+    if (sessionID && typeof data?.assistantMessageID === "string" && typeof data.text === "string") {
+      messages.set(sessionID, data.text.slice(0, 2000));
+    }
+    return;
+  }
   if (!RELEVANT_EVENTS.has(event.type)) return;
-  write(event);
+  const stop = event.type === "session.idle" || event.type === "session.execution.succeeded" || event.type === "session.execution.interrupted" ||
+    (event.type === "session.status" && data?.status && typeof data.status === "object" && (data.status as Json).type === "idle");
+  const message = sessionID && stop ? messages.get(sessionID) : undefined;
+  write(message !== undefined ? { ...event, data: { ...data, last_assistant_message: message } } : event);
+  if (sessionID && (stop || event.type === "session.execution.failed" || event.type === "session.deleted" || event.type === "session.archived")) messages.delete(sessionID);
   const status = usageStatus(event);
   if (status) write(status, { kind: "status" });
   trackPermission(event, ctx, pending, isStopped);
@@ -111,11 +123,12 @@ function handleEvent(event: { type: string; data: unknown }, ctx: Context, pendi
 
 async function eventLoop(iterator: AsyncIterator<{ type: string; data: unknown }>, ctx: Context, isStopped: () => boolean): Promise<void> {
   const pending = new Map<string, { cancelled: boolean }>();
+  const messages = new Map<string, string>();
   try {
     while (!isStopped()) {
       const next = await iterator.next();
       if (next.done || isStopped()) break;
-      try { handleEvent(next.value, ctx, pending, isStopped); } catch { /* A malformed event must not stop later events. */ }
+      try { handleEvent(next.value, ctx, pending, messages, isStopped); } catch { /* A malformed event must not stop later events. */ }
     }
   } catch { /* Event subscription can close during shutdown. */ }
 }

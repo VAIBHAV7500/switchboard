@@ -146,8 +146,11 @@ describe("launchSession", () => {
     const { cfg, calls } = config({}, { bins: { codex: "/bin/codex" } });
     launchSession(cfg, { name: "demo", dir: "~/repo", harness: "codex", model: "gpt-5.5", effort: "high" });
     const argv = calls[1]!;
-    expect(argv.slice(argv.indexOf("/bin/codex"), argv.indexOf(";"))).toEqual(["/bin/codex", "-m", "gpt-5.5", "-c", "model_reasoning_effort=high"]);
+    expect(argv.slice(argv.indexOf("/bin/codex"), argv.indexOf(";"))).toEqual(["/bin/codex", "--no-daemon", "-m", "gpt-5.5", "-c", "model_reasoning_effort=high"]);
     expect(resumeArgs("0f8e2c4a-1b2c-4d5e-8f90-123456789abc", "codex")).toEqual(["resume", "0f8e2c4a-1b2c-4d5e-8f90-123456789abc"]);
+    launchSession(cfg, { name: "resume", dir: "~/repo", harness: "codex", args: resumeArgs("0f8e2c4a-1b2c-4d5e-8f90-123456789abc", "codex") });
+    const resumed = calls[3]!;
+    expect(resumed.slice(resumed.indexOf("/bin/codex"), resumed.indexOf(";"))).toEqual(["/bin/codex", "--no-daemon", "resume", "0f8e2c4a-1b2c-4d5e-8f90-123456789abc"]);
     expect(code(() => resumeArgs("bad", "codex"))).toBe("invalid-session");
   });
 

@@ -44,18 +44,13 @@ test("rollout usage waits for complete lines and handles truncation", () => {
   expect(readCodexUsage(session)).toBeUndefined();
 });
 
-test("doctor warns only for a listening Codex daemon socket", async () => {
-  const { mkdirSync } = await import("node:fs");
-  const { createServer } = await import("node:net");
+test("doctor explains shared daemon terminal limitations", async () => {
   const { doctorCodex } = await import("../../src/harness/codex/install");
-  const home = temp(), dir = join(home, "app-server-control"), socket = join(dir, "app-server-control.sock");
-  mkdirSync(dir);
+  const home = temp();
   const ctx = { env: { CODEX_HOME: home, SWITCHBOARD_HOME: join(home, "switchboard"), PATH: process.env.PATH }, repoRoot: "/tmp" };
-  expect((await doctorCodex(ctx)).some((check) => check.label === "codex daemon")).toBe(false);
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(socket, resolve));
-  try { expect((await doctorCodex(ctx)).some((check) => check.label === "codex daemon")).toBe(true); }
-  finally { await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); }
+  const check = (await doctorCodex(ctx)).find((item) => item.label === "codex daemon");
+  expect(check?.level).toBe("warn");
+  expect(check?.detail).toContain("codex --no-daemon");
 });
 
 test("doctor reports version and fails missing or incomplete hooks", async () => {
@@ -77,7 +72,15 @@ test("reinstall replaces old commands and restores the original hooks byte for b
   writeFileSync(file, original);
   const ctx = { env: { CODEX_HOME: home, SWITCHBOARD_HOME: join(home, "switchboard") }, repoRoot: "/tmp/install-a", print: () => {} };
   expect(installCodex(ctx)[0]?.ok).toBe(true);
+  const old = JSON.parse(readFileSync(file, "utf8"));
+  old.hooks.Interrupt[0].hooks[0].timeout = 10;
+  old.hooks.SessionEnd[0].hooks[0].timeout = 10;
+  writeFileSync(file, JSON.stringify(old));
   expect(installCodex({ ...ctx, repoRoot: "/tmp/install-b" })[0]?.ok).toBe(true);
+  const refreshed = JSON.parse(readFileSync(file, "utf8"));
+  expect(refreshed.hooks.Interrupt[0].hooks[0].timeout).toBe(3);
+  expect(refreshed.hooks.SessionEnd[0].hooks[0].timeout).toBe(3);
+  expect(refreshed.hooks.Stop[0].hooks[0].timeout).toBe(10);
   const installed = readFileSync(file, "utf8");
   expect(installed).not.toContain("/tmp/install-a");
   expect(installed).toContain("/tmp/install-b");

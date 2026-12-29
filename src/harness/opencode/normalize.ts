@@ -18,7 +18,7 @@ function toolEvent(data: Payload, base: Payload, before: boolean): Payload | und
   return base;
 }
 
-const stop: EventHandler = (_data, base) => Object.assign(base, { hook_event_name: "Stop" });
+const stop: EventHandler = (data, base) => Object.assign(base, { hook_event_name: "Stop", ...(typeof data.last_assistant_message === "string" ? { last_assistant_message: data.last_assistant_message } : {}) });
 const EVENTS: Record<string, EventHandler> = {
   "session.created": (data, base) => {
     const location = isRecord(data.location) ? data.location : {};

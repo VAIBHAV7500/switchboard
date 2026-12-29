@@ -172,6 +172,12 @@ describe("applyEvent — ordering, lifecycle and edge cases", () => {
     expect(s.tmuxSocket).toBeUndefined();
   });
 
+  test("unattributed events clear an earlier process and terminal binding", () => {
+    let s = applyEvent(undefined, rec({ hook_event_name: "SessionStart", session_id: SID }, at(0), { pid: 100, tmux: { socket: "/s", pane: "%5" } }))!;
+    s = applyEvent({ ...s, pidStartedAt: "Mon 10:00" }, rec({ hook_event_name: "SessionStart", session_id: SID }, at(1), { identityUnavailable: true }))!;
+    expect([s.pid, s.pidStartedAt, s.tmuxPane, s.tmuxSocket]).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
   test("a repeated SessionStart from the same process keeps its known start time", () => {
     let s = applyEvent(undefined, rec({ hook_event_name: "SessionStart", session_id: SID, source: "startup" }, at(0), { pid: 100 }))!;
     s = applyEvent({ ...s, pidStartedAt: "Mon 10:00" }, rec({ hook_event_name: "SessionStart", session_id: SID, source: "clear" }, at(1), { pid: 100 }))!;

@@ -195,6 +195,7 @@ function bookkeeping(s: SessionState, rec: SpoolRecord): SessionState {
   const nativeTranscript = str(rec.payload, ["native_transcript_path"]);
   return {
     ...s,
+    ...(rec.identityUnavailable && rec.ts >= s.updatedAt ? { pid: undefined, pidStartedAt: undefined, tmuxSocket: undefined, tmuxPane: undefined } : {}),
     updatedAt: rec.ts > s.updatedAt ? rec.ts : s.updatedAt,
     eventCount: s.eventCount + 1,
     ...(mode ? { permissionMode: mode } : {}),

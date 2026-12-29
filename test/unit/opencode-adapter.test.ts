@@ -19,6 +19,7 @@ describe("OpenCode adapter", () => {
       expect(normalizeOpenCode(record(type!, { sessionID: "ses_1", id: "call_1", tool: "edit", input: { filePath: "a.ts" } }))[0]?.payload).toMatchObject({ hook_event_name: name, tool_name: "Edit", tool_use_id: "call_1", tool_input: { file_path: "a.ts" } });
     }
     expect(normalizeOpenCode(record("session.idle", { sessionID: "ses_1" }))[0]?.payload).toMatchObject({ hook_event_name: "Stop" });
+    expect(normalizeOpenCode(record("session.idle", { sessionID: "ses_1", last_assistant_message: "Done" }))[0]?.payload).toMatchObject({ hook_event_name: "Stop", last_assistant_message: "Done" });
     expect(normalizeOpenCode(record("session.archived", { sessionID: "ses_1" }))[0]?.payload).toMatchObject({ hook_event_name: "SessionEnd" });
     expect(normalizeOpenCode(record("tool.execute.before", { sessionID: "ses_1", tool: "bash" }))).toEqual([]);
   });

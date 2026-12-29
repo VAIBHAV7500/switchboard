@@ -70,7 +70,7 @@ Sessions share the board and activity. Select an agent when creating a session i
 |---|---|---|---|
 | Status and activity | Yes | Hooks | Plugin events |
 | Launch and resume | Yes | Yes | Yes |
-| Browser terminal | tmux | tmux; unavailable in daemon mode | tmux with current TUI binding |
+| Browser terminal | tmux | tmux; shared-daemon sessions have no terminal | tmux with current TUI binding |
 | Dashboard approvals | Supported requests | Supported requests, AFK mode required | Supported requests |
 | Rename | Yes | No | No |
 | Live model | Yes | Yes | No |
@@ -312,7 +312,7 @@ Everything stays on this machine; Switchboard makes no network requests (except 
 - **Codex approvals** require AFK mode as well as web approvals; questions and plan reviews remain terminal-only.
 - **OpenCode bindings** refresh about every 30 seconds; terminal access may disappear after a stale or ambiguous binding until a fresh one arrives. Restart its service and TUI after changing the plugin.
 - **OpenCode resume** restores a closed or stale session when its TUI starts or navigates to it; periodic binding refreshes alone do not reopen closed sessions.
-- **Codex hook trust:** run `/hooks` in Codex after installation. In daemon mode hooks can report the daemon process; terminal access and process liveness may be unavailable. `sb doctor` warns about the daemon and migrated duplicate hooks.
+- **Codex hook trust:** run `/hooks` in Codex after installation. Codex runs a shared daemon by default. Sessions started outside Switchboard show status but have no terminal or PID liveness; start them from the dashboard or `sb new`, or run `codex --no-daemon`. `sb doctor` warns about the daemon and migrated duplicate hooks.
 - **OpenCode terminal access** requires a current, unambiguous TUI binding; losing it does not end the session.
 - **Downgrading to a server without harness support** can interpret newer agent records as Claude. Unknown harness records on a newer server are skipped and counted, not replayed.
 - **Shared Slack app detection** runs at connect or reconnect. Another program joining later is detected at the next reconnect.
