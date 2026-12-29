@@ -91,7 +91,7 @@ const CHEVRON = "size-3.5 motion-safe:transition-transform [details[open]>summar
 const stepsLabel = (n: number) => `${n} ${n === 1 ? "step" : "steps"}`;
 
 /** One call. `agent`: the rows of the subagent this Agent call started; `via`: the subagent that made it, in a flat list. */
-const StepRow = memo(function StepRow({ step, agent, via }: { step: Step; agent?: Entry[]; via?: string }) {
+const StepRow = memo(function StepRow({ step, agent, via, label }: { step: Step; agent?: Entry[]; via?: string; label: string }) {
   const view = useMemo(() => toolView(step), [step]);
   if (step.status === "note") {
     return (
@@ -135,7 +135,7 @@ const StepRow = memo(function StepRow({ step, agent, via }: { step: Step; agent?
           {agent ? (
             <div className="flex flex-col gap-1" data-subagent-steps>
               <span className="text-xs font-medium text-muted-foreground">Subagent steps ({calls})</span>
-              <EntryList entries={agent} />
+              <EntryList entries={agent} label={label} />
             </div>
           ) : null}
           {view.output ? <ToolOutput view={view.output} /> : null}
@@ -147,7 +147,7 @@ const StepRow = memo(function StepRow({ step, agent, via }: { step: Step; agent?
 });
 
 /** A subagent whose Agent call isn't loaded: its calls stay together, closed, so they don't read as Claude's own. */
-function AgentGroupRow({ name, entries }: { name: string; entries: Entry[] }) {
+function AgentGroupRow({ name, entries, label }: { name: string; entries: Entry[]; label: string }) {
   return (
     <li data-subagent-group>
       <details>
@@ -161,7 +161,7 @@ function AgentGroupRow({ name, entries }: { name: string; entries: Entry[] }) {
           </span>
         </summary>
         <div className="px-3 pt-1 pb-3 pl-9">
-          <EntryList entries={entries} />
+          <EntryList entries={entries} label={label} />
         </div>
       </details>
     </li>
@@ -169,7 +169,7 @@ function AgentGroupRow({ name, entries }: { name: string; entries: Entry[] }) {
 }
 
 /** Text Claude wrote between calls: prose (calls are monospace), cut to about three lines with Read more. */
-function SaidRow({ text }: { text: string }) {
+function SaidRow({ text, label }: { text: string; label: string }) {
   const [expanded, setExpanded] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const overflowing = useOverflowing(ref, [text], !expanded);
@@ -178,7 +178,7 @@ function SaidRow({ text }: { text: string }) {
     <li className="grid grid-cols-[auto_minmax(0,1fr)] gap-2 px-3 py-2" data-said>
       <MessageSquareText aria-hidden="true" className="mt-0.5 size-4 text-muted-foreground" />
       <div className="flex min-w-0 flex-col gap-1">
-        <span className="sr-only">Claude wrote:</span>
+        <span className="sr-only">{label} wrote:</span>
         <div ref={ref} id={id} className={cn(!expanded && "max-h-16 overflow-hidden", !expanded && overflowing && "[mask-image:linear-gradient(to_bottom,black_60%,transparent)]")}>
           <Markdown text={text} />
         </div>
@@ -193,13 +193,13 @@ function SaidRow({ text }: { text: string }) {
 }
 
 /** A turn's (or a subagent's) rows in order: Claude's text, calls, subagents. */
-function EntryList({ entries }: { entries: Entry[] }) {
+function EntryList({ entries, label }: { entries: Entry[]; label: string }) {
   return (
     <ol className="-mx-3 flex flex-col" data-steps>
       {entries.map((e) => {
-        if (e.type === "said") return <SaidRow key={e.key} text={e.text} />;
-        if (e.type === "agent") return <AgentGroupRow key={e.key} name={e.name} entries={e.entries} />;
-        return <StepRow key={e.step.key} step={e.step} agent={e.agent} />;
+        if (e.type === "said") return <SaidRow key={e.key} text={e.text} label={label} />;
+        if (e.type === "agent") return <AgentGroupRow key={e.key} name={e.name} entries={e.entries} label={label} />;
+        return <StepRow key={e.step.key} step={e.step} agent={e.agent} label={label} />;
       })}
     </ol>
   );
@@ -288,7 +288,7 @@ function RetryButton({ text, onRetry }: { text: string; onRetry: RetryHandler })
 }
 
 /** Claude's reply: always visible under the turn, cut to about four lines (with Read more) while the turn is collapsed. */
-function TurnReply({ turn, reply, open, onRetry }: { turn: Turn; reply: string; open: boolean; onRetry?: RetryHandler }) {
+function TurnReply({ turn, reply, open, onRetry, label }: { turn: Turn; reply: string; open: boolean; onRetry?: RetryHandler; label: string }) {
   const [expanded, setExpanded] = useState(false);
   const clamped = !open && !expanded;
   const ref = useRef<HTMLDivElement>(null);
@@ -300,7 +300,7 @@ function TurnReply({ turn, reply, open, onRetry }: { turn: Turn; reply: string; 
     <section className={cn("flex flex-col gap-1 px-4 pb-4", open && "border-t pt-4")} data-turn-reply-section>
       {/* As a code block's strip: the label on the left, its actions on the right, so they show even while the reply is cut. */}
       <div className="flex min-h-6 items-center gap-1" data-turn-reply-actions>
-        <h4 tabIndex={-1} data-turn-reply-heading className="me-auto scroll-mt-4 rounded-sm text-xs font-medium text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{turn.origin === "command" ? "Output" : turn.status === "running" ? "Claude, so far" : "Claude replied"}</h4>
+        <h4 tabIndex={-1} data-turn-reply-heading className="me-auto scroll-mt-4 rounded-sm text-xs font-medium text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{turn.origin === "command" ? "Output" : turn.status === "running" ? `${label}, so far` : `${label} replied`}</h4>
         <CopyButton text={reply} what={turn.origin === "command" ? "output" : "reply"} />
         {again && onRetry ? <RetryButton text={again} onRetry={onRetry} /> : null}
       </div>
@@ -317,6 +317,7 @@ function TurnReply({ turn, reply, open, onRetry }: { turn: Turn; reply: string; 
 }
 
 interface StepsProps {
+  label?: string;
   steps: Step[];
   /** A kind filter is on: only the matching calls, flat, each naming the subagent that made it. */
   filtered: boolean;
@@ -326,21 +327,21 @@ interface StepsProps {
 }
 
 /** Unfiltered, the turn as it happened: Claude's text between the calls, and each subagent's calls inside its Agent call. */
-export function TurnSteps({ steps, filtered, said, agents, reply }: StepsProps) {
+export function TurnSteps({ steps, filtered, said, agents, reply, label = "Claude" }: StepsProps) {
   if (filtered) {
     return (
       <ol className="-mx-3 flex flex-col" data-steps>
         {steps.map((s) => (
-          <StepRow key={s.key} step={s} via={s.agentId ? (s.agentType ?? "subagent") : undefined} />
+          <StepRow key={s.key} step={s} label={label} via={s.agentId ? (s.agentType ?? "subagent") : undefined} />
         ))}
       </ol>
     );
   }
   const entries = turnTimeline(steps, said, agents, reply);
-  return entries.length ? <EntryList entries={entries} /> : <p className="text-sm text-muted-foreground">No tools used.</p>;
+  return entries.length ? <EntryList entries={entries} label={label} /> : <p className="text-sm text-muted-foreground">No tools used.</p>;
 }
 
-const TurnSlab = memo(function TurnSlab({ turn, reply, defaultOpen, onRetry, ...rest }: { turn: Turn; reply?: string; defaultOpen?: boolean; onRetry?: RetryHandler } & Omit<StepsProps, "reply">) {
+const TurnSlab = memo(function TurnSlab({ turn, reply, defaultOpen, onRetry, label, ...rest }: { turn: Turn; reply?: string; defaultOpen?: boolean; onRetry?: RetryHandler; label: string } & Omit<StepsProps, "reply">) {
   const [initialOpen] = useState(!!defaultOpen);
   const [open, setOpen] = useState(initialOpen);
   const { steps } = rest;
@@ -382,11 +383,11 @@ const TurnSlab = memo(function TurnSlab({ turn, reply, defaultOpen, onRetry, ...
           ) : null}
           <section className="flex flex-col gap-1">
             <h4 className="text-xs font-medium text-muted-foreground">{steps.length === turn.steps.length ? `Steps (${steps.length})` : `Steps (${steps.length} of ${turn.steps.length})`}</h4>
-            <TurnSteps {...rest} reply={reply} />
+            <TurnSteps {...rest} reply={reply} label={label} />
           </section>
         </div>
       </details>
-      {reply ? <TurnReply turn={turn} reply={reply} open={open} onRetry={onRetry} /> : null}
+      {reply ? <TurnReply turn={turn} reply={reply} open={open} onRetry={onRetry} label={label} /> : null}
     </li>
   );
 });
@@ -395,6 +396,7 @@ type Filter = StepKind | "all";
 
 interface Props {
   turns: Turn[];
+  label?: string;
   /** From the transcript: replies, Claude's text between calls, and the Agent call behind each subagent. */
   details: Pick<TurnDetails, "replies" | "said" | "agents">;
   /** Claude's latest sentence, for a turn still running whose reply isn't in the transcript yet. */
@@ -406,7 +408,7 @@ interface Props {
 }
 
 /** One slab per prompt, oldest first as Claude Code shows them; the newest starts open. */
-export const TurnsBlock = memo(function TurnsBlock({ turns, details, liveMessage, canLoadMore, onMore, onRetry }: Props) {
+export const TurnsBlock = memo(function TurnsBlock({ turns, details, liveMessage, canLoadMore, onMore, onRetry, label = "Claude" }: Props) {
   const [filter, setFilter] = useState<Filter>("all");
   const kinds = kindCounts(turns.flatMap((t) => t.steps)).map(([k]) => k);
   const match = (s: Step) => filter === "all" || s.kind === filter;
@@ -443,6 +445,7 @@ export const TurnsBlock = memo(function TurnsBlock({ turns, details, liveMessage
             <TurnSlab
               key={t.id}
               turn={t}
+              label={label}
               defaultOpen={t === turns[0]}
               steps={t.steps.filter(match)}
               filtered={filter !== "all"}

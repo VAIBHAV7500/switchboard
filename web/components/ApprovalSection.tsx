@@ -1,6 +1,7 @@
 import { Check, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ComponentProps } from "react";
 import { TERMINAL_ONLY_TOOLS, type Approval, type ApprovalOutcome, type SessionState } from "../../src/core/types";
+import { descriptorFor } from "../../src/core/harnesses";
 import { planOf, planReadable } from "../../src/core/plan";
 import { QUESTION_TOOL, questionsOf } from "../../src/core/questions";
 import { answerQuestion, decideApproval, decidePlan } from "../lib/api";
@@ -73,6 +74,7 @@ export function ApprovalSection({ session: s, approval, canOpenTerminal, webAppr
     const timer = setTimeout(() => setResult(undefined), delay);
     return () => clearTimeout(timer);
   }, [result, approval?.id]);
+  const label = descriptorFor(s).shortLabel;
   const summaryId = useId();
   const summary = approval?.summary ?? s.pendingPermission?.summary;
   // The result belongs to the request it answered; a newer request starts clean.
@@ -84,7 +86,7 @@ export function ApprovalSection({ session: s, approval, canOpenTerminal, webAppr
     setBusy(true);
     try {
       await request();
-      setResult({ id: a.id, ok: true, text: done });
+      setResult({ id: a.id, ok: true, text: done.replace("Claude", label) });
     } catch (e) {
       setResult({ id: a.id, ok: false, text: `Not sent (${e instanceof Error ? e.message : String(e)}). Try again, or answer in the terminal.` });
     } finally {
@@ -105,7 +107,7 @@ export function ApprovalSection({ session: s, approval, canOpenTerminal, webAppr
   return (
     <section aria-labelledby="pending-title" className="flex flex-col gap-2 rounded-lg border border-attention p-4" data-approval={approval?.id}>
       <h3 id="pending-title" className="text-sm font-semibold">
-        {isQuestion ? "Claude is asking" : isPlan ? "Review Claude’s plan" : "Waiting for your approval"}
+        {isQuestion ? `${label} is asking` : isPlan ? `Review ${label}’s plan` : "Waiting for your approval"}
       </h3>
       {summary ? (
         <p id={summaryId} className="font-mono text-sm break-words">

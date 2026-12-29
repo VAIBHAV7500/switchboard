@@ -43,6 +43,16 @@ describe("live message, reducer and helpers", () => {
 });
 
 describe("the approval section", () => {
+  test("question and plan headings name the session harness, including the legacy Claude default", () => {
+    for (const [harness, label] of [[undefined, "Claude"], ["codex", "Codex"]] as const) {
+      const current = { ...S, harness };
+      const question = renderToStaticMarkup(<ApprovalSection session={current} approval={approval({ toolName: "AskUserQuestion", input: {} })} canOpenTerminal />);
+      const plan = renderToStaticMarkup(<ApprovalSection session={current} approval={approval({ toolName: "ExitPlanMode", input: { plan: "A plan" } })} canOpenTerminal />);
+      expect(question).toContain(`${label} is asking`);
+      expect(plan).toContain(`Review ${label}’s plan`);
+    }
+  });
+
   test("with a waiting request: the full input as escaped text, Approve and Deny described by the request, a status region", () => {
     const html = renderToStaticMarkup(<ApprovalSection session={S} approval={approval()} canOpenTerminal />);
     expect(html).toContain('aria-labelledby="pending-title"');

@@ -1,6 +1,7 @@
 import { FolderOpen } from "lucide-react";
-import { useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
-import type { PickOutcome } from "../lib/api";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
+import { DEFAULT_HARNESS, HARNESS_DESCRIPTORS, type HarnessId } from "../../src/core/harnesses";
+import { fetchHarnesses, type PickOutcome } from "../lib/api";
 import { validateNewSession, type NewSessionErrors } from "../lib/view";
 import { useBackdropClose } from "./Modal";
 import { Button } from "./ui/button";
@@ -9,7 +10,7 @@ import { ErrorText } from "./ui/error-text";
 interface Props {
   onCancel(): void;
   /** Resolves with an error message to show, or undefined on success. */
-  onSubmit(input: { name: string; dir: string }): Promise<string | undefined>;
+  onSubmit(input: { name: string; dir: string; harness: HarnessId }): Promise<string | undefined>;
   /** Browse…: opens the native folder dialog, starting from the typed folder. Without it the folder can only be typed. */
   onPickFolder?(start: string): Promise<PickOutcome>;
   /** Opened from a project's + whose launch failed: its folder, and why it failed. */
@@ -69,8 +70,22 @@ function Field({ id, label, hint, value, error, placeholder, maxLength, autoFocu
   );
 }
 
-/** "New session": starts `claude` in tmux in the chosen folder; the server re-validates everything. */
+/** Starts a coding-agent session in tmux; the server re-validates everything. */
 export function NewSessionDialog({ onCancel, onSubmit, onPickFolder, initialDir = "", initialError }: Props) {
+  const [harness, setHarness] = useState<HarnessId>(DEFAULT_HARNESS);
+  const [available, setAvailable] = useState<{ id: HarnessId; installed: boolean }[]>();
+  useEffect(() => {
+    let active = true;
+    void fetchHarnesses().then((items) => {
+      if (!active) return;
+      setAvailable(items);
+      if (!items.some((item) => item.id === DEFAULT_HARNESS && item.installed)) {
+        const first = items.find((item) => item.installed);
+        if (first) setHarness(first.id);
+      }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
   const [name, setName] = useState("");
   const [dir, setDir] = useState(initialDir);
   const [errors, setErrors] = useState<NewSessionErrors>({});
@@ -89,7 +104,7 @@ export function NewSessionDialog({ onCancel, onSubmit, onPickFolder, initialDir 
     // Move focus to the first invalid field; its error has role="alert", so it is announced even if focus was already there.
     if (found.name || found.dir) return void (found.name ? nameRef : dirRef).current?.focus();
     setBusy(true);
-    const error = await onSubmit({ name: name.trim(), dir: dir.trim() });
+    const error = await onSubmit({ name: name.trim(), dir: dir.trim(), harness });
     setBusy(false);
     if (error) setServerError(error);
   };
@@ -129,8 +144,16 @@ export function NewSessionDialog({ onCancel, onSubmit, onPickFolder, initialDir 
         <h2 id="new-session-title" className="text-lg font-semibold">
           New session
         </h2>
-        <p className="text-sm text-muted-foreground">Starts Claude Code in tmux and opens its terminal here. Your own terminal can attach to it too.</p>
+        <p className="text-sm text-muted-foreground">Starts {HARNESS_DESCRIPTORS[harness].label} in tmux and opens its terminal here. Your own terminal can attach to it too.</p>
         <form className="flex flex-col gap-4" onSubmit={(e) => void submit(e)} noValidate>
+          {(available?.filter((item) => item.installed).length ?? 0) > 1 ? <div className="flex flex-col gap-1">
+            <label htmlFor="new-harness" className="text-sm font-medium">Coding agent</label>
+            <select id="new-harness" value={harness} onChange={(e) => setHarness(e.target.value as HarnessId)} className="h-10 rounded-md border border-input bg-card px-3 text-sm">
+              {available?.filter((item) => item.installed).map(({ id }) => (
+                <option key={id} value={id}>{HARNESS_DESCRIPTORS[id].label}</option>
+              ))}
+            </select>
+          </div> : null}
           <Field
             id="new-name"
             label="Name (optional)"

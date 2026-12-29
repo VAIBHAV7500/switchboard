@@ -1,3 +1,4 @@
+import { descriptorFor, type HarnessId } from "../../../src/core/harnesses";
 import type { SessionStatus } from "../../../src/core/types";
 import { Paperclip, SendHorizontal } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
@@ -11,7 +12,7 @@ import { optionId, SlashMenu, type SkillsState } from "./SlashMenu";
 
 type Status = { kind: "idle" } | { kind: "sending" } | { kind: "sent"; sessionStatus?: SessionStatus } | { kind: "error"; message: string };
 
-export const sentHint = (sentWhile: SessionStatus | undefined, now: SessionStatus | undefined): string | undefined => sentWhile === now ? "Sent. Waiting for Claude to start." : undefined;
+export const sentHint = (sentWhile: SessionStatus | undefined, now: SessionStatus | undefined, label = "Claude"): string | undefined => sentWhile === now ? `Sent. Waiting for ${label} to start.` : undefined;
 export const sendFailedText = (message: string, blocked: boolean): string => `Not sent (${message}). Your message is still here. ${blocked ? "Answer the prompt first." : "Press Enter to try again."}`;
 export const composerInputProps = (sending: boolean) => ({ readOnly: sending, "aria-disabled": sending });
 export const attachButtonProps = (sending: boolean, pick: () => void) => ({ "aria-disabled": sending, onClick: () => { if (!sending) pick(); } });
@@ -24,6 +25,7 @@ const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes("Files");
 
 interface Props {
   sessionId: string;
+  harness?: HarnessId;
   /** The session's status: the note that a sent message is waiting goes once it changes. */
   sessionStatus?: SessionStatus;
   blocked?: boolean;
@@ -105,7 +107,7 @@ function useAttachments(sessionId: string, upload: typeof uploadAttachment, onFa
  * references can be positioned in the text. Typing / at the start lists the session's skills and commands, as
  * Claude Code's own menu does.
  */
-export function PromptComposer({ sessionId, sessionStatus, blocked = false, suggestion, onSent, send = sendInput, upload = uploadAttachment, loadSkills = fetchSkills }: Props) {
+export function PromptComposer({ sessionId, harness, sessionStatus, blocked = false, suggestion, onSent, send = sendInput, upload = uploadAttachment, loadSkills = fetchSkills }: Props) {
   const [text, setText] = useState("");
   const input = useRef<HTMLTextAreaElement>(null);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
@@ -114,7 +116,8 @@ export function PromptComposer({ sessionId, sessionStatus, blocked = false, sugg
   /** The text the menu was closed at (Esc); typing opens it again. */
   const [dismissed, setDismissed] = useState<string>();
   const files = useAttachments(sessionId, upload, (n) => setText((current) => removeToken(current, n)));
-  const query = slashQuery(text);
+  const descriptor = descriptorFor({ harness });
+  const query = descriptor.caps.menu ? slashQuery(text) : undefined;
   const skills = useSkills(sessionId, query !== undefined, loadSkills);
   const matches = useMemo(() => (skills.kind === "ready" && query !== undefined ? matchSkills(skills.skills, query) : []), [skills, query]);
   const menuOpen = query !== undefined && text !== dismissed && (skills.kind !== "ready" || matches.length > 0);
@@ -225,8 +228,8 @@ export function PromptComposer({ sessionId, sessionStatus, blocked = false, sugg
     if (listOpen) return `${matches.length === 1 ? "1 command" : `${matches.length} commands`}: ↑ ↓ to choose, Tab or Enter to complete, Esc to close.`;
     if (files.uploading) return "Attaching…";
     if (files.failed) return "Remove the files that weren’t attached to send the message.";
-    if (status.kind === "sent" && sentHint(status.sessionStatus, sessionStatus)) return sentHint(status.sessionStatus, sessionStatus);
-    return "Enter to send, Shift+Enter for a new line. Type / for commands; paste, drop or attach files.";
+    if (status.kind === "sent" && sentHint(status.sessionStatus, sessionStatus, descriptor.shortLabel)) return sentHint(status.sessionStatus, sessionStatus, descriptor.shortLabel);
+    return descriptor.caps.menu ? "Enter to send, Shift+Enter for a new line. Type / for commands; paste, drop or attach files." : "Enter to send, Shift+Enter for a new line. Paste, drop or attach files.";
   }
 
   return (
@@ -273,9 +276,9 @@ export function PromptComposer({ sessionId, sessionStatus, blocked = false, sugg
             value={text}
             {...composerInputProps(sending)}
             rows={2}
-            placeholder="Write a message, or / for commands…"
+            placeholder={descriptor.caps.menu ? "Write a message, or / for commands…" : "Write a message…"}
             aria-describedby={hintId}
-            aria-autocomplete="list"
+            aria-autocomplete={descriptor.caps.menu ? "list" : undefined}
             aria-controls={menuOpen ? listId : undefined}
             aria-activedescendant={listOpen ? optionId(listId, at) : undefined}
             onChange={(e) => edit(e.target.value)}

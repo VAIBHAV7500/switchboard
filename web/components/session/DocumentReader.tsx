@@ -8,6 +8,7 @@ import { Button } from "../ui/button";
 import { Markdown } from "../ui/markdown";
 
 interface Props {
+  label?: string;
   sessionId: string;
   artifact: DetectedArtifact;
   now: number;
@@ -33,7 +34,7 @@ function DocumentBody({ outcome, value }: { outcome: DocumentLoad | undefined; v
   );
 }
 
-export function DocumentReader({ sessionId, artifact, now, onBack }: Props) {
+export function DocumentReader({ label = "Claude", sessionId, artifact, now, onBack }: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   const headingId = useId();
   const [outcome, setOutcome] = useState<DocumentLoad>();
@@ -75,7 +76,7 @@ export function DocumentReader({ sessionId, artifact, now, onBack }: Props) {
             <bdi>{homeRelative(artifact.value)}</bdi>
           </p>
           <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-            {ORIGIN_LABEL[artifact.origin]}
+            {ORIGIN_LABEL[artifact.origin].replace("Claude", label)}
             {doc && Number.isFinite(modified) ? ` · modified ${relative(Math.max(0, now - modified))} ago` : ""}
             {doc ? ` · ${formatBytes(doc.size)}` : ""}
           </p>

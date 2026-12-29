@@ -1,5 +1,6 @@
 /** Chat commands, AFK off and opt-in session replies. */
 import { homedir } from "node:os";
+import { descriptorFor } from "../../core/harnesses";
 import { COMMANDS } from "../../core/chat-commands";
 import { cardLine, readableText, revealInvisible } from "../../core/presentation";
 import { sortForStatus, STATUS_DATA } from "../../core/status";
@@ -86,7 +87,7 @@ export function renderList(sessions: SessionState[], now = Date.now(), heading?:
   const lines = shown.map((s, i) =>
     `${i + 1}. ${STATUS_EMOJI[s.status]} ${sessionLine(s)} — ${oneLine(cardLine(s), 100)} · ${age(s.updatedAt, now)}`);
   if (sessions.length > LIST_LIMIT) lines.push(`…and ${sessions.length - LIST_LIMIT} more: use status <name>`);
-  if (!sessions.length) lines.push("Start a Claude session, then try list again.");
+  if (!sessions.length) lines.push("Start a coding-agent session, then try list again.");
   const rows = shown.flatMap((s, i) => sessionButtons(s)
     ? [[button(clip(`${i + 1}. ${sessionLine(s)}`, LABEL_MAX), { kind: "detail", id: s.sessionId })]] : []);
   rows.push([button("↻ Refresh", { kind: "list" })]);
@@ -96,7 +97,7 @@ export function renderList(sessions: SessionState[], now = Date.now(), heading?:
 /** Show the session’s current state and available actions. */
 export function renderDetail(s: SessionState, now = Date.now(), home = homedir(), canReply = false): OutMessage {
   const lines: string[] = [];
-  if (s.status === "waiting_for_input") lines.push(clip(revealInvisible(readableText(s.lastMessage)) || "Claude finished its turn.", 1200));
+  if (s.status === "waiting_for_input") lines.push(clip(revealInvisible(readableText(s.lastMessage)) || `${descriptorFor(s).shortLabel} finished its turn.`, 1200));
   else if (s.status === "error") lines.push(clip(revealInvisible(readableText(s.lastMessage)) || "It stopped with an error.", 1200));
   else if (s.status === "needs_approval") {
     lines.push(s.pendingPermission?.summary ?? "A permission request.");

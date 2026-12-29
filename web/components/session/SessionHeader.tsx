@@ -1,5 +1,6 @@
 import { Check, Copy, GitBranch, Layers, Maximize2, SquareTerminal } from "lucide-react";
 import { useState, type MouseEvent } from "react";
+import { descriptorFor } from "../../../src/core/harnesses";
 import type { Group, SessionState } from "../../../src/core/types";
 import { GroupSelect } from "../GroupSelect";
 import { folderNote, storyTitle } from "../../lib/board";
@@ -114,7 +115,8 @@ export function SessionHeader(p: Props) {
   const s = p.session;
   const project = s.project || "session";
   const asked = storyTitle(s);
-  const mode = permissionModeBadge(s.permissionMode);
+  const descriptor = descriptorFor(s);
+  const mode = descriptor.caps.mode ? permissionModeBadge(s.permissionMode) : undefined;
   const where = [s.gitBranch ?? "no branch", folderNote(s)].filter(Boolean).join(" · ");
   return (
     <div className={cn("flex shrink-0 flex-col gap-3", p.layout === "modal" ? "border-b px-6 py-4" : "pb-2")} data-session-header>
@@ -122,6 +124,7 @@ export function SessionHeader(p: Props) {
       <div className="flex items-start gap-2">
         <div className="flex min-h-10 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
           <StatusBadge status={s.status} />
+          {descriptor.id !== "claude" ? <Badge variant="neutral" data-harness>{descriptor.label}</Badge> : null}
           <span className="text-sm text-muted-foreground tabular-nums">{timing(s, p.now)}</span>
           <CopySessionId id={s.sessionId} />
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
@@ -144,7 +147,7 @@ export function SessionHeader(p: Props) {
             {project}
           </p>
         ) : null}
-        <SessionName session={s} layout={p.layout} canRename={s.status !== "ended" && !!s.tmuxPane} disabled={s.status === "needs_approval"} />
+        <SessionName session={s} layout={p.layout} canRename={descriptor.caps.rename && s.status !== "ended" && !!s.tmuxPane} disabled={s.status === "needs_approval"} />
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
         <span className="inline-flex min-w-0 items-center gap-1.5">
@@ -158,7 +161,7 @@ export function SessionHeader(p: Props) {
           </span>
         ) : null}
         <ModelEffortControls session={s} title={asked} />
-        {s.status !== "ended" && s.tmuxPane ? (
+        {descriptor.caps.mode && s.status !== "ended" && s.tmuxPane ? (
           <ModeSelect sessionId={s.sessionId} mode={s.permissionMode} title={asked} disabled={s.status === "needs_approval"} />
         ) : mode ? (
           <Badge variant={mode.risky ? "attention-outline" : "neutral"}>{mode.label}</Badge>
