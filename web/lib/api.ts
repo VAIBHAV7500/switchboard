@@ -100,6 +100,12 @@ export async function fetchUsage(days = 7, fetchImpl: Fetch = fetch): Promise<Us
   return getJson<UsageSummary>(`/api/usage?days=${days}`, fetchImpl);
 }
 
+export interface RecentFolder { dir: string; name: string; lastUsed: string; repoRoot?: string }
+
+export async function fetchRecentFolders(fetchImpl: Fetch = fetch): Promise<RecentFolder[]> {
+  return (await getJson<{ folders: RecentFolder[] }>("/api/recent-folders", fetchImpl)).folders;
+}
+
 export async function fetchApprovals(fetchImpl: Fetch = fetch): Promise<Approval[]> {
   return (await getJson<{ approvals: Approval[] }>("/api/approvals", fetchImpl)).approvals;
 }

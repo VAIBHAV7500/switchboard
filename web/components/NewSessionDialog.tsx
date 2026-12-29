@@ -1,7 +1,8 @@
 import { FolderOpen } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, useState, type FormEvent, type Ref } from "react";
 import { DEFAULT_HARNESS, HARNESS_DESCRIPTORS, type HarnessId } from "../../src/core/harnesses";
-import { fetchHarnesses, type PickOutcome } from "../lib/api";
+import { fetchHarnesses, fetchRecentFolders, type PickOutcome, type RecentFolder } from "../lib/api";
+import { FolderCombobox } from "./FolderCombobox";
 import { validateNewSession, type NewSessionErrors } from "../lib/view";
 import { useBackdropClose } from "./Modal";
 import { Button } from "./ui/button";
@@ -26,14 +27,11 @@ interface FieldProps {
   error: string | undefined;
   placeholder: string;
   maxLength?: number;
-  autoFocus?: boolean;
   inputRef: Ref<HTMLInputElement>;
   onChange(value: string): void;
-  /** A control beside the input, such as Browse…. */
-  action?: ReactNode;
 }
 
-function Field({ id, label, hint, value, error, placeholder, maxLength, autoFocus, inputRef, onChange, action }: FieldProps) {
+function Field({ id, label, hint, value, error, placeholder, maxLength, inputRef, onChange }: FieldProps) {
   return (
     <div className="flex flex-col gap-1">
       <label htmlFor={id} className="text-sm font-medium">
@@ -53,9 +51,7 @@ function Field({ id, label, hint, value, error, placeholder, maxLength, autoFocu
           aria-describedby={`${id}-hint${error ? ` ${id}-error` : ""}`}
           onChange={(e) => onChange(e.target.value)}
           className="h-10 min-w-0 flex-1 rounded-md border border-input bg-card px-3 font-mono text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          {...(autoFocus ? { "data-autofocus": true } : {})}
         />
-        {action}
       </div>
       {/* Polite live region: a hint that changes (the folder one while Browse… is open) is read out. */}
       <p id={`${id}-hint`} aria-live="polite" className="text-xs text-muted-foreground">
@@ -86,6 +82,8 @@ export function NewSessionDialog({ onCancel, onSubmit, onPickFolder, initialDir 
     }).catch(() => {});
     return () => { active = false; };
   }, []);
+  const [folders, setFolders] = useState<RecentFolder[]>([]);
+  useEffect(() => { let live = true; void fetchRecentFolders().then((items) => { if (live) setFolders(items); }).catch(() => {}); return () => { live = false; }; }, []);
   const [name, setName] = useState("");
   const [dir, setDir] = useState(initialDir);
   const [errors, setErrors] = useState<NewSessionErrors>({});
@@ -154,6 +152,7 @@ export function NewSessionDialog({ onCancel, onSubmit, onPickFolder, initialDir 
               ))}
             </select>
           </div> : null}
+          <FolderCombobox value={dir} onChange={(value) => { setDir(value); setErrors((prev) => ({ ...prev, dir: undefined })); }} folders={folders} error={errors.dir} inputRef={dirRef} action={browseButton} picking={picking} initialDir={initialDir} />
           <Field
             id="new-name"
             label="Name (optional)"
@@ -162,20 +161,8 @@ export function NewSessionDialog({ onCancel, onSubmit, onPickFolder, initialDir 
             error={errors.name}
             placeholder="my-feature"
             maxLength={40}
-            autoFocus
             inputRef={nameRef}
             onChange={setName}
-          />
-          <Field
-            id="new-dir"
-            label="Folder"
-            hint={picking ? "Choose a folder in the window that just opened." : "An absolute path, or one starting with ~/."}
-            value={dir}
-            error={errors.dir}
-            placeholder="~/projects/my-repo"
-            inputRef={dirRef}
-            onChange={setDir}
-            action={browseButton}
           />
           {serverError ? (
             <ErrorText role="alert" className="text-sm" data-new-session-error>

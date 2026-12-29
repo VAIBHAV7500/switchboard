@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { VERSION, loadOrCreateConfig, readSettings, updateSettings } from "../core/config";
 import type { Env } from "../core/env";
 import { createUpdater, type UpdateInfo } from "../core/update";
-import { definedEnv } from "../cli/install";
+import { claudeConfigDir, definedEnv } from "../cli/install";
 import { runningPid } from "../cli/daemon";
 import { appPaths, type AppPaths } from "../core/paths";
 import type { SessionState } from "../core/types";
@@ -25,6 +25,7 @@ import { pruneUploads } from "./attachments";
 import { pruneSpool, rotateLog } from "./housekeeping";
 import { realEnrich, type Enricher } from "./enrich";
 import { createFolderPicker } from "./folder-picker";
+import { createRecentFolders } from "./recent-folders";
 import { createAfkRelay, type AfkRelay } from "./integrations/afk";
 import { createStatusNotifier, type StatusNotifier } from "./integrations/notify";
 import { createIntegrations } from "./integrations/manager";
@@ -243,6 +244,7 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
     usage: (days) => usageSummary(store, days, Date.now()),
     launch: (req) => launchSession(launch, req),
     bins: launch.bins,
+    recentFolders: createRecentFolders({ home: launch.home, projectsDir: join(claudeConfigDir(env), "projects"), listSessions: () => store.listSessions({ all: true }) }),
     ...(process.platform === "darwin" ? { pickFolder: createFolderPicker({ home: launch.home }) } : {}),
     approvalsDir: paths.approvalsDir,
     uploadsDir: paths.uploads,

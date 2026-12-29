@@ -174,6 +174,7 @@ Any session running in tmux can be opened as a live terminal in its Terminal sec
   - Closing the panel or the tab removes it.
 - **Keys:** while the terminal has focus, every key goes to Claude, including Esc (interrupt) and Tab. **Ctrl+]** moves focus out of the terminal; Esc then closes the panel.
 - **New session** (header) or `sb new` starts an agent in tmux on your default tmux server, so `tmux ls` and `tmux attach -t '=sb-<name>'` work as usual. The dialog offers an agent choice when more than one is installed; Claude is the default.
+  - In the dashboard, search recent folders from Switchboard sessions and Claude Code transcripts, or type a path.
   - In the dashboard the name is optional: leave it empty and the session gets a random one, like `sb-3f2a1c9e`.
   - **Browse…** beside the folder opens the macOS folder dialog (starting at the folder you typed, if it exists) and fills in your choice, as `~/…` when it's under your home folder. Only one dialog opens at a time; it shows above the browser and takes keyboard focus once you click it.
   - The **+** beside a project on the board starts a session in that project's folder at once, with a random name, and opens its terminal. If it can't (the folder is gone, `claude` isn't found…), New session opens with the folder filled in and the reason.

@@ -20,8 +20,8 @@
  *   bun run e2e:session-view
  */
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { join, relative } from "node:path";
 import { issueLoginTicket } from "../src/cli/open";
 import { runServer } from "../src/server/main";
 import { evaluate, launchChrome, waitForValue, type Cdp } from "./lib/cdp";
@@ -75,6 +75,11 @@ const click = (cdp: Cdp, selector: string) => evaluate(cdp, `(document.querySele
 
 async function main(): Promise<number> {
   const root = mkdtempSync(join(tmpdir(), "sb-e2e-view-"));
+  const recentDir = mkdtempSync(join(homedir(), ".sb-e2e-recent-"));
+  const claudeConfig = join(root, "claude-config");
+  const transcriptDir = join(claudeConfig, "projects", "recent-fixture");
+  mkdirSync(transcriptDir, { recursive: true });
+  writeFileSync(join(transcriptDir, "session.jsonl"), `${JSON.stringify({ cwd: recentDir })}\n`);
   const appHome = join(root, "home");
   mkdirSync(join(appHome, "spool"), { recursive: true });
   for (const folder of ["alpha", "beta"]) mkdirSync(join(root, folder));
@@ -94,10 +99,18 @@ async function main(): Promise<number> {
     SWITCHBOARD_NOTIFY: "off",
     SWITCHBOARD_TMUX_SOCKET: sock,
     SWITCHBOARD_CLAUDE_BIN: standIn,
+    CLAUDE_CONFIG_DIR: claudeConfig,
   });
   const base = `http://127.0.0.1:${server.port}`;
   console.log(`sb e2e session view · ${base} · SWITCHBOARD_HOME=${appHome}`);
-  const browser = await launchChrome(9341);
+  const browser = await launchChrome(9341).catch((error: unknown) => {
+    server.stop();
+    for (const p of processes) p.kill();
+    tmux("kill-server");
+    rmSync(root, { recursive: true, force: true });
+    rmSync(recentDir, { recursive: true, force: true });
+    throw error;
+  });
   const { cdp } = browser;
   const errors: string[] = [];
   cdp.on("Runtime.exceptionThrown", (p) => errors.push(JSON.stringify(p).slice(0, 200)));
@@ -255,15 +268,25 @@ async function main(): Promise<number> {
     await press(cdp, "Escape", 27);
     await waitForValue<boolean>(cdp, `!document.querySelector('[data-new-session-dialog]')`, 2000);
 
-    // New session from the header, name left empty.
+    // New session from the header: search the seeded recent folder and launch it with Enter.
     await click(cdp, "[data-new-session]");
-    await waitForValue<boolean>(cdp, `!!document.getElementById('new-dir')`, 2000);
-    await evaluate(cdp, `(document.getElementById('new-dir').focus(), true)`);
-    await cdp.send("Input.insertText", { text: alphaDir });
-    await click(cdp, "[data-start-session]");
+    const list = await waitForValue<boolean>(cdp, `document.getElementById('new-dir')?.getAttribute('aria-expanded') === 'true' && !!document.querySelector('[role="listbox"] [role="option"]')`, 5000);
+    record("New session opens the recent folder list", !!list, list ? "list visible" : "no list");
+    const focused = await waitForValue<boolean>(cdp, `document.activeElement?.id === 'new-dir'`, 5000);
+    record("New session puts focus on Folder", !!focused, focused ? "Folder focused" : "Folder not focused");
+    const recentName = recentDir.split("/").at(-1) ?? "";
+    await cdp.send("Input.insertText", { text: recentName });
+    const highlighted = await waitForValue<boolean>(cdp, `(() => { const input = document.getElementById('new-dir'); const option = document.getElementById(input?.getAttribute('aria-activedescendant') ?? ''); return !!option?.textContent?.includes(${JSON.stringify(recentName)}); })()`, 3000);
+    record("typing a recent folder name highlights its match", !!highlighted, highlighted ? recentName : "no highlighted match");
+    await press(cdp, "Enter", 13);
+    const picked = await waitForValue<boolean>(cdp, `document.getElementById('new-dir')?.value === ${JSON.stringify(`~/${relative(homedir(), recentDir)}`)} && !document.querySelector('[data-launch-panel]')`, 3000);
+    record("Enter picks the recent folder without starting a session", !!picked, picked ? "folder filled" : "folder not picked");
+    await press(cdp, "Enter", 13);
     const fromDialog = await waitForValue<string>(cdp, `document.querySelector('[data-launch-panel]') && document.getElementById('launch-panel-title')?.textContent`, 10_000);
     const second = fromDialog?.value ?? "";
-    record("New session with the name left empty starts one with a fresh random sb-<8 hex> name", /^sb-[0-9a-f]{8}$/.test(second) && second !== name, `${second || "no launch"} (the +'s was ${name})`);
+    const recentPanes = /^sb-[0-9a-f]{8}$/.test(second) ? tmux("list-panes", "-t", `=${second}`, "-F", "#{pane_current_path}") : undefined;
+    const recentWhere = recentPanes?.stdout.toString().trim().split("\n")[0] ?? "";
+    record("Enter again starts a randomly named session in the selected folder", /^sb-[0-9a-f]{8}$/.test(second) && second !== name && !!recentWhere && realpathSync(recentWhere) === realpathSync(recentDir), `${second || "no launch"} in ${recentWhere || "no folder"}`);
     await click(cdp, "[data-panel] [data-close]");
     await waitForValue<boolean>(cdp, `!document.querySelector('[data-launch-panel]')`, 2000);
 
@@ -288,6 +311,7 @@ async function main(): Promise<number> {
     // tmux can leave the private server's socket file behind; it is only ever this run's.
     rmSync(join(process.env.TMUX_TMPDIR ?? "/tmp", `tmux-${process.getuid?.() ?? ""}`, sock), { force: true });
     rmSync(root, { recursive: true, force: true });
+    rmSync(recentDir, { recursive: true, force: true });
   }
   const failed = results.filter((r) => !r.passed).length;
   console.log(`\n${results.length - failed}/${results.length} assertions passed`);
