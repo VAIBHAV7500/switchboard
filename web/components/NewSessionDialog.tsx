@@ -1,6 +1,7 @@
 import { FolderOpen } from "lucide-react";
-import { useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
-import type { PickOutcome } from "../lib/api";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
+import { fetchRecentFolders, type PickOutcome, type RecentFolder } from "../lib/api";
+import { FolderCombobox } from "./FolderCombobox";
 import { validateNewSession, type NewSessionErrors } from "../lib/view";
 import { useBackdropClose } from "./Modal";
 import { Button } from "./ui/button";
@@ -71,6 +72,8 @@ function Field({ id, label, hint, value, error, placeholder, maxLength, autoFocu
 
 /** "New session": starts `claude` in tmux in the chosen folder; the server re-validates everything. */
 export function NewSessionDialog({ onCancel, onSubmit, onPickFolder, initialDir = "", initialError }: Props) {
+  const [folders, setFolders] = useState<RecentFolder[]>([]);
+  useEffect(() => { let live = true; void fetchRecentFolders().then((items) => { if (live) setFolders(items); }).catch(() => {}); return () => { live = false; }; }, []);
   const [name, setName] = useState("");
   const [dir, setDir] = useState(initialDir);
   const [errors, setErrors] = useState<NewSessionErrors>({});
@@ -131,6 +134,7 @@ export function NewSessionDialog({ onCancel, onSubmit, onPickFolder, initialDir 
         </h2>
         <p className="text-sm text-muted-foreground">Starts Claude Code in tmux and opens its terminal here. Your own terminal can attach to it too.</p>
         <form className="flex flex-col gap-4" onSubmit={(e) => void submit(e)} noValidate>
+          <FolderCombobox value={dir} onChange={(value) => { setDir(value); setErrors((prev) => ({ ...prev, dir: undefined })); }} folders={folders} error={errors.dir} inputRef={dirRef} action={browseButton} picking={picking} initialDir={initialDir} />
           <Field
             id="new-name"
             label="Name (optional)"
@@ -139,20 +143,8 @@ export function NewSessionDialog({ onCancel, onSubmit, onPickFolder, initialDir 
             error={errors.name}
             placeholder="my-feature"
             maxLength={40}
-            autoFocus
             inputRef={nameRef}
             onChange={setName}
-          />
-          <Field
-            id="new-dir"
-            label="Folder"
-            hint={picking ? "Choose a folder in the window that just opened." : "An absolute path, or one starting with ~/."}
-            value={dir}
-            error={errors.dir}
-            placeholder="~/projects/my-repo"
-            inputRef={dirRef}
-            onChange={setDir}
-            action={browseButton}
           />
           {serverError ? (
             <ErrorText role="alert" className="text-sm" data-new-session-error>

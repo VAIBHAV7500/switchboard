@@ -297,3 +297,19 @@ test("timeline merges only window permission and subagent hooks, and falls back 
   expect(result.events.map((e) => [e.id, e.event, e.sessionId])).toEqual([[1, "UserPromptSubmit", "live-1"], [2, "PermissionRequest", "live-1"], [3, "PreToolUse", "live-1"]]);
   expect((await get("2000")).hasOlder).toBe(false);
 });
+
+describe("recent folders", () => {
+  test("requires authentication, returns an empty no-store list without a provider, and rejects other methods", async () => {
+    expect((await fetch(`${base()}/api/recent-folders`)).status).toBe(401);
+    const response = await fetch(`${base()}/api/recent-folders`, { headers: auth });
+    expect(await response.json()).toEqual({ folders: [] });
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect((await fetch(`${base()}/api/recent-folders`, { method: "POST", headers: { ...auth, Origin: sameOrigin() } })).status).toBe(405);
+  });
+  test("returns the provider's folders", async () => {
+    server.stop(true);
+    const folders = [{ dir: "~/work", name: "work", lastUsed: "2026-01-01T00:00:00.000Z" }];
+    server = createServer({ store, token: TOKEN, port: 0, version: "test", recentFolders: async () => folders });
+    expect(await (await fetch(`${base()}/api/recent-folders`, { headers: auth })).json()).toEqual({ folders });
+  });
+});

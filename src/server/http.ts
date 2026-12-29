@@ -16,6 +16,7 @@ import { decideApproval } from "./approvals";
 import { MAX_ATTACHMENT_BYTES } from "./attachments";
 import { authenticate, newSession, offersAppProtocol, redeemTicket, safeEqual, stillValid, WS_PROTOCOL, type Credential } from "./auth";
 import type { Store } from "./db";
+import type { RecentFolder } from "./recent-folders";
 import { LaunchError, randomSessionName, resumeArgs, resumeName, type LaunchErrorCode, type LaunchRequest, type LaunchResult } from "./launcher";
 import type { OpenTerminal, TerminalHandle } from "./terminal";
 import { attachArgs, checkSocket, clampSize, isPaneId, paneLocation, webSessionName, type TmuxRun } from "./tmux";
@@ -68,6 +69,7 @@ export interface HttpDeps {
   settings?: { read(): unknown; update(patch: unknown): unknown };
   /** The native folder dialog for New session (macOS only); without it /api/pick-folder answers 501. */
   pickFolder?: FolderPicker;
+  recentFolders?: () => Promise<RecentFolder[]>;
   /** Slack and Telegram for AFK mode (src/server/integrations); without it /api/integrations answers 501. */
   integrations?: IntegrationsDeps;
   /** Where files attached to a message are saved ($SWITCHBOARD_HOME/uploads); without it attaching answers 501. */
@@ -372,6 +374,12 @@ type ApiRoute = readonly [method: string, path: RegExp, handler: ApiHandler];
 const API_ROUTES: readonly ApiRoute[] = [
   ["*", /^\/api\/update$/, (req, url, ctx) => updateRoute(req, url, ctx)],
   ["*", /^\/api\/settings$/, (req, _url, ctx) => settingsRoute(req, ctx)],
+  ["*", /^\/api\/recent-folders$/, async (req, _url, ctx) => {
+    if (req.method !== "GET") return methodNotAllowed();
+    const response = json({ folders: await ctx.deps.recentFolders?.() ?? [] });
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+  }],
   ["*", /^\/api\/pick-folder$/, (req, _url, ctx) => pickFolderRoute(req, ctx)],
   ["*", /^\/api\/integrations(?:\/.*)?$/, (req, url, ctx) => integrationsRoute(req, url, ctx)],
   ["*", /^\/api\/approvals(?:\/.*)?$/, (req, url, ctx) => approvalsRoute(req, url, ctx)],
