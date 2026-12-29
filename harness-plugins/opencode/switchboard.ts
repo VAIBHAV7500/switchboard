@@ -7,9 +7,21 @@ import { home, write } from "./spool";
 
 type Json = Record<string, unknown>;
 interface Request { id: string; sessionID: string; action: string; resources: string[]; metadata?: Json }
+type NativeEvent = { id?: string; type: string; data: unknown };
+type Shared = { seen: Set<string>; prompts: Map<string, string>; messages: Map<string, string>; pending: Map<string, { cancelled: boolean }> };
+const shared = ((globalThis as typeof globalThis & { __switchboardOpenCode?: Shared }).__switchboardOpenCode ??= { seen: new Set(), prompts: new Map(), messages: new Map(), pending: new Map() });
+
+function firstEvent(event: NativeEvent): boolean {
+  const key = typeof event.id === "string" ? `id:${event.id}` : `data:${event.type}:${JSON.stringify(event.data)}`;
+  if (shared.seen.has(key)) return false;
+  shared.seen.add(key);
+  if (shared.seen.size > 2000) shared.seen.delete(shared.seen.values().next().value!);
+  return true;
+}
+
 interface Context {
   location: { directory: string };
-  event: { subscribe(): AsyncIterable<{ type: string; data: unknown }> };
+  event: { subscribe(): AsyncIterable<NativeEvent> };
   session: { hook(name: string, cb: (event: Json) => void): Promise<unknown> };
   tool: { hook(name: string, cb: (event: Json) => void): Promise<unknown> };
   permission: { reply(input: { sessionID: string; requestID: string; decision: "once" | "reject"; message?: string }): Promise<unknown> };
@@ -66,8 +78,14 @@ export async function waitForPermission(request: Request, cwd: string, permissio
 }
 
 async function registerHooks(ctx: Context): Promise<void> {
-  const emit = (type: string) => (data: Json) => write({ type, data });
-  await ctx.session.hook("prompt", emit("session.prompt"));
+  const emit = (type: string) => (data: Json) => {
+    const turn_id = typeof data.sessionID === "string" ? shared.prompts.get(data.sessionID) : undefined;
+    write({ type, data: turn_id ? { ...data, turn_id } : data });
+  };
+  await ctx.session.hook("prompt", (data) => {
+    if (typeof data.sessionID === "string" && typeof data.messageID === "string") shared.prompts.set(data.sessionID, data.messageID);
+    write({ type: "session.prompt", data });
+  });
   await ctx.tool.hook("execute.before", emit("tool.execute.before"));
   await ctx.tool.hook("execute.after", emit("tool.execute.after"));
 }
@@ -101,7 +119,10 @@ function trackPermission(event: { type: string; data: unknown }, ctx: Context, p
   }
 }
 
-function handleEvent(event: { type: string; data: unknown }, ctx: Context, pending: Map<string, { cancelled: boolean }>, messages: Map<string, string>, isStopped: () => boolean): void {
+function handleEvent(event: NativeEvent, ctx: Context, isStopped: () => boolean): void {
+  if (event.type !== "session.text.ended" && !RELEVANT_EVENTS.has(event.type)) return;
+  if (!firstEvent(event)) return;
+  const { pending, messages } = shared;
   const data = event.data && typeof event.data === "object" ? event.data as Json : undefined;
   const sessionID = typeof data?.sessionID === "string" ? data.sessionID : undefined;
   if (event.type === "session.text.ended") {
@@ -114,21 +135,21 @@ function handleEvent(event: { type: string; data: unknown }, ctx: Context, pendi
   const stop = event.type === "session.idle" || event.type === "session.execution.succeeded" || event.type === "session.execution.interrupted" ||
     (event.type === "session.status" && data?.status && typeof data.status === "object" && (data.status as Json).type === "idle");
   const message = sessionID && stop ? messages.get(sessionID) : undefined;
-  write(message !== undefined ? { ...event, data: { ...data, last_assistant_message: message } } : event);
+  const turn_id = sessionID && (stop || event.type === "session.execution.failed") ? shared.prompts.get(sessionID) : undefined;
+  write(message !== undefined || turn_id ? { ...event, data: { ...data, ...(message !== undefined ? { last_assistant_message: message } : {}), ...(turn_id ? { turn_id } : {}) } } : event);
+  if (sessionID && (event.type === "session.deleted" || event.type === "session.archived")) shared.prompts.delete(sessionID);
   if (sessionID && (stop || event.type === "session.execution.failed" || event.type === "session.deleted" || event.type === "session.archived")) messages.delete(sessionID);
   const status = usageStatus(event);
   if (status) write(status, { kind: "status" });
   trackPermission(event, ctx, pending, isStopped);
 }
 
-async function eventLoop(iterator: AsyncIterator<{ type: string; data: unknown }>, ctx: Context, isStopped: () => boolean): Promise<void> {
-  const pending = new Map<string, { cancelled: boolean }>();
-  const messages = new Map<string, string>();
+async function eventLoop(iterator: AsyncIterator<NativeEvent>, ctx: Context, isStopped: () => boolean): Promise<void> {
   try {
     while (!isStopped()) {
       const next = await iterator.next();
       if (next.done || isStopped()) break;
-      try { handleEvent(next.value, ctx, pending, messages, isStopped); } catch { /* A malformed event must not stop later events. */ }
+      try { handleEvent(next.value, ctx, isStopped); } catch { /* A malformed event must not stop later events. */ }
     }
   } catch { /* Event subscription can close during shutdown. */ }
 }

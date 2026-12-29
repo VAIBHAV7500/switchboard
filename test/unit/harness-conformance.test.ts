@@ -78,3 +78,19 @@ describe("shared lifecycle contract", () => {
     }
   });
 });
+
+test("OpenCode assistant steps correlate to one completed Activity turn", async () => {
+  const { normalizeOpenCode } = await import("../../src/harness/opencode/normalize");
+  const native: Array<{ type: string; data: Record<string, unknown> }> = [{ type: "session.prompt", data: { sessionID: "ses_activity", messageID: "user", prompt: { text: "Inspect files" } } }];
+  for (let i = 0; i < 3; i++) for (const phase of ["before", "after"]) native.push({ type: `tool.execute.${phase}`, data: { sessionID: "ses_activity", messageID: `assistant_${i}`, turn_id: "user", id: `call_${i}`, tool: "bash", input: { command: `echo ${i}` }, status: "completed" } });
+  native.push({ type: "session.idle", data: { sessionID: "ses_activity", turn_id: "user", last_assistant_message: "Done." } });
+  const events: EventItem[] = native.flatMap((payload, i) => normalizeOpenCode({ v: 1, harness: "opencode", ts: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(), payload }).map((rec) => {
+    const data = rec.payload as Record<string, unknown>;
+    return { id: i + 1, sessionId: String(data.session_id), ts: rec.ts, event: String(data.hook_event_name), payload: data };
+  }));
+  const turns = buildTurns(events, true);
+  expect(turns).toHaveLength(1);
+  expect(turns[0]).toMatchObject({ id: "user", status: "done", reply: "Done." });
+  expect(turns[0]!.steps).toHaveLength(3);
+  expect(turns[0]!.steps.every((step) => step.status === "ok")).toBe(true);
+});

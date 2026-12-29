@@ -14,11 +14,11 @@ function toolEvent(data: Payload, base: Payload, before: boolean): Payload | und
   const content = result.content;
   const output = typeof content === "string" ? content : Array.isArray(content) ? content.filter(isRecord).filter((part) => part.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n") : undefined;
   const error = isRecord(data.error) && typeof data.error.message === "string" ? data.error.message : typeof data.error === "string" ? data.error : undefined;
-  Object.assign(base, { hook_event_name: before ? "PreToolUse" : data.status === "error" ? "PostToolUseFailure" : "PostToolUse", tool_name: names[data.tool] ?? data.tool, tool_use_id: data.id, prompt_id: data.messageID, tool_input: input, tool_response: data.status === "error" ? error : output ?? data.result, ...(error ? { error } : {}) });
+  Object.assign(base, { hook_event_name: before ? "PreToolUse" : data.status === "error" ? "PostToolUseFailure" : "PostToolUse", tool_name: names[data.tool] ?? data.tool, tool_use_id: data.id, prompt_id: data.turn_id, tool_input: input, tool_response: data.status === "error" ? error : output ?? data.result, ...(error ? { error } : {}) });
   return base;
 }
 
-const stop: EventHandler = (data, base) => Object.assign(base, { hook_event_name: "Stop", ...(typeof data.last_assistant_message === "string" ? { last_assistant_message: data.last_assistant_message } : {}) });
+const stop: EventHandler = (data, base) => Object.assign(base, { hook_event_name: "Stop", prompt_id: data.turn_id, ...(typeof data.last_assistant_message === "string" ? { last_assistant_message: data.last_assistant_message } : {}) });
 const EVENTS: Record<string, EventHandler> = {
   "session.created": (data, base) => {
     const location = isRecord(data.location) ? data.location : {};
@@ -46,7 +46,7 @@ const EVENTS: Record<string, EventHandler> = {
     return base;
   },
   "session.execution.failed": (data, base) => {
-    Object.assign(base, { hook_event_name: "StopFailure", error: typeof data.error === "string" ? data.error : isRecord(data.error) && typeof data.error.message === "string" ? data.error.message : "OpenCode execution failed" });
+    Object.assign(base, { hook_event_name: "StopFailure", prompt_id: data.turn_id, error: typeof data.error === "string" ? data.error : isRecord(data.error) && typeof data.error.message === "string" ? data.error.message : "OpenCode execution failed" });
     return base;
   },
   "session.idle": stop,

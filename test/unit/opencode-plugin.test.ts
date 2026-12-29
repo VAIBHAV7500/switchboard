@@ -8,6 +8,8 @@ import { waitForPermission } from "../../harness-plugins/opencode/switchboard";
 const oldHome = process.env.SWITCHBOARD_HOME;
 let home = "";
 function setup() {
+  const shared = (globalThis as any).__switchboardOpenCode;
+  if (shared) for (const value of Object.values(shared)) (value as Map<unknown, unknown>).clear();
   home = mkdtempSync(join(tmpdir(), "sb-opencode-"));
   process.env.SWITCHBOARD_HOME = home;
 }
@@ -65,8 +67,8 @@ test("a terminal reply cancels the dashboard wait", async () => {
 test("oversized native events retain identifying correlation fields", async () => {
   setup();
   const { write } = await import("../../harness-plugins/opencode/switchboard");
-  write({ type: "tool.execute.before", data: { sessionID: "ses_1", messageID: "msg_1", id: "call_1", tool: "bash", input: Array(100).fill("x".repeat(2000)) } });
-  expect(records()[0].payload).toEqual({ type: "tool.execute.before", data: { sessionID: "ses_1", messageID: "msg_1", id: "call_1", tool: "bash" }, truncated: true });
+  write({ type: "tool.execute.before", data: { sessionID: "ses_1", messageID: "msg_1", turn_id: "user_1", id: "call_1", tool: "bash", input: Array(100).fill("x".repeat(2000)) } });
+  expect(records()[0].payload).toEqual({ type: "tool.execute.before", data: { sessionID: "ses_1", messageID: "msg_1", turn_id: "user_1", id: "call_1", tool: "bash" }, truncated: true });
 });
 
 test("other native permission actions can be answered with denial feedback", async () => {
@@ -228,8 +230,8 @@ test("server attaches the latest completed assistant text to its session's stop 
     yield ended("ses_1", "old");
     yield ended("ses_2", "other");
     yield ended("ses_1", "x".repeat(2100));
-    yield { type: "session.idle", data: { sessionID: "ses_1" } };
-    yield { type: "session.idle", data: { sessionID: "ses_1" } };
+    yield { id: "idle_1", type: "session.idle", data: { sessionID: "ses_1" } };
+    yield { id: "idle_2", type: "session.idle", data: { sessionID: "ses_1" } };
     yield { type: "session.execution.succeeded", data: { sessionID: "ses_2" } };
   }
   const cleanup = await server.setup({ location: { directory: "/project" }, event: { subscribe: events }, session: { hook: async () => {} }, tool: { hook: async () => {} }, permission: { reply: async () => {} } });
@@ -255,4 +257,65 @@ test("a no-op dashboard decision cancels the wait", async () => {
   await waiting;
   expect(replies).toEqual([]);
   expect(records()[1].payload.outcome).toBe("cancelled");
+});
+
+test("instances deduplicate events and permissions across subscriptions", async () => {
+  setup();
+  mkdirSync(join(home, "approvals"));
+  writeFileSync(join(home, "approvals", ".alive"), "{}");
+  writeFileSync(join(home, "config.json"), '{"webApprovals":true}');
+  const { default: server } = await import("../../harness-plugins/opencode/switchboard");
+  const request = { id: "per_shared", sessionID: "ses_shared", action: "bash", resources: [] };
+  async function* events() {
+    yield { id: "evt_shared", type: "session.created", data: { sessionID: "ses_shared", cwd: "/project" } };
+    yield { type: "session.idle", data: { sessionID: "ses_shared" } };
+    yield { id: "evt_permission", type: "permission.asked", data: request };
+    yield { id: "evt_reply", type: "permission.replied", data: { sessionID: "ses_shared", requestID: request.id, reply: "once" } };
+  }
+  const ctx = { location: { directory: "/project" }, event: { subscribe: events }, session: { hook: async () => {} }, tool: { hook: async () => {} }, permission: { reply: async () => {} } };
+  const cleanups = await Promise.all([server.setup(ctx), server.setup(ctx)]);
+  await Bun.sleep(350);
+  cleanups.forEach((cleanup) => cleanup());
+  const lines = records();
+  for (const type of ["session.created", "session.idle", "permission.asked"]) expect(lines.filter((r) => r.payload.type === type)).toHaveLength(1);
+  expect(lines.filter((r) => r.kind === "approval" && r.payload.event === "waiting")).toHaveLength(1);
+  expect(lines.find((r) => r.kind === "approval" && r.payload.event === "ended")?.payload.outcome).toBe("cancelled");
+});
+
+test("event deduplication evicts the oldest of 2000 keys", async () => {
+  setup();
+  const { default: server } = await import("../../harness-plugins/opencode/switchboard");
+  async function* events() {
+    for (let i = 0; i <= 2000; i++) yield { id: `evict_${i}`, type: "session.idle", data: { sessionID: "ses_evict" } };
+    yield { id: "evict_1", type: "session.idle", data: { sessionID: "ses_evict" } };
+    yield { id: "evict_0", type: "session.idle", data: { sessionID: "ses_evict" } };
+  }
+  const cleanup = await server.setup({ location: { directory: "/project" }, event: { subscribe: events }, session: { hook: async () => {} }, tool: { hook: async () => {} }, permission: { reply: async () => {} } });
+  await Bun.sleep(100);
+  cleanup();
+  expect(records().filter((r) => r.payload.id === "evict_0")).toHaveLength(2);
+  expect(records().filter((r) => r.payload.id === "evict_1")).toHaveLength(1);
+});
+
+test("hooks and stop events use the current user prompt per session", async () => {
+  setup();
+  const { default: server } = await import("../../harness-plugins/opencode/switchboard");
+  const hooks = new Map<string, (data: Record<string, unknown>) => void>();
+  let send!: (event: { id: string; type: string; data: object }) => void;
+  const queue: Array<{ id: string; type: string; data: object }> = [];
+  let wake: (() => void) | undefined;
+  async function* events() { while (true) { if (!queue.length) await new Promise<void>((resolve) => { wake = resolve; }); yield queue.shift()!; } }
+  send = (event) => { queue.push(event); wake?.(); };
+  const ctx = { location: { directory: "/project" }, event: { subscribe: events }, session: { hook: async (name: string, cb: (data: Record<string, unknown>) => void) => { hooks.set(name, cb); } }, tool: { hook: async (name: string, cb: (data: Record<string, unknown>) => void) => { hooks.set(name, cb); } }, permission: { reply: async () => {} } };
+  const cleanup = await server.setup(ctx);
+  for (const [i, prompt] of ["user_1", "user_2"].entries()) {
+    hooks.get("prompt")!({ sessionID: "ses_stamp", messageID: prompt });
+    for (const hook of ["execute.before", "execute.after"]) hooks.get(hook)!({ sessionID: "ses_stamp", messageID: `assistant_${i}`, id: `call_${i}`, tool: "bash" });
+    send({ id: `stop_${i}`, type: "session.idle", data: { sessionID: "ses_stamp" } });
+    await Bun.sleep(10);
+  }
+  cleanup();
+  const lines = records().map((r) => r.payload);
+  expect(lines.filter((r) => r.type.startsWith("tool.") || r.type === "session.idle").map((r) => r.data.turn_id)).toEqual(["user_1", "user_1", "user_1", "user_2", "user_2", "user_2"]);
+  expect(lines.filter((r) => r.type === "tool.execute.before").map((r) => r.data.messageID)).toEqual(["assistant_0", "assistant_1"]);
 });

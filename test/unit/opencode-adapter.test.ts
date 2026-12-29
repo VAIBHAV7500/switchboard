@@ -40,8 +40,8 @@ describe("OpenCode adapter", () => {
     expect(after.tool_use_id).toBe(before.tool_use_id);
   });
   test("preserves native identifiers and extracts tool output and errors", () => {
-    const base = { sessionID: "ses_1", messageID: "msg_assistant", id: "call_1", tool: "bash", input: {} };
-    expect(normalizeOpenCode(record("tool.execute.after", { ...base, status: "completed", result: { content: [{ type: "text", text: "done" }] } }))[0]?.payload).toMatchObject({ prompt_id: "msg_assistant", tool_response: "done" });
+    const base = { sessionID: "ses_1", messageID: "msg_assistant", turn_id: "msg_user", id: "call_1", tool: "bash", input: {} };
+    expect(normalizeOpenCode(record("tool.execute.after", { ...base, status: "completed", result: { content: [{ type: "text", text: "done" }] } }))[0]?.payload).toMatchObject({ prompt_id: "msg_user", tool_response: "done" });
     expect(normalizeOpenCode(record("tool.execute.after", { ...base, status: "error", error: { message: "failed" } }))[0]?.payload).toMatchObject({ hook_event_name: "PostToolUseFailure", error: "failed", tool_response: "failed" });
     expect(normalizeOpenCode(record("session.execution.failed", { sessionID: "ses_1", error: { type: "api", message: "unavailable" } }))[0]?.payload).toMatchObject({ hook_event_name: "StopFailure", error: "unavailable" });
     expect(normalizeOpenCode(record("permission.asked", { sessionID: "ses_1", id: "per_1", action: "bash" }))[0]?.payload).toMatchObject({ request_id: "per_1" });
@@ -93,4 +93,14 @@ describe("OpenCode adapter", () => {
       expect(readFileSync(join(plugin, "original.txt"), "utf8")).toBe("original bytes\n");
     } finally { rmSync(home, { recursive: true, force: true }); }
   });
+});
+
+test("stop variants use stamped turns and tools never use assistant message IDs", () => {
+  const data = { sessionID: "ses_correlation", messageID: "assistant", turn_id: "user" };
+  for (const type of ["session.idle", "session.execution.succeeded", "session.execution.interrupted", "session.execution.failed"]) {
+    expect(normalizeOpenCode(record(type, data))[0]?.payload).toMatchObject({ prompt_id: "user" });
+  }
+  expect(normalizeOpenCode(record("session.status", { ...data, status: { type: "idle" } }))[0]?.payload).toMatchObject({ hook_event_name: "Stop", prompt_id: "user" });
+  const payload = normalizeOpenCode(record("tool.execute.before", { sessionID: "ses_correlation", messageID: "assistant", id: "call", tool: "bash" }))[0]?.payload as Record<string, unknown>;
+  expect(payload.prompt_id).toBeUndefined();
 });

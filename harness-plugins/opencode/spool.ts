@@ -24,7 +24,7 @@ export function write(payload: unknown, extra: Record<string, unknown> = {}): vo
     if (Buffer.byteLength(line) > 64 * 1024 && payload && typeof payload === "object" && "type" in payload && "data" in payload) {
       const source = (payload as { type: unknown; data: unknown }).data;
       const data: Record<string, unknown> = {};
-      if (source && typeof source === "object") for (const key of ["sessionID", "messageID", "id", "requestID", "tool", "status"]) {
+      if (source && typeof source === "object") for (const key of ["sessionID", "messageID", "turn_id", "id", "requestID", "tool", "status"]) {
         const value = (source as Record<string, unknown>)[key];
         if (typeof value === "string") data[key] = value.slice(0, 2000);
       }

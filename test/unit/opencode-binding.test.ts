@@ -136,7 +136,7 @@ test("native allow waits for matching tool completion and creates no denial", ()
   writeFileSync(file,
     native("session.created", { sessionID: "ses_a", cwd: "/tmp" }, 1) +
     native("session.prompt", { sessionID: "ses_a", messageID: "msg_1", prompt: { text: "run" } }, 2) +
-    native("tool.execute.before", { sessionID: "ses_a", messageID: "msg_1", tool: "bash", id: "call_1" }, 2) +
+    native("tool.execute.before", { sessionID: "ses_a", messageID: "msg_assistant", turn_id: "msg_1", tool: "bash", id: "call_1" }, 2) +
     native("permission.asked", { sessionID: "ses_a", id: "req_1", action: "bash", source: { id: "call_1" } }, 2) +
     line({ event: "waiting", request_id: approvalId, session_id: "ses_a", tool_name: "bash", wait_until: at(100) }, 3, { kind: "approval" }) +
     native("permission.replied", { sessionID: "ses_a", requestID: "other", reply: "once" }, 4) +
@@ -148,7 +148,7 @@ test("native allow waits for matching tool completion and creates no denial", ()
   appendFileSync(file, native("permission.replied", { sessionID: "ses_a", requestID: "req_1", reply: "once" }, 6));
   ingestOnce(store, spool, enrich);
   expect(store.getSession("ses_a")?.status).toBe("needs_approval");
-  appendFileSync(file, native("tool.execute.after", { sessionID: "ses_a", messageID: "msg_1", tool: "bash", id: "call_1", result: { content: "ok" } }, 7));
+  appendFileSync(file, native("tool.execute.after", { sessionID: "ses_a", messageID: "msg_assistant", turn_id: "msg_1", tool: "bash", id: "call_1", result: { content: "ok" } }, 7));
   ingestOnce(store, spool, enrich);
   expect(store.getSession("ses_a")?.pendingPermission).toBeUndefined();
   expect(store.getSession("ses_a")?.status).toBe("working");
