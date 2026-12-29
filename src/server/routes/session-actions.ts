@@ -7,6 +7,7 @@ import type { SessionState } from "../../core/types";
 import { attachmentName, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, saveAttachment, savedAttachment } from "../attachments";
 import type { Store } from "../db";
 import { resolveSessionTarget, typeMessage, typingProblem } from "../session-input";
+import { bindingProblem } from "../bindings";
 import { applyTranscript } from "../ingest";
 import { ended, realProbe } from "../liveness";
 import { captureCommand, captureStyledCommand, suggestionFromScreen, draftFromScreen, checkSocket, cleanInput, cycleModeCommand, enterCommand, isPaneId, killSessionCommand, MAX_INPUT_CHARS, modeFromScreen, ownedSessions, promptInputCommands, type InputAttachment } from "../tmux";
@@ -34,7 +35,9 @@ function killOwnedTmux(ctx: Ctx, s: SessionState): void {
   const t = ctx.deps.terminal;
   const { tmuxSocket: sock, tmuxPane: pane, pid } = s;
   if (!t || !sock || !isPaneId(pane) || pid === undefined || !checkSocket(sock, t.uid).ok) return;
-  for (const name of ownedSessions(t.run, sock, pane, pid, t.parentPid)) {
+  if (bindingProblem(ctx.deps.store, s, { sock, pane }, ctx.deps.probe ?? realProbe)) return;
+  const parentPid = adapterFor(s).identity === "binding" ? t.parentPid : undefined;
+  for (const name of ownedSessions(t.run, sock, pane, pid, parentPid)) {
     const r = t.run(killSessionCommand(sock, name));
     ctx.launches.delete(name);
     ctx.deps.log?.(r.code === 0 ? `sb: killed tmux session ${name} (closed ${s.sessionId})` : `sb: could not kill tmux session ${name}: ${r.stderr.trim() || `tmux exit ${r.code}`}`);
@@ -182,7 +185,7 @@ export async function setSettingRoute(req: Request, ctx: Ctx, id: string, settin
   try {
     const guard = typingGuard(ctx, id, target) ?? draftGuard(ctx, target);
     if (guard) return guard;
-    for (const command of promptInputCommands(target.sock, target.pane, settingCommand(setting, want), [])) {
+    for (const command of promptInputCommands(target.sock, target.pane, settingCommand(setting, want, session?.usage?.model ?? session?.model), [])) {
       const result = t.run(command.args, command.input);
       if (result.code !== 0) return json({ error: `could not type into the session (${result.stderr.trim() || `tmux exit ${result.code}`})` }, 502);
     }

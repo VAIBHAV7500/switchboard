@@ -14,7 +14,7 @@ import { planOf, planReadable, planText } from "../core/plan";
 import { answersError, QUESTION_TOOL, questionsOf } from "../core/questions";
 import { summarizeTool } from "../core/state";
 import { TERMINAL_ONLY_TOOLS, type Approval, type ApprovalCapability, type PermissionSuggestion, type ApprovalOutcome, type ChannelKind, type DecidedVia, type SpoolRecord } from "../core/types";
-import { adapterFor } from "../harness/registry";
+import { adapterFor, adapterForRecord } from "../harness/registry";
 import type { Store } from "./db";
 
 export const APPROVAL_ID_RE = /^[0-9a-f]{16}$/;
@@ -123,12 +123,14 @@ export function applyApprovalRecord(store: Store, rec: SpoolRecord): Approval | 
   const caps = Array.isArray(p.hook_caps) ? [...new Set(p.hook_caps.filter((c): c is ApprovalCapability => typeof c === "string" && CAPABILITIES.includes(c as ApprovalCapability)))] : undefined;
   if (p.event !== "waiting" || typeof p.tool_name !== "string" || p.tool_name === "" || (TERMINAL_ONLY_TOOLS.includes(p.tool_name) && !(p.tool_name === "ExitPlanMode" && caps?.includes("plan")))) return undefined;
   if (typeof p.wait_until !== "string" || !ISO_RE.test(p.wait_until)) return undefined;
-  const input = p.tool_input ?? null;
+  const canonical = adapterForRecord(rec)?.canonicalTool?.(p.tool_name, p.tool_input ?? null);
+  const toolName = canonical?.toolName ?? p.tool_name;
+  const input = canonical ? canonical.toolInput : p.tool_input ?? null;
   const approval: Approval = {
     id,
     sessionId,
-    toolName: p.tool_name,
-    summary: p.tool_name === "ExitPlanMode" ? "Plan review" : summarizeTool(p.tool_name, input),
+    toolName,
+    summary: toolName === "ExitPlanMode" ? "Plan review" : summarizeTool(toolName, input),
     input,
     createdAt: rec.ts,
     waitUntil: p.wait_until,

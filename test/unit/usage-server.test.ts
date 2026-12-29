@@ -231,6 +231,21 @@ describe("store: usage merged on read, never stored in the state blob", () => {
 });
 
 describe("ingest routing", () => {
+  test("Codex quota uses rollout time across sessions", () => {
+    const store = freshStore();
+    const dir = tmp();
+    const line = (at: string, used: number) => JSON.stringify({ timestamp: at, type: "event_msg", payload: { type: "token_count", rate_limits: { primary: { window_minutes: 300, used_percent: used } } } }) + "\n";
+    const newest = join(dir, "new.jsonl"), oldest = join(dir, "old.jsonl");
+    writeFileSync(newest, line(ts(11), 70));
+    writeFileSync(oldest, line(ts(9), 20));
+    store.putSession(session({ sessionId: "new", harness: "codex", nativeTranscriptPath: newest }));
+    store.putSession(session({ sessionId: "old", harness: "codex", nativeTranscriptPath: oldest }));
+    settleBackground(store, ts(12));
+    expect(store.rateLimits()).toContainEqual({ harness: "codex", window: "five_hour", usedPct: 70, sampleTs: ts(11) });
+    appendFileSync(oldest, JSON.stringify({ timestamp: ts(12), type: "turn_context", payload: { model: "gpt-5.5" } }) + "\n");
+    settleBackground(store, ts(12));
+    expect(store.rateLimits()).toContainEqual({ harness: "codex", window: "five_hour", usedPct: 70, sampleTs: ts(11) });
+  });
   test("a final SessionEnd hook refreshes usage for the ended session", () => {
     const store = freshStore();
     const path = join(tmp(), "rollout.jsonl");

@@ -29,6 +29,7 @@ test("TUI show, navigation and cleanup publish ordered bindings", async () => {
     ["show", "ses_one", 1], ["detach", "ses_one", 2], ["show", "ses_two", 3], ["detach", "ses_two", 4],
   ]);
   expect(new Set(lines.map((r) => r.payload.tui_id)).size).toBe(1);
+  expect(lines.filter((r) => r.payload.event === "show").map((r) => [r.payload.reason, r.payload.cwd])).toEqual([["start", process.cwd()], ["route", process.cwd()]]);
   expect(lines.every((r) => r.kind === "binding" && r.pid === process.pid)).toBe(true);
 });
 
@@ -182,6 +183,7 @@ test("TUI periodically refreshes a binding with a new generation", async () => {
     await Bun.sleep(300);
     cleanup();
     expect(records().map((r) => [r.payload.event, r.payload.generation])).toEqual([["show", 1], ["show", 2], ["detach", 3]]);
+    expect(records()[1].payload).toMatchObject({ reason: "heartbeat", cwd: process.cwd() });
   } finally { Date.now = originalNow; }
 });
 

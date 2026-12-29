@@ -128,6 +128,7 @@ export function parseLaunchOutput(stdout: string, dir: string): LaunchResult {
 }
 
 const exists = (session: string) => new LaunchError("exists", `A tmux session named ${session} already exists`);
+export const missingBinaryMessage = (name: string): string => `The ${name} command was not found on PATH`;
 
 export function launchSession(cfg: LaunchConfig, req: LaunchRequest): LaunchResult {
   const session = safeSessionName(req.name);
@@ -135,7 +136,7 @@ export function launchSession(cfg: LaunchConfig, req: LaunchRequest): LaunchResu
   const harness = req.harness ?? DEFAULT_HARNESS;
   const adapter = adapterFor(harness);
   const bin = cfg.bins[harness];
-  if (!bin) throw new LaunchError("no-binary", `The ${adapter.launch.binName} command was not found on PATH`);
+  if (!bin) throw new LaunchError("no-binary", missingBinaryMessage(adapter.launch.binName));
   // `=` makes the match exact: plain `-t sb-foo` also matches sb-foobar.
   if (cfg.run([...cfg.serverArgs, "has-session", "-t", `=${session}`]).code === 0) {
     if (!isDeadSession(cfg, session)) throw exists(session);

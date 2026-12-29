@@ -1,12 +1,13 @@
 import { HARNESS_DESCRIPTORS } from "../../core/harnesses";
 import type { HarnessAdapter } from "../types";
 import { detectCodex, doctorCodex, installCodex, uninstallCodex } from "./install";
-import { normalizeCodex } from "./normalize";
+import { canonicalCodexTool, normalizeCodex } from "./normalize";
 import { readCodexUsage } from "./usage";
 
 export const codexAdapter: HarnessAdapter = {
   descriptor: HARNESS_DESCRIPTORS.codex,
   normalize: normalizeCodex,
+  canonicalTool: canonicalCodexTool,
   identity: "pid",
   approvalSettle: "hook",
   launch: {

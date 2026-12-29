@@ -16,8 +16,9 @@ import { decideApproval } from "./approvals";
 import { MAX_ATTACHMENT_BYTES } from "./attachments";
 import { authenticate, newSession, offersAppProtocol, redeemTicket, safeEqual, stillValid, WS_PROTOCOL, type Credential } from "./auth";
 import type { Store } from "./db";
-import type { ProcessProbe } from "./liveness";
-import { LaunchError, randomSessionName, resumeArgs, resumeName, type LaunchErrorCode, type LaunchRequest, type LaunchResult } from "./launcher";
+import { realProbe, type ProcessProbe } from "./liveness";
+import { bindingProblem } from "./bindings";
+import { LaunchError, missingBinaryMessage, randomSessionName, resumeArgs, resumeName, type LaunchErrorCode, type LaunchRequest, type LaunchResult } from "./launcher";
 import type { OpenTerminal, TerminalHandle } from "./terminal";
 import { attachArgs, checkSocket, clampSize, isPaneId, paneLocation, webSessionName, type TmuxRun } from "./tmux";
 import { detectArtifacts } from "./detect-artifacts";
@@ -246,7 +247,7 @@ async function postRoute(req: Request, url: URL, ctx: Ctx): Promise<Response> {
     if (name !== undefined && typeof name !== "string") return json({ error: "name must be text" }, 400);
     const harness = isRecord(body) ? body.harness : undefined;
     if (harness !== undefined && !isHarnessId(harness)) return json({ error: "unknown harness" }, 400);
-    if (ctx.deps.bins && !ctx.deps.bins[harness ?? DEFAULT_HARNESS]) return json({ error: "harness is not installed" }, 400);
+    if (ctx.deps.bins && !ctx.deps.bins[harness ?? DEFAULT_HARNESS]) return json({ error: missingBinaryMessage(adapterFor(harness).launch.binName) }, 400);
     const model = isRecord(body) ? body.model : undefined;
     const effort = isRecord(body) ? body.effort : undefined;
     const descriptor = adapterFor(harness).descriptor;
@@ -468,6 +469,10 @@ function terminalUpgrade(req: Request, url: URL, server: Server<WsData>, ctx: Ct
   if (req.method !== "GET") return json({ error: "method not allowed" }, 405);
   const target = kind === "sessions" ? sessionTarget(ctx.deps.store, key) : launchTarget(ctx, key);
   if (target instanceof Response) return target;
+  if (kind === "sessions") {
+    const problem = bindingProblem(ctx.deps.store, ctx.deps.store.getSession(key), target, ctx.deps.probe ?? realProbe);
+    if (problem) return json({ error: problem.error }, problem.status);
+  }
   if (!isPaneId(target.pane)) return json({ error: "invalid tmux pane" }, 400);
   const sock = checkSocket(target.sock, t.uid);
   if (!sock.ok) return json({ error: `tmux socket rejected (${sock.reason})` }, 409);

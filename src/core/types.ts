@@ -207,6 +207,10 @@ export interface UsageSummary {
 /** The compact statusline payload the Switchboard statusline writes (see plugin-marketplace/sb/scripts/sb-statusline.ts). */
 export interface StatusSample {
   session_id?: string;
+  /** Source timestamp for adapter samples, when available. */
+  timestamp?: string;
+  /** Source timestamp of the retained rate-limit values, if different from the sample. */
+  rate_limits_timestamp?: string;
   cwd?: string;
   version?: string;
   model?: { id?: string; display_name?: string };

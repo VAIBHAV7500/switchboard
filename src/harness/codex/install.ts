@@ -44,8 +44,13 @@ function mergeHooks(parsed: Record<string, unknown>, root: string): string {
     const current = hooks[event];
     if (current !== undefined && !Array.isArray(current)) throw new Error(`hooks.${event} must be an array`);
     const entry = { hooks: [{ type: "command", command: hook, timeout: 10 }, ...(event === "PermissionRequest" ? [{ type: "command", command: approve, timeout: 630 }] : [])] };
-    const entries = (current ?? []) as unknown[];
-    if (!entries.some((v) => JSON.stringify(v) === JSON.stringify(entry))) hooks[event] = [...entries, entry];
+    const entries = ((current ?? []) as unknown[]).flatMap((group) => {
+      if (!isRecord(group) || !Array.isArray(group.hooks)) return [group];
+      const remaining = group.hooks.filter((item: unknown) => !isRecord(item) || typeof item.command !== "string" || !/sb-(?:hook|approve)\.ts/.test(item.command) || !/--harness(?:=|\s+)codex(?:\s|$)/.test(item.command));
+      if (remaining.length === group.hooks.length) return [group];
+      return remaining.length ? [{ ...group, hooks: remaining }] : [];
+    });
+    hooks[event] = [...entries, entry];
   }
   return `${JSON.stringify({ ...parsed, hooks }, null, 2)}\n`;
 }
@@ -58,9 +63,8 @@ function readSnapshot(snapshot: string, path: string): Snapshot {
 
 function saveSnapshot(snapshot: string, saved: Snapshot): void {
   if (existsSync(snapshot)) {
-    const existing: unknown = JSON.parse(readFileSync(snapshot, "utf8"));
-    if (!isRecord(existing) || existing.path !== saved.path) throw new Error("A Codex hooks backup already exists for another CODEX_HOME");
-    return;
+    const existing = readSnapshot(snapshot, saved.path);
+    saved.original = existing.original;
   }
   writeFileSync(snapshot, JSON.stringify(saved), { mode: 0o600 });
 }

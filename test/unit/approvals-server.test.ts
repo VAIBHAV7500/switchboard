@@ -478,3 +478,9 @@ test("hidden plan characters are refused in chat but remain reviewable on the da
     expect(decideApproval({ store, dir, nowMs: NOW_MS }, ID, "allow", undefined, via, { mode: "default" }).ok).toBe(via === "web");
   }
 });
+
+test("Codex approvals use canonical tool names and inputs while Claude stays native", () => {
+  const native = waiting(ID, at(10), { tool_name: "exec_command", tool_input: { cmd: "npm test" } });
+  expect(applyApprovalRecord(freshStore(), { ...native, harness: "codex" })).toMatchObject({ toolName: "Bash", summary: "Bash: npm test", input: { cmd: "npm test", command: "npm test" } });
+  expect(applyApprovalRecord(freshStore(), native)).toMatchObject({ toolName: "exec_command", summary: "exec_command", input: { cmd: "npm test" } });
+});

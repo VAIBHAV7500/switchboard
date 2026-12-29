@@ -11,6 +11,30 @@ import { at, tmp } from "../helpers";
 import { buildTurns } from "../../web/lib/turns";
 import type { EventItem } from "../../web/lib/api";
 
+test("start and route shows resume eligible sessions, while heartbeat and stale shows do not", () => {
+  const dir = tmp(), spool = join(dir, "spool"); mkdirSync(spool);
+  const db = openDb(join(dir, "db")); migrate(db); const store = createStore(db), file = join(spool, "events.jsonl");
+  const line = (payload: object, second: number, extra: object = {}) => JSON.stringify({ v: 1, ts: at(second), harness: "opencode", payload, ...extra }) + "\n";
+  const native = (type: string, id: string, second: number) => line({ type, data: { sessionID: id, cwd: "/tmp" } }, second);
+  const show = (id: string, tui: string, generation: number, reason: string, second: number) => line({ event: "show", session_id: id, tui_id: tui, generation, reason, cwd: "/work/repo" }, second, { kind: "binding", pid: 42 });
+  const enrich = { gitBranch: (cwd: string) => cwd === "/work/repo" ? "main" : undefined, gitRepo: (cwd: string) => cwd === "/work/repo" ? "/work/repo" : undefined };
+  writeFileSync(file, show("ses_new", "new", 1, "start", 1) + native("session.created", "ses_closed", 2) + native("session.deleted", "ses_deleted", 3) + native("session.archived", "ses_archived", 4));
+  ingestOnce(store, spool, enrich);
+  const closed = store.getSession("ses_closed")!;
+  store.putSession({ ...closed, status: "ended", statusTs: at(5), endedAt: at(5), endReason: "stale" });
+  expect(store.getSession("ses_new")).toMatchObject({ cwd: "/work/repo", status: "idle", source: "resume", gitBranch: "main", repoRoot: "/work/repo" });
+  expect(store.eventsFor("ses_new", 10).map((e) => e.event)).toEqual(["SessionStart"]);
+  appendFileSync(file, show("ses_closed", "closed", 2, "heartbeat", 6) + show("ses_closed", "closed", 1, "start", 7) + show("ses_deleted", "deleted", 1, "route", 8) + show("ses_archived", "archived", 1, "route", 9));
+  ingestOnce(store, spool, enrich);
+  expect(store.getSession("ses_closed")?.status).toBe("ended");
+  expect(store.getSession("ses_deleted")?.status).toBe("ended");
+  expect(store.getSession("ses_archived")?.status).toBe("ended");
+  appendFileSync(file, show("ses_closed", "closed", 3, "route", 10));
+  ingestOnce(store, spool, enrich);
+  expect(store.getSession("ses_closed")).toMatchObject({ status: "idle", source: "resume", cwd: "/work/repo", binding: { tuiId: "closed", generation: 3 } });
+  expect(store.eventsFor("ses_closed", 10).filter((e) => e.event === "SessionStart")).toHaveLength(2);
+});
+
 test("bindings survive pre-start ordering, revoke on navigation and ignore delayed detach", () => {
   const dir = tmp(), spool = join(dir, "spool"); mkdirSync(spool);
   const db = openDb(join(dir, "db")); migrate(db); const store = createStore(db), file = join(spool, "events.jsonl");

@@ -80,7 +80,7 @@ function sameShow(old: Binding, sessionId: string, rec: SpoolRecord): boolean {
   return old.sessionId === sessionId && old.pid === rec.pid && old.tmux?.socket === rec.tmux?.socket && old.tmux?.pane === rec.tmux?.pane;
 }
 
-export function applyBinding(store: Store, rec: SpoolRecord, changed: Set<string>): boolean {
+export function applyBinding(store: Store, rec: SpoolRecord, changed: Set<string>, onShow?: (sessionId: string) => void): boolean {
   if (adapterForRecord(rec)?.identity !== "binding" || !isRecord(rec.payload)) return false;
   const { event, session_id: suppliedSessionId, tui_id: tuiId, generation } = rec.payload;
   if (event !== "show" && event !== "detach") return false;
@@ -101,6 +101,7 @@ export function applyBinding(store: Store, rec: SpoolRecord, changed: Set<string
     }
     if (!old.active) return true;
   }
+  if (event === "show") onShow?.(sessionId);
   rememberBinding(map, { sessionId, tuiId, generation, pid: rec.pid, tmux: rec.tmux, active: event === "show" });
   const affected = new Set([sessionId]);
   if (old) affected.add(old.sessionId);

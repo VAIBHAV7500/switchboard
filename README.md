@@ -311,6 +311,7 @@ Everything stays on this machine; Switchboard makes no network requests (except 
 - **OpenCode tools** that are allowed and run for a long time stay in Needs approval until they finish.
 - **Codex approvals** require AFK mode as well as web approvals; questions and plan reviews remain terminal-only.
 - **OpenCode bindings** refresh about every 30 seconds; terminal access may disappear after a stale or ambiguous binding until a fresh one arrives. Restart its service and TUI after changing the plugin.
+- **OpenCode resume** restores a closed or stale session when its TUI starts or navigates to it; periodic binding refreshes alone do not reopen closed sessions.
 - **Codex hook trust:** run `/hooks` in Codex after installation. In daemon mode hooks can report the daemon process; terminal access and process liveness may be unavailable. `sb doctor` warns about the daemon and migrated duplicate hooks.
 - **OpenCode terminal access** requires a current, unambiguous TUI binding; losing it does not end the session.
 - **Downgrading to a server without harness support** can interpret newer agent records as Claude. Unknown harness records on a newer server are skipped and counted, not replayed.

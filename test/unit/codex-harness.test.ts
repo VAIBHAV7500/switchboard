@@ -70,3 +70,17 @@ test("doctor reports version and fails missing or incomplete hooks", async () =>
   writeFileSync(file, JSON.stringify(data));
   expect((await doctorCodex(ctx)).find((check) => check.label === "codex hooks")?.level).toBe("fail");
 });
+
+test("reinstall replaces old commands and restores the original hooks byte for byte", () => {
+  const home = temp(), file = join(home, "hooks.json");
+  const original = '{ "hooks": { "SessionStart": [{ "hooks": [{ "type": "command", "command": "echo hi" }] }] }, "custom": true }\n';
+  writeFileSync(file, original);
+  const ctx = { env: { CODEX_HOME: home, SWITCHBOARD_HOME: join(home, "switchboard") }, repoRoot: "/tmp/install-a", print: () => {} };
+  expect(installCodex(ctx)[0]?.ok).toBe(true);
+  expect(installCodex({ ...ctx, repoRoot: "/tmp/install-b" })[0]?.ok).toBe(true);
+  const installed = readFileSync(file, "utf8");
+  expect(installed).not.toContain("/tmp/install-a");
+  expect(installed).toContain("/tmp/install-b");
+  expect(uninstallCodex(ctx)[0]?.ok).toBe(true);
+  expect(readFileSync(file, "utf8")).toBe(original);
+});

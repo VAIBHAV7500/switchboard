@@ -99,7 +99,8 @@ function lookupGit(records: SpoolRecord[], enrich: Enricher): Map<string, GitInf
   for (const rec of records) {
     const cwd = str(rec.payload, ["cwd"]);
     const event = str(rec.payload, ["hook_event_name"]) ?? "";
-    if (!cwd || !GIT_EVENTS.has(event) || found.has(cwd)) continue;
+    const bindingShow = rec.kind === "binding" && str(rec.payload, ["event"]) === "show" && ["start", "route"].includes(str(rec.payload, ["reason"]) ?? "");
+    if (!cwd || (!GIT_EVENTS.has(event) && !bindingShow) || found.has(cwd)) continue;
     found.set(cwd, gitInfo(cwd, enrich));
   }
   return found;
@@ -304,7 +305,15 @@ function applyAny(ctx: Context, rec: SpoolRecord, git: Map<string, GitInfo>): bo
     if (applied) ctx.acc.hookEvents++;
     return applied;
   }
-  if (rec.kind === "binding") return applyBinding(ctx.store, rec, ctx.changed);
+  if (rec.kind === "binding") return applyBinding(ctx.store, rec, ctx.changed, (sessionId) => {
+    const reason = str(rec.payload, ["reason"]);
+    const cwd = str(rec.payload, ["cwd"]);
+    if ((reason !== "start" && reason !== "route") || !cwd) return;
+    const session = ctx.store.getSession(sessionId);
+    if (session && (session.status !== "ended" || session.endReason === "deleted" || session.endReason === "archived" || rec.ts <= (session.endedAt ?? session.statusTs))) return;
+    const start: SpoolRecord = { v: 1, ts: rec.ts, harness: rec.harness, payload: { session_id: sessionId, hook_event_name: "SessionStart", cwd, source: "resume" } };
+    if (applyRecord(ctx.store, start, git, ctx.changed, ctx.enrich)) ctx.acc.hookEvents++;
+  });
   if (rec.kind === "status") return applyStatus(ctx.store, rec, ctx.changed, ctx.acc);
   if (rec.kind === "approval") {
     const approval = applyApprovalRecord(ctx.store, rec);
@@ -359,7 +368,7 @@ function refreshAdapterUsage(store: Store, session: SessionState, nowIso: string
     if (!seen) { seen = new Map(); adapterSamples.set(store, seen); }
     const fingerprint = JSON.stringify(sample);
     if (seen.get(session.sessionId) === fingerprint) return false;
-    const applied = applyStatusRecord(store, { v: 1, ts: nowIso, harness: session.harness, kind: "status", payload: { ...sample, session_id: session.sessionId } });
+    const applied = applyStatusRecord(store, { v: 1, ts: sample.timestamp ?? nowIso, harness: session.harness, kind: "status", payload: { ...sample, session_id: session.sessionId } });
     if (!applied) return false;
     seen.set(session.sessionId, fingerprint);
     return true;

@@ -15,8 +15,8 @@ export default {
       let lastShow = 0;
       const tmux = process.env.TMUX && process.env.TMUX_PANE
         ? { socket: process.env.TMUX.split(",")[0], pane: process.env.TMUX_PANE } : undefined;
-      const emit = (event: "show" | "detach", session: string) => write(
-        { event, session_id: session, tui_id: tuiId, generation: ++generation },
+      const emit = (event: "show" | "detach", session: string, reason?: "start" | "route" | "heartbeat") => write(
+        { event, session_id: session, tui_id: tuiId, generation: ++generation, ...(event === "show" ? { cwd: process.cwd(), reason } : {}) },
         { kind: "binding", pid: process.pid, ...(tmux ? { tmux } : {}) },
       );
       const update = () => {
@@ -24,12 +24,13 @@ export default {
           const route = ctx.ui.router.current();
           const next = route.type === "session" ? route.sessionID : undefined;
           if (next === current) {
-            if (current && Date.now() - lastShow >= 30_000) { emit("show", current); lastShow = Date.now(); }
+            if (current && Date.now() - lastShow >= 30_000) { emit("show", current, "heartbeat"); lastShow = Date.now(); }
             return;
           }
+          const previous = current;
           if (current) emit("detach", current);
           current = next;
-          if (current) { emit("show", current); lastShow = Date.now(); }
+          if (current) { emit("show", current, generation === 0 && !previous ? "start" : "route"); lastShow = Date.now(); }
         } catch { /* A transient router failure is not a detach. */ }
       };
       update();

@@ -63,7 +63,8 @@ export function applyStatusRecord(store: Store, rec: SpoolRecord, offsetMinutes?
   const usage = nextUsage(prev, sample, spent, rec.ts, supportsCost && (!sessionScoped || finite(cost) || prev?.costUsd !== undefined));
   if (sessionScoped && supportsCost && finite(cost)) usage.costUsd = cost;
   store.putUsage(sessionId, usage);
-  for (const window of parseRateLimits(sample.rate_limits, rec.ts)) store.putRateLimit(sessionScoped ? { ...window, harness: rec.harness } : window);
+  const rateTs = sample.rate_limits_timestamp && isIsoTimestamp(sample.rate_limits_timestamp) ? sample.rate_limits_timestamp : rec.ts;
+  for (const window of parseRateLimits(sample.rate_limits, rateTs)) store.putRateLimit(sessionScoped ? { ...window, harness: rec.harness } : window);
   return { sessionId };
 }
 

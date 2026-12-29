@@ -2,8 +2,9 @@ import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { isRecord } from "../../core/json";
 import type { RateLimitName, SessionState, StatusSample } from "../../core/types";
 
-type Cursor = { offset: number; sample: StatusSample; discarding?: boolean };
+type Cursor = { offset: number; sample: StatusSample; lastRead: number; discarding?: boolean };
 const cursors = new Map<string, Cursor>();
+const cursorTtl = 60 * 60 * 1000;
 const number = (v: unknown): number | undefined => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
 
 const useful = (sample: StatusSample): boolean => !!(sample.model || sample.effort || (sample.context_window && Object.keys(sample.context_window).length) || (sample.rate_limits && Object.keys(sample.rate_limits).length));
@@ -69,8 +70,14 @@ function applyLine(sample: StatusSample, line: string): StatusSample {
   try {
     const item: unknown = JSON.parse(line);
     if (!isRecord(item) || !isRecord(item.payload)) return sample;
-    if (item.type === "turn_context") return applyTurnContext(sample, item.payload);
-    if (item.type === "event_msg" && item.payload.type === "token_count") return applyTokenCount(sample, item.payload);
+    let next: StatusSample;
+    if (item.type === "turn_context") next = applyTurnContext(sample, item.payload);
+    else if (item.type === "event_msg" && item.payload.type === "token_count") next = applyTokenCount(sample, item.payload);
+    else return sample;
+    const time = typeof item.timestamp === "string" ? Date.parse(item.timestamp) : NaN;
+    const timestamp = Number.isFinite(time) ? new Date(time).toISOString() : undefined;
+    const hasLimits = item.type === "event_msg" && isRecord(item.payload.rate_limits);
+    return { ...next, timestamp, ...(hasLimits ? { rate_limits_timestamp: timestamp } : {}) };
   } catch {
     // A malformed rollout line is ignored; later lines remain usable.
   }
@@ -79,16 +86,19 @@ function applyLine(sample: StatusSample, line: string): StatusSample {
 
 /** Read complete rollout lines only. Counters in token_count are cumulative, so replay after restart is safe. */
 export function readCodexUsage(session: SessionState): StatusSample | undefined {
+  const now = Date.now();
+  for (const [key, cursor] of cursors) if (now - cursor.lastRead >= cursorTtl) cursors.delete(key);
   const path = session.nativeTranscriptPath;
   if (!path) return undefined;
   try {
     const size = statSync(path).size;
     let cursor = cursors.get(path);
-    if (!cursor || cursor.offset > size) cursor = { offset: 0, sample: { session_id: session.sessionId } };
+    if (!cursor || cursor.offset > size) cursor = { offset: 0, sample: { session_id: session.sessionId }, lastRead: now };
+    cursor.lastRead = now;
     if (size === cursor.offset) return useful(cursor.sample) ? cursor.sample : undefined;
     const read = readCompleteLines(path, cursor.offset, size, cursor.discarding);
     const sample = read.lines.reduce(applyLine, cursor.sample);
-    cursors.set(path, { offset: read.offset, sample, discarding: read.discarding });
+    cursors.set(path, { offset: read.offset, sample, lastRead: now, discarding: read.discarding });
     return useful(sample) ? sample : undefined;
   } catch {
     const sample = cursors.get(path)?.sample;
