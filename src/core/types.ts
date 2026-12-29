@@ -29,6 +29,7 @@ export interface PendingPermission {
   toolName: string;
   summary: string;
   since: string;
+  requestId?: string;
   toolUseId?: string;
   agentId?: string;
 }

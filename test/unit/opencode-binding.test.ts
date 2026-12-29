@@ -2,10 +2,13 @@ import { expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createStore, migrate, openDb } from "../../src/server/db";
-import { currentBinding, ingestOnce } from "../../src/server/ingest";
+import { ingestOnce } from "../../src/server/ingest";
+import { currentBinding } from "../../src/server/bindings";
 import { checkSession } from "../../src/server/liveness";
 import { typingProblem } from "../../src/server/session-input";
 import { at, tmp } from "../helpers";
+import { buildTurns } from "../../web/lib/turns";
+import type { EventItem } from "../../web/lib/api";
 
 test("bindings survive pre-start ordering, revoke on navigation and ignore delayed detach", () => {
   const dir = tmp(), spool = join(dir, "spool"); mkdirSync(spool);
@@ -99,7 +102,7 @@ test("stale sweep preserves a live bound TUI and clears a dead binding before en
   expect(checkSession(cleared, { alive: () => false, startTime: () => undefined }, now)?.endReason).toBe("stale");
 });
 
-test("terminal approval settlement closes its card and matching native allow clears state", () => {
+test("native allow waits for matching tool completion and creates no denial", () => {
   const dir = tmp(), spool = join(dir, "spool"); mkdirSync(spool);
   const db = openDb(join(dir, "db")); migrate(db); const store = createStore(db), file = join(spool, "events.jsonl");
   const line = (payload: unknown, second: number, extra: object = {}) => JSON.stringify({ v: 1, ts: at(second), harness: "opencode", payload, ...extra }) + "\n";
@@ -107,18 +110,28 @@ test("terminal approval settlement closes its card and matching native allow cle
   const approvalId = "0123456789abcdef";
   writeFileSync(file,
     native("session.created", { sessionID: "ses_a", cwd: "/tmp" }, 1) +
+    native("session.prompt", { sessionID: "ses_a", messageID: "msg_1", prompt: { text: "run" } }, 2) +
+    native("tool.execute.before", { sessionID: "ses_a", messageID: "msg_1", tool: "bash", id: "call_1" }, 2) +
     native("permission.asked", { sessionID: "ses_a", id: "req_1", action: "bash", source: { id: "call_1" } }, 2) +
     line({ event: "waiting", request_id: approvalId, session_id: "ses_a", tool_name: "bash", wait_until: at(100) }, 3, { kind: "approval" }) +
     native("permission.replied", { sessionID: "ses_a", requestID: "other", reply: "once" }, 4) +
-    line({ event: "ended", request_id: approvalId, session_id: "ses_a", outcome: "resolved" }, 5, { kind: "approval" }));
+    line({ event: "ended", request_id: approvalId, session_id: "ses_a", outcome: "cancelled" }, 5, { kind: "approval" }));
   const enrich = { gitBranch: () => undefined };
   ingestOnce(store, spool, enrich);
   expect(store.getApproval(approvalId)?.decidedVia).toBe("terminal");
   expect(store.getSession("ses_a")?.pendingPermission?.toolUseId).toBe("call_1");
   appendFileSync(file, native("permission.replied", { sessionID: "ses_a", requestID: "req_1", reply: "once" }, 6));
   ingestOnce(store, spool, enrich);
+  expect(store.getSession("ses_a")?.status).toBe("needs_approval");
+  appendFileSync(file, native("tool.execute.after", { sessionID: "ses_a", messageID: "msg_1", tool: "bash", id: "call_1", result: { content: "ok" } }, 7));
+  ingestOnce(store, spool, enrich);
   expect(store.getSession("ses_a")?.pendingPermission).toBeUndefined();
   expect(store.getSession("ses_a")?.status).toBe("working");
+  const events = store.eventsFor("ses_a", 100);
+  expect(events.some((event) => event.event === "PermissionDenied")).toBe(false);
+  const turns = buildTurns(events as EventItem[], true);
+  expect(turns).toHaveLength(1);
+  expect(turns[0]!.steps[0]?.status).toBe("ok");
 });
 
 
@@ -133,4 +146,20 @@ test("a persisted binding without a current in-memory show cannot type", () => {
   const problem = typingProblem({ store: restarted, terminal: { run: () => { calls++; return { code: 0, stdout: "", stderr: "" }; } } }, "ses_a", { sock: "/tmp/tmux", pane: "%1", label: "ses_a" });
   expect(problem).toMatchObject({ status: 409 });
   expect(calls).toBe(0);
+});
+
+test("typing checks the injected process probe for a current binding", () => {
+  const dir = tmp(), spool = join(dir, "spool"); mkdirSync(spool);
+  const db = openDb(join(dir, "db")); migrate(db); const store = createStore(db);
+  const line = (payload: unknown, second: number, extra: object = {}) => JSON.stringify({ v: 1, ts: at(second), harness: "opencode", payload, ...extra }) + "\n";
+  writeFileSync(join(spool, "events.jsonl"), line({ type: "session.created", data: { sessionID: "ses_a", cwd: "/tmp" } }, 1) + line({ event: "show", session_id: "ses_a", tui_id: "tui", generation: 1 }, 2, { kind: "binding", pid: 42, tmux: { socket: "/tmp/tmux", pane: "%1" } }));
+  ingestOnce(store, spool, { gitBranch: () => undefined });
+  const target = { sock: "/tmp/tmux", pane: "%1", label: "ses_a" };
+  let calls = 0;
+  const terminal = { run: () => { calls++; return { code: 0, stdout: "0", stderr: "" }; } };
+  expect(typingProblem({ store, terminal }, "ses_a", target)).toMatchObject({ status: 409 });
+  expect(typingProblem({ store, terminal, probe: { alive: () => false, startTime: () => undefined } }, "ses_a", target)).toMatchObject({ status: 409 });
+  expect(calls).toBe(0);
+  expect(typingProblem({ store, terminal, probe: { alive: () => true, startTime: () => "start" } }, "ses_a", target)).toBeUndefined();
+  expect(calls).toBe(2);
 });

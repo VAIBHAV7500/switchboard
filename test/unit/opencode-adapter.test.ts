@@ -54,11 +54,10 @@ describe("OpenCode adapter", () => {
     expect(dialog.test("Permission was denied. Please reject this change.")).toBe(false);
     expect(dialog.test("Use allow once when prompted.")).toBe(false);
   });
-  test("normalizes all terminal permission replies by request ID", () => {
-    for (const [reply, name] of [["once", "PermissionResolved"], ["always", "PermissionResolved"], ["reject", "PermissionDenied"]]) {
-      const payload = normalizeOpenCode(record("permission.replied", { sessionID: "ses_1", requestID: "per_1", reply }))[0]?.payload;
-      expect(payload).toEqual({ session_id: "ses_1", hook_event_name: name, request_id: "per_1" });
-    }
+  test("normalizes only rejected permission replies by request ID", () => {
+    const payload = normalizeOpenCode(record("permission.replied", { sessionID: "ses_1", requestID: "per_1", reply: "reject" }))[0]?.payload;
+    expect(payload).toEqual({ session_id: "ses_1", hook_event_name: "PermissionDenied", request_id: "per_1" });
+    for (const reply of ["once", "always"]) expect(normalizeOpenCode(record("permission.replied", { sessionID: "ses_1", requestID: "per_1", reply }))).toEqual([]);
     expect(normalizeOpenCode(record("permission.replied", { sessionID: "ses_1", requestID: "per_1", reply: "unknown" }))).toEqual([]);
   });
   test("doctor reports version, service registration, and script launcher", () => {

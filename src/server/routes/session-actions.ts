@@ -8,7 +8,7 @@ import { attachmentName, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, saveAttachment, 
 import type { Store } from "../db";
 import { resolveSessionTarget, typeMessage, typingProblem } from "../session-input";
 import { applyTranscript } from "../ingest";
-import { ended } from "../liveness";
+import { ended, realProbe } from "../liveness";
 import { captureCommand, captureStyledCommand, suggestionFromScreen, draftFromScreen, checkSocket, cleanInput, cycleModeCommand, enterCommand, isPaneId, killSessionCommand, MAX_INPUT_CHARS, modeFromScreen, ownedSessions, promptInputCommands, type InputAttachment } from "../tmux";
 import type { Ctx, TermTarget } from "../http";
 import { json, notFound, readCapped, readJson } from "./shared";
@@ -69,7 +69,7 @@ export async function inputRoute(req: Request, ctx: Ctx, id: string): Promise<Re
   const text = cleaned.trim() ? cleaned : "";
   if (!text && !attachments.length) return json({ error: "text is empty" }, 400);
   if (text.length > MAX_INPUT_CHARS) return json({ error: `text is longer than ${MAX_INPUT_CHARS} characters` }, 413);
-  const result = await typeMessage({ store: ctx.deps.store, terminal: t }, id, text, attachments);
+  const result = await typeMessage({ store: ctx.deps.store, terminal: t, probe: ctx.deps.probe ?? realProbe }, id, text, attachments);
   if (!result.ok) return json({ error: result.error }, result.status);
   const extra = attachments.length ? ` with ${attachments.length} attachment(s)` : "";
   ctx.deps.log?.(`sb: sent a message to ${id} from the dashboard${extra}`);
@@ -273,7 +273,7 @@ export async function setModeRoute(req: Request, ctx: Ctx, id: string): Promise<
 }
 
 function typingGuard(ctx: Ctx, id: string, target: TermTarget): Response | undefined {
-  const problem = typingProblem({ store: ctx.deps.store, terminal: ctx.deps.terminal! }, id, target);
+  const problem = typingProblem({ store: ctx.deps.store, terminal: ctx.deps.terminal!, probe: ctx.deps.probe ?? realProbe }, id, target);
   return problem ? json({ error: problem.error }, problem.status) : undefined;
 }
 

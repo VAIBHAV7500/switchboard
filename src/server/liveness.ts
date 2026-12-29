@@ -7,7 +7,8 @@
 import { stopRunning } from "../core/subagents";
 import type { SessionState } from "../core/types";
 import type { Store } from "./db";
-import { invalidateBinding } from "./ingest";
+import { invalidateBinding } from "./bindings";
+import { adapterFor } from "../harness/registry";
 
 export interface ProcessProbe {
   alive(pid: number): boolean;
@@ -39,14 +40,7 @@ export function ended(s: SessionState, ts: string, reason: string): SessionState
 
 /** Returns the updated state, or undefined when nothing changed. */
 export function checkSession(s: SessionState, probe: ProcessProbe, nowIso: string): SessionState | undefined {
-  if (s.harness === "opencode") {
-    if (s.pid === undefined) return Date.parse(nowIso) - Date.parse(s.updatedAt) > STALE_MS ? ended(s, nowIso, "stale") : undefined;
-    if (!probe.alive(s.pid)) return { ...s, pid: undefined, pidStartedAt: undefined, tmuxSocket: undefined, tmuxPane: undefined, binding: undefined };
-    const started = probe.startTime(s.pid);
-    if (s.pidStartedAt && started && started !== s.pidStartedAt) return { ...s, pid: undefined, pidStartedAt: undefined, tmuxSocket: undefined, tmuxPane: undefined, binding: undefined };
-    if (!s.pidStartedAt && started) return { ...s, pidStartedAt: started };
-    return undefined;
-  }
+  if (adapterFor(s).identity === "binding") return checkBoundSession(s, probe, nowIso);
   if (s.pid === undefined) {
     return Date.parse(nowIso) - Date.parse(s.updatedAt) > STALE_MS ? ended(s, nowIso, "stale") : undefined;
   }
@@ -57,12 +51,25 @@ export function checkSession(s: SessionState, probe: ProcessProbe, nowIso: strin
   return started === s.pidStartedAt ? undefined : ended(s, nowIso, "pid_reused");
 }
 
+function checkBoundSession(s: SessionState, probe: ProcessProbe, nowIso: string): SessionState | undefined {
+  if (s.pid === undefined) return Date.parse(nowIso) - Date.parse(s.updatedAt) > STALE_MS ? ended(s, nowIso, "stale") : undefined;
+  if (!probe.alive(s.pid)) return unbind(s);
+  const started = probe.startTime(s.pid);
+  if (s.pidStartedAt && started && started !== s.pidStartedAt) return unbind(s);
+  if (!s.pidStartedAt && started) return { ...s, pidStartedAt: started };
+  return undefined;
+}
+
+function unbind(s: SessionState): SessionState {
+  return { ...s, pid: undefined, pidStartedAt: undefined, tmuxSocket: undefined, tmuxPane: undefined, binding: undefined };
+}
+
 export function sweep(store: Store, probe: ProcessProbe, nowIso: string): string[] {
   const changed: string[] = [];
   for (const session of store.liveSessions()) {
     const next = checkSession(session, probe, nowIso);
     if (!next) continue;
-    if (session.harness === "opencode" && session.binding && !next.binding) invalidateBinding(store, session);
+    if (adapterFor(session).identity === "binding" && session.binding && !next.binding) invalidateBinding(store, session);
     store.putSession(next);
     changed.push(session.sessionId);
   }

@@ -117,7 +117,7 @@ export function applyApprovalRecord(store: Store, rec: SpoolRecord): Approval | 
   const { request_id: id, session_id: sessionId } = p;
   if (typeof id !== "string" || !APPROVAL_ID_RE.test(id) || typeof sessionId !== "string" || !SESSION_RE.test(sessionId)) return undefined;
   if (p.event === "ended") {
-    const via = rec.harness === "opencode" && p.outcome === "resolved" ? "terminal" : typeof p.outcome === "string" ? ENDED_VIA[p.outcome] : undefined;
+    const via = typeof p.outcome === "string" ? ENDED_VIA[p.outcome] : undefined;
     return via && store.getApproval(id)?.sessionId === sessionId ? settle(store, id, via, rec.ts) : undefined;
   }
   const caps = Array.isArray(p.hook_caps) ? [...new Set(p.hook_caps.filter((c): c is ApprovalCapability => typeof c === "string" && CAPABILITIES.includes(c as ApprovalCapability)))] : undefined;

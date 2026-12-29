@@ -14,6 +14,7 @@ import type { Store } from "./db";
 import { realEnrich, type Enricher } from "./enrich";
 import { adapterFor, adapterForRecord } from "../harness/registry";
 import { applyStatusRecord } from "./usage";
+import { applyBinding, refreshBinding } from "./bindings";
 
 export interface IngestResult {
   lines: number;
@@ -266,27 +267,13 @@ export function withToolOutputExcerpt(payload: unknown): unknown {
   return { ...rest, tool_output: fittedJson(tool_response, TOOL_OUTPUT_MAX) ?? capped(JSON.stringify(tool_response, null, 2) ?? "") };
 }
 
-/** Correlate OpenCode replies with the exact request currently represented in state.
- * Keep the original request in the event log so this also works after a restart.
- * A bounded search deliberately fails closed when the request cannot be found. */
-function correlatePermissionReply(store: Store, session: SessionState | undefined, rec: SpoolRecord): SpoolRecord | undefined {
-  const requestId = str(rec.payload, ["request_id"]);
-  const pending = session?.pendingPermission;
-  if (!requestId || !pending || session?.status !== "needs_approval" || !isRecord(rec.payload)) return undefined;
-  const request = store.eventsFor(session.sessionId, 1000).find((event) => event.event === "PermissionRequest" && event.ts === pending.since);
-  if (!request || str(request.payload, ["request_id"]) !== requestId || str(request.payload, ["tool_name"]) !== pending.toolName || str(request.payload, ["tool_use_id"]) !== pending.toolUseId || str(request.payload, ["agent_id"]) !== pending.agentId) return undefined;
-  return { ...rec, payload: { ...rec.payload, hook_event_name: "PermissionDenied", tool_name: pending.toolName, ...(pending.toolUseId ? { tool_use_id: pending.toolUseId } : {}), ...(pending.agentId ? { agent_id: pending.agentId } : {}) } };
-}
-
 function applyRecord(store: Store, rec: SpoolRecord, git: Map<string, GitInfo>, changed: Set<string>, enrich: Enricher): boolean {
   const sessionId = str(rec.payload, ["session_id"]);
   if (!sessionId) return false;
   const event = str(rec.payload, ["hook_event_name"]) ?? "unknown";
   store.insertEvent(sessionId, rec.ts, event, withToolOutputExcerpt(rec.payload));
   const prev = store.getSession(sessionId);
-  const stateRecord = rec.harness === "opencode" && (event === "PermissionDenied" || event === "PermissionResolved") ? correlatePermissionReply(store, prev, rec) : rec;
-  if (!stateRecord) return true;
-  let next = applyEvent(prev, stateRecord);
+  let next = applyEvent(prev, rec);
   if (!next) return false;
   const info = GIT_EVENTS.has(event) ? git.get(next.cwd) : undefined;
   // A lookup that finds nothing for the same folder (a git timeout, a moment the folder is missing) keeps the known repository.
@@ -299,56 +286,7 @@ function applyRecord(store: Store, rec: SpoolRecord, git: Map<string, GitInfo>, 
   }
   store.putSession(next);
   changed.add(sessionId);
-  if (next.harness === "opencode") refreshBinding(store, sessionId, changed);
-  return true;
-}
-
-type Binding = { sessionId: string; tuiId: string; generation: number; pid?: number; tmux?: { socket: string; pane: string }; active: boolean };
-// The spool is the source of truth. A new server requires a fresh TUI show before
-// granting terminal access; unknown pre-start shows remain here until SessionStart.
-const bindings = new WeakMap<Store, Map<string, Binding>>();
-function bindingMap(store: Store): Map<string, Binding> {
-  let map = bindings.get(store);
-  if (!map) { map = new Map(); bindings.set(store, map); }
-  return map;
-}
-export function invalidateBinding(store: Store, session: SessionState): void {
-  const b = session.binding && bindingMap(store).get(session.binding.tuiId);
-  if (b && b.generation === session.binding?.generation) b.active = false;
-}
-export function currentBinding(store: Store, session: SessionState): boolean {
-  const b = session.binding && bindingMap(store).get(session.binding.tuiId);
-  return !!b && b.active && b.sessionId === session.sessionId && b.generation === session.binding?.generation && b.pid === session.pid && b.tmux?.socket === session.tmuxSocket && b.tmux?.pane === session.tmuxPane;
-}
-function refreshBinding(store: Store, id: string, changed: Set<string>): void {
-  const s = store.getSession(id);
-  if (!s || s.harness !== "opencode") return;
-  const active = [...bindingMap(store).values()].filter((b) => b.active && b.sessionId === id && b.pid);
-  const candidate = active.length === 1 ? active[0] : undefined;
-  const b = candidate && (!candidate.tmux || [...bindingMap(store).values()].filter((other) => other.active && other.tmux?.socket === candidate.tmux?.socket && other.tmux?.pane === candidate.tmux?.pane).length === 1) ? candidate : undefined;
-  const next = { ...s, pid: b?.pid, pidStartedAt: b && s.binding?.tuiId === b.tuiId && s.binding.generation === b.generation ? s.pidStartedAt : undefined, tmuxSocket: b?.tmux?.socket, tmuxPane: b?.tmux?.pane, binding: b ? { tuiId: b.tuiId, generation: b.generation } : undefined };
-  if (JSON.stringify(s) !== JSON.stringify(next)) { store.putSession(next); changed.add(id); }
-}
-function applyBinding(store: Store, rec: SpoolRecord, changed: Set<string>): boolean {
-  if (rec.harness !== "opencode" || !isRecord(rec.payload)) return false;
-  const { event, session_id: suppliedSessionId, tui_id: tuiId, generation } = rec.payload;
-  const sessionId = typeof suppliedSessionId === "string" ? suppliedSessionId : typeof tuiId === "string" ? bindingMap(store).get(tuiId)?.sessionId ?? "" : "";
-  if ((event !== "show" && event !== "detach") || (event === "show" && !sessionId) || typeof tuiId !== "string" || !tuiId || !Number.isSafeInteger(generation) || (generation as number) < 0) return false;
-  if (event === "show" && (!Number.isSafeInteger(rec.pid) || (rec.pid ?? 0) <= 1 || (rec.tmux !== undefined && (typeof rec.tmux.socket !== "string" || typeof rec.tmux.pane !== "string")))) return false;
-  const map = bindingMap(store), old = map.get(tuiId);
-  if (old && (generation as number) < old.generation) return true;
-  if (old && generation === old.generation) {
-    if (event === "show") {
-      // An equal generation is idempotent only for the same show. A detach is a tombstone.
-      if (!old.active || (old.sessionId === sessionId && old.pid === rec.pid && old.tmux?.socket === rec.tmux?.socket && old.tmux?.pane === rec.tmux?.pane)) return true;
-      map.set(tuiId, { ...old, active: false });
-      refreshBinding(store, old.sessionId, changed);
-      return true;
-    }
-    if (!old.active) return true;
-  }
-  map.set(tuiId, { sessionId, tuiId, generation: generation as number, pid: rec.pid, tmux: rec.tmux, active: event === "show" });
-  for (const id of new Set([...map.values()].map((b) => b.sessionId).concat(old ? [old.sessionId] : []))) refreshBinding(store, id, changed);
+  if (adapterFor(next).identity === "binding") refreshBinding(store, sessionId, changed);
   return true;
 }
 

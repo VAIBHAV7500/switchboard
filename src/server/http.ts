@@ -16,6 +16,7 @@ import { decideApproval } from "./approvals";
 import { MAX_ATTACHMENT_BYTES } from "./attachments";
 import { authenticate, newSession, offersAppProtocol, redeemTicket, safeEqual, stillValid, WS_PROTOCOL, type Credential } from "./auth";
 import type { Store } from "./db";
+import type { ProcessProbe } from "./liveness";
 import { LaunchError, randomSessionName, resumeArgs, resumeName, type LaunchErrorCode, type LaunchRequest, type LaunchResult } from "./launcher";
 import type { OpenTerminal, TerminalHandle } from "./terminal";
 import { attachArgs, checkSocket, clampSize, isPaneId, paneLocation, webSessionName, type TmuxRun } from "./tmux";
@@ -61,6 +62,7 @@ export interface HttpDeps {
   terminal?: TerminalDeps;
   /** Wait between Shift+Tab and reading the footer back; tests set 0. */
   modeRedrawMs?: number;
+  probe?: ProcessProbe;
   /** How long rename waits for Claude to save the name (tests shorten it). */
   renameWaitMs?: number;
   /** How long setting changes wait for statusline confirmation (tests shorten it). */

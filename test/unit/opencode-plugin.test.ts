@@ -58,7 +58,7 @@ test("a terminal reply cancels the dashboard wait", async () => {
   cancelled = true;
   await waiting;
   expect(replies).toEqual([]);
-  expect(records()[1].payload.outcome).toBe("resolved");
+  expect(records()[1].payload.outcome).toBe("cancelled");
 });
 
 test("oversized native events retain identifying correlation fields", async () => {
@@ -168,7 +168,7 @@ test("an already replied permission ignores a dashboard decision", async () => {
   const waiting = waitForPermission({ id: "per_1", sessionID: "ses_1", action: "bash", resources: [] }, "/project", { reply: async (input) => { replies.push(input); } }, () => true);
   await waiting;
   expect(replies).toEqual([]);
-  expect(records().map((r) => [r.payload.event, r.payload.outcome])).toEqual([["waiting", undefined], ["ended", "resolved"]]);
+  expect(records().map((r) => [r.payload.event, r.payload.outcome])).toEqual([["waiting", undefined], ["ended", "cancelled"]]);
 });
 
 test("TUI periodically refreshes a binding with a new generation", async () => {
@@ -204,7 +204,7 @@ test("server filters unrelated events and deduplicates pending permissions", asy
   const lines = records();
   expect(lines.some((r) => r.payload.type === "session.text.delta")).toBe(false);
   expect(lines.filter((r) => r.kind === "approval" && r.payload.event === "waiting")).toHaveLength(1);
-  expect(lines.filter((r) => r.kind === "approval" && r.payload.event === "ended")).toHaveLength(1);
+  expect(lines.filter((r) => r.kind === "approval" && r.payload.event === "ended").map((r) => r.payload.outcome)).toEqual(["cancelled"]);
 });
 
 
@@ -216,4 +216,19 @@ test("server forwards execution failures", async () => {
   await Bun.sleep(30);
   cleanup();
   expect(records().map((r) => r.payload.type)).toEqual(["session.execution.failed"]);
+});
+
+
+test("a no-op dashboard decision cancels the wait", async () => {
+  setup();
+  mkdirSync(join(home, "approvals"));
+  writeFileSync(join(home, "approvals", ".alive"), "{}");
+  writeFileSync(join(home, "config.json"), '{"webApprovals":true}');
+  const replies: unknown[] = [];
+  const waiting = waitForPermission({ id: "per_1", sessionID: "ses_1", action: "bash", resources: [] }, "/project", { reply: async (input) => { replies.push(input); } }, () => false);
+  const requestId = records()[0].payload.request_id;
+  writeFileSync(join(home, "approvals", `${requestId}.json`), '{"behavior":"none"}');
+  await waiting;
+  expect(replies).toEqual([]);
+  expect(records()[1].payload.outcome).toBe("cancelled");
 });
