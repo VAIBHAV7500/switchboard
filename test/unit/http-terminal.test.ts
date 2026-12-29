@@ -310,6 +310,24 @@ describe("launching", () => {
     expect(await missing.json()).toEqual({ error: "The codex command was not found on PATH" });
   });
 
+  test("uses the current default harness for launches, validation and binary checks; explicit choices win", async () => {
+    server.stop(true);
+    let defaultHarness = "codex";
+    start({ bins: { claude: "/bin/claude", codex: "/bin/codex" }, settings: { read: () => ({ defaultHarness }), update: () => ({}) } });
+    const launch = (body: object) => post("/api/sessions", JSON.stringify({ name: "demo", dir: "/w", ...body }));
+    expect((await launch({ model: "gpt-5.5", effort: "xhigh" })).status).toBe(201);
+    expect(launches.at(-1)).toEqual({ name: "demo", dir: "/w", harness: "codex", model: "gpt-5.5", effort: "xhigh" });
+    expect((await launch({ harness: "claude", model: "gpt-5.5" })).status).toBe(400);
+    expect((await launch({ harness: "claude" })).status).toBe(201);
+    expect(launches.at(-1)?.harness).toBe("claude");
+    defaultHarness = "opencode";
+    expect((await launch({})).status).toBe(201);
+    expect(launches.at(-1)?.harness).toBe("claude");
+    defaultHarness = "invalid";
+    expect((await launch({})).status).toBe(201);
+    expect(launches.at(-1)?.harness).toBe("claude");
+  });
+
   test("POST /api/sessions refuses a name that isn't text, and still needs a folder", async () => {
     const bad = await post("/api/sessions", JSON.stringify({ name: 42, dir: "~/repo" }));
     expect(bad.status).toBe(400);
@@ -324,7 +342,7 @@ describe("launching", () => {
     const res = await post("/api/sessions", JSON.stringify({ name: "demo", dir: "~/repo" }));
     expect(res.status).toBe(201);
     expect(await res.json()).toEqual(launched());
-    expect(launches).toEqual([{ name: "demo", dir: "~/repo" }]);
+    expect(launches).toEqual([{ name: "demo", dir: "~/repo", harness: "claude" }]);
     await openWs("/api/launches/sb-demo/terminal");
     expect((await until(() => terms[0]))?.opts.argv).toContain("=work");
   });
@@ -357,7 +375,7 @@ describe("launching", () => {
   test("only name and dir are taken from the body: extra keys such as args or env are ignored", async () => {
     const body = JSON.stringify({ name: "demo", dir: "/w", args: ["--dangerously-skip-permissions"], env: { X: "1" }, claude: "/bin/sh" });
     expect((await post("/api/sessions", body)).status).toBe(201);
-    expect(launches).toEqual([{ name: "demo", dir: "/w" }]);
+    expect(launches).toEqual([{ name: "demo", dir: "/w", harness: "claude" }]);
   });
 
   test("bodies are capped at MAX_BODY_BYTES, including chunked bodies without Content-Length; just under is fine", async () => {

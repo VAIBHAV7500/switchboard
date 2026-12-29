@@ -16,11 +16,10 @@ const header = (s: typeof claude) => renderToStaticMarkup(<SessionHeader session
 const card = (s: typeof claude, compact = false) => renderToStaticMarkup(<SessionCard session={s} now={now} onOpen={noop} compact={compact} />);
 
 describe("harness-aware UI", () => {
-  test("cards and headers label non-Claude sessions", () => {
-    expect(card(claude)).not.toContain("data-harness");
-    expect(card(claude, true)).not.toContain("data-harness");
-    expect(header(claude)).not.toContain("data-harness");
-    for (const [s, label] of [[codex, "Codex"], [session({ ...codex, harness: "opencode" }), "OpenCode"]] as const) {
+  test("cards and headers label every session", () => {
+    for (const [s, label] of [[claude, "Claude Code"], [codex, "Codex"], [session({ ...codex, harness: "opencode" }), "OpenCode"]] as const) {
+      expect(card(s)).toContain(`, ${label}`);
+      expect(card(s, true)).toContain(`, ${label}`);
       for (const html of [card(s), card(s, true), header(s)]) {
         expect(html).toContain(`role="img" aria-label="${label}"`);
         expect(html).toContain(`data-harness="true"><title>${label}</title>`);

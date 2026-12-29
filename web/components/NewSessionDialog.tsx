@@ -1,7 +1,7 @@
 import { FolderOpen } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type Ref } from "react";
 import { DEFAULT_HARNESS, HARNESS_DESCRIPTORS, type HarnessId } from "../../src/core/harnesses";
-import { fetchHarnesses, fetchRecentFolders, type PickOutcome, type RecentFolder } from "../lib/api";
+import { fetchHarnesses, fetchSettings, fetchRecentFolders, type PickOutcome, type RecentFolder } from "../lib/api";
 import { FolderCombobox } from "./FolderCombobox";
 import { validateNewSession, type NewSessionErrors } from "../lib/view";
 import { useBackdropClose } from "./Modal";
@@ -66,20 +66,26 @@ function Field({ id, label, hint, value, error, placeholder, maxLength, inputRef
   );
 }
 
+export function initialHarness(preferred: HarnessId, items: { id: HarnessId; installed: boolean }[]): HarnessId {
+  return items.find((item) => item.id === preferred && item.installed)?.id ?? items.find((item) => item.id === DEFAULT_HARNESS && item.installed)?.id ?? items.find((item) => item.installed)?.id ?? preferred;
+}
+
 /** Starts a coding-agent session in tmux; the server re-validates everything. */
 export function NewSessionDialog({ onCancel, onSubmit, onPickFolder, initialDir = "", initialError }: Props) {
   const [harness, setHarness] = useState<HarnessId>(DEFAULT_HARNESS);
   const [available, setAvailable] = useState<{ id: HarnessId; installed: boolean }[]>();
   useEffect(() => {
     let active = true;
-    void fetchHarnesses().then((items) => {
+    void Promise.allSettled([fetchHarnesses(), fetchSettings()]).then(([harnesses, settings]) => {
       if (!active) return;
-      setAvailable(items);
-      if (!items.some((item) => item.id === DEFAULT_HARNESS && item.installed)) {
-        const first = items.find((item) => item.installed);
-        if (first) setHarness(first.id);
+      const preferred = settings.status === "fulfilled" ? settings.value.defaultHarness ?? DEFAULT_HARNESS : DEFAULT_HARNESS;
+      if (harnesses.status === "fulfilled") {
+        setAvailable(harnesses.value);
+        setHarness(initialHarness(preferred, harnesses.value));
+      } else {
+        setHarness(preferred);
       }
-    }).catch(() => {});
+    });
     return () => { active = false; };
   }, []);
   const [folders, setFolders] = useState<RecentFolder[]>([]);

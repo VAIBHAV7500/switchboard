@@ -1,6 +1,6 @@
 import { Bot, CircleSlash, Hourglass, Terminal } from "lucide-react";
 import type { ReactNode } from "react";
-import { DEFAULT_HARNESS, descriptorFor } from "../../src/core/harnesses";
+import { descriptorFor } from "../../src/core/harnesses";
 import type { SessionState } from "../../src/core/types";
 import { backgroundJobs, epicKey, folderNote, lastSegment, storyTitle, subagentName, subagentSummary, type BackgroundJobsSummary, type SubagentSummary } from "../lib/board";
 import { transitionName } from "../lib/motion";
@@ -159,8 +159,8 @@ export function SessionCard({ session: s, now, onOpen, compact = false, showRepo
   const title = storyTitle(s);
   // The visible title leads the accessible name (label in name), unless it is just the folder name already in it.
   const named = title === (s.project || "session") ? accessibleName(s) : `${title}, ${accessibleName(s)}`;
-  // The harness icon sits inside the labelled button, so non-default harnesses are named here too.
-  const label = descriptorFor(s).id !== DEFAULT_HARNESS ? `${named}, ${descriptorFor(s).label}` : named;
+  // The icon sits inside the labelled button, so name the harness in the button label.
+  const label = `${named}, ${descriptorFor(s).label}`;
   const repo = showRepo ? lastSegment(epicKey(s)) || undefined : undefined;
 
   if (compact) {
@@ -175,7 +175,7 @@ export function SessionCard({ session: s, now, onOpen, compact = false, showRepo
             {repo}
           </span>
         ) : null}
-        {descriptorFor(s).id !== DEFAULT_HARNESS ? <HarnessMark session={s} /> : null}
+        <HarnessMark session={s} />
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{relative(now - Date.parse(s.endedAt ?? s.updatedAt))} ago</span>
       </CardButton>
     );
@@ -195,7 +195,7 @@ export function SessionCard({ session: s, now, onOpen, compact = false, showRepo
         {/* A live card's top-right corner stays free for the Close button laid over it. */}
         <span className={cn("flex flex-wrap items-center gap-x-2 gap-y-1", live && "pr-8")}>
           <StatusBadge status={s.status} />
-          {descriptorFor(s).id !== DEFAULT_HARNESS ? <HarnessMark session={s} /> : null}
+          <HarnessMark session={s} />
           <span className="ml-auto text-xs text-muted-foreground tabular-nums">{timing}</span>
         </span>
         <span className="min-w-0">

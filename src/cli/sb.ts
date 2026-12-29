@@ -36,8 +36,8 @@ Commands:
   open [--print]         Open the dashboard in your browser, signed in (--print: show the URL instead)
   logout                 Sign out every dashboard and replace the access token (sign-ins also expire
                          after 7 idle days)
-  new [name] [dir] [--detach] [-- <claude args>]
-                         Start Claude Code in tmux (session sb-<name>, a random name if omitted; pass ""
+  new [name] [dir] [--detach] [--harness <${HARNESS_IDS.join("|")}>] [-- <agent args>]
+                         Start your default coding agent in tmux (Claude Code unless changed; session sb-<name>, a random name if omitted; pass ""
                          to set only dir) and attach to it; the dashboard can open its terminal too. Inside tmux or with --detach, prints how to attach
   approvals [on|off|status]
                          Answer permission prompts from the dashboard too (off by default; the terminal

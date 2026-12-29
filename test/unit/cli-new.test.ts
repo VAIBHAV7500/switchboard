@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { attachPlan, newCommand, parseNewArgs, resolveDir, type NewDeps } from "../../src/cli/new";
+import { attachPlan, newCommand, parseNewArgs, realNewDeps, resolveDir, type NewDeps } from "../../src/cli/new";
 import type { LaunchResult } from "../../src/server/launcher";
 import type { TmuxRun } from "../../src/server/tmux";
 import { tmp } from "../helpers";
@@ -124,6 +124,37 @@ describe("newCommand", () => {
     const create = t.calls.find((c) => c.includes("new-session")) ?? [];
     expect(create[create.indexOf("-s") + 1]).toMatch(/^sb-[0-9a-f]{8}$/);
     expect(t.out[0]).toContain(`in ${home}`);
+  });
+
+  test("uses the configured default, and --harness overrides it", async () => {
+    const t = deps({ defaultHarness: "codex" });
+    t.d.config.bins.codex = "/bin/codex";
+    expect(await newCommand(["demo"], t.d)).toBe(0);
+    expect(t.calls.find((c) => c.includes("new-session"))).toContain("/bin/codex");
+    t.calls.length = 0;
+    expect(await newCommand(["demo", "--harness", "claude"], t.d)).toBe(0);
+    expect(t.calls.find((c) => c.includes("new-session"))).toContain("/bin/claude");
+  });
+
+  test("reports the selected missing binary without falling back", async () => {
+    const t = deps({ defaultHarness: "codex" });
+    expect(await newCommand(["demo"], t.d)).toBe(1);
+    expect(t.err[0]).toContain("codex command was not found on PATH");
+    expect(t.err[0]).toContain("--harness claude");
+    expect(t.calls).toEqual([]);
+  });
+
+  test("reads the saved default from the configured Switchboard home", () => {
+    const configHome = tmp("sbnew-config-");
+    writeFileSync(join(configHome, "config.json"), JSON.stringify({ defaultHarness: "opencode" }));
+    expect(realNewDeps({ SWITCHBOARD_HOME: configHome }).defaultHarness).toBe("opencode");
+  });
+
+  test("shows help for sb new", async () => {
+    const t = deps();
+    expect(await newCommand(["--help"], t.d)).toBe(0);
+    expect(t.out[0]).toContain("--harness");
+    expect(t.calls).toEqual([]);
   });
 
   test("usage errors exit 2; launch errors exit 1 with the reason", async () => {

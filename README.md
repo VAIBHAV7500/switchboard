@@ -49,7 +49,7 @@ Automatic checks are on by default: the server sends one git fetch to your clone
 | Command | What it does |
 |---|---|
 | `sb open` | Opens the dashboard, signed in |
-| `sb new [name] [dir] [-- claude args]` | Starts Claude in tmux (session `sb-<name>`, a random name if omitted) and attaches; the dashboard can open it too |
+| `sb new [name] [dir] [--detach] [--harness <id>] [-- agent args]` | Starts the default coding agent in tmux (session `sb-<name>`, a random name if omitted) and attaches; `--harness` overrides the default, and arguments after `--` go to the selected agent |
 | `sb status [--all]` | The same sessions in the terminal, most urgent first |
 | `sb approvals on\|off\|status` | Lets the dashboard answer permission prompts too (off by default) |
 | `sb afk on [slack\|telegram]\|off\|status` | AFK mode: permission prompts and Claude's questions also go to Slack or Telegram, answerable there (connect one in Settings → Integrations first) |
@@ -173,7 +173,7 @@ Any session running in tmux can be opened as a live terminal in its Terminal sec
   - Each browser tab gets its own grouped tmux session (`sbweb-…`), so your own terminal's active pane doesn't change. The window takes the size of whichever terminal you used last (tmux's `window-size latest`), so the browser fills its area while you use it and your own terminal snaps back when you type there.
   - Closing the panel or the tab removes it.
 - **Keys:** while the terminal has focus, every key goes to Claude, including Esc (interrupt) and Tab. **Ctrl+]** moves focus out of the terminal; Esc then closes the panel.
-- **New session** (header) or `sb new` starts an agent in tmux on your default tmux server, so `tmux ls` and `tmux attach -t '=sb-<name>'` work as usual. The dialog offers an agent choice when more than one is installed; Claude is the default.
+- **New session** (header) or `sb new` starts an agent in tmux on your default tmux server, so `tmux ls` and `tmux attach -t '=sb-<name>'` work as usual. Choose the default coding agent in Settings; Claude is the default until changed. The dialog can override it, as can `sb new --harness claude`, `--harness codex`, or `--harness opencode`. The selected agent must be installed and available on `PATH`.
   - In the dashboard, search recent folders from Switchboard sessions and Claude Code transcripts, or type a path.
   - In the dashboard the name is optional: leave it empty and the session gets a random one, like `sb-3f2a1c9e`.
   - **Browse…** beside the folder opens the macOS folder dialog (starting at the folder you typed, if it exists) and fills in your choice, as `~/…` when it's under your home folder. Only one dialog opens at a time; it shows above the browser and takes keyboard focus once you click it.

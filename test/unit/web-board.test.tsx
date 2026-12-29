@@ -185,7 +185,7 @@ describe("SessionCard (a Story)", () => {
   test("keeps the card contract: one button with aria-label, data attributes, usage; a unique transition name; phrasing content only", () => {
     const html = renderToStaticMarkup(<SessionCard session={story} now={NOW} onOpen={noop} />);
     expect(html).toContain('data-session-id="0b5e-story" data-status="working"');
-    expect(html).toMatch(/aria-label="Fix the login bug, repo-a, Working, Fix the login bug with details, 4 subagents running, \$0\.42 spent, context 37% full"/);
+    expect(html).toMatch(/aria-label="Fix the login bug, repo-a, Working, Fix the login bug with details, 4 subagents running, \$0\.42 spent, context 37% full, Claude Code"/);
     expect(html).toContain('style="view-transition-name:sb-0b5e-story"');
     expect(html).toContain("data-usage");
     expect(html).not.toMatch(/<button[^>]*>.*<(p|div|ul|li)[ >]/s);

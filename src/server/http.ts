@@ -248,16 +248,20 @@ async function postRoute(req: Request, url: URL, ctx: Ctx): Promise<Response> {
     const dir = isRecord(body) ? body.dir : undefined;
     if (typeof dir !== "string") return json({ error: "dir is required" }, 400);
     if (name !== undefined && typeof name !== "string") return json({ error: "name must be text" }, 400);
-    const harness = isRecord(body) ? body.harness : undefined;
-    if (harness !== undefined && !isHarnessId(harness)) return json({ error: "unknown harness" }, 400);
-    if (ctx.deps.bins && !ctx.deps.bins[harness ?? DEFAULT_HARNESS]) return json({ error: missingBinaryMessage(adapterFor(harness).launch.binName) }, 400);
+    const requestedHarness = isRecord(body) ? body.harness : undefined;
+    if (requestedHarness !== undefined && !isHarnessId(requestedHarness)) return json({ error: "unknown harness" }, 400);
+    const settings = requestedHarness === undefined ? ctx.deps.settings?.read() : undefined;
+    const configuredHarness = isRecord(settings) ? settings.defaultHarness : undefined;
+    const preferred = isHarnessId(configuredHarness) ? configuredHarness : DEFAULT_HARNESS;
+    const harness = requestedHarness ?? (ctx.deps.bins && !ctx.deps.bins[preferred] ? DEFAULT_HARNESS : preferred);
+    if (ctx.deps.bins && !ctx.deps.bins[harness]) return json({ error: missingBinaryMessage(adapterFor(harness).launch.binName) }, 400);
     const model = isRecord(body) ? body.model : undefined;
     const effort = isRecord(body) ? body.effort : undefined;
     const descriptor = adapterFor(harness).descriptor;
     if (model !== undefined && (typeof model !== "string" || !descriptor.models.includes(model))) return json({ error: "invalid model" }, 400);
     if (effort !== undefined && (typeof effort !== "string" || !descriptor.efforts.includes(effort))) return json({ error: "invalid effort" }, 400);
     // The name is optional: without one (or with only spaces) the session gets a random one.
-    return launchResponse(ctx, { name: name?.trim() ? name : randomSessionName(), dir, ...(harness !== undefined ? { harness } : {}), ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) });
+    return launchResponse(ctx, { name: name?.trim() ? name : randomSessionName(), dir, harness, ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) });
   }
   return notFound();
 }

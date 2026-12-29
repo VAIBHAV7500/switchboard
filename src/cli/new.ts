@@ -1,9 +1,11 @@
-/** `sb new [name] [dir] [--detach] [-- claude args]`: start Claude Code in tmux, then attach or print how to. */
+/** Start a coding agent in tmux, then attach or print how to. */
 import { resolve } from "node:path";
-import { isHarnessId, type HarnessId } from "../core/harnesses";
+import { readSettings } from "../core/config";
+import { DEFAULT_HARNESS, HARNESS_IDS, isHarnessId, type HarnessId } from "../core/harnesses";
+import { appPaths } from "../core/paths";
 import { LaunchError, launchConfig, launchSession, randomSessionName, type LaunchConfig, type LaunchResult } from "../server/launcher";
 
-export const NEW_USAGE = "Usage: sb new [name] [dir] [--detach] [--harness <id>] [-- <agent args>]";
+export const NEW_USAGE = `Usage: sb new [name] [dir] [--detach] [--harness <${HARNESS_IDS.join("|")}>] [-- <agent args>]\n--harness defaults to your default coding agent (Claude Code unless changed).`;
 
 export interface NewArgs {
   /** Undefined when omitted (or given as ""): a random name is picked at launch. */
@@ -62,6 +64,7 @@ export function attachPlan(r: LaunchResult, o: AttachContext): AttachPlan {
 export interface NewDeps {
   config: LaunchConfig;
   cwd: string;
+  defaultHarness?: HarnessId;
   isTty: boolean;
   insideTmux: boolean;
   /** Runs `tmux <args>` attached to this terminal; resolves with its exit code. */
@@ -71,6 +74,10 @@ export interface NewDeps {
 }
 
 export async function newCommand(argv: string[], deps: NewDeps): Promise<number> {
+  if (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h")) {
+    deps.out(`${NEW_USAGE}\nStarts the default coding agent in tmux. Use --harness to override the default.`);
+    return 0;
+  }
   const parsed = parseNewArgs(argv);
   if ("error" in parsed) {
     deps.err(`sb new: ${parsed.error}\n${NEW_USAGE}`);
@@ -78,10 +85,10 @@ export async function newCommand(argv: string[], deps: NewDeps): Promise<number>
   }
   let result: LaunchResult;
   try {
-    result = launchSession(deps.config, { name: parsed.name ?? randomSessionName(), dir: resolveDir(parsed.dir, deps.cwd), args: parsed.claudeArgs, harness: parsed.harness });
+    result = launchSession(deps.config, { name: parsed.name ?? randomSessionName(), dir: resolveDir(parsed.dir, deps.cwd), args: parsed.claudeArgs, harness: parsed.harness ?? deps.defaultHarness });
   } catch (e) {
     if (!(e instanceof LaunchError)) throw e;
-    deps.err(`sb new: ${e.message}`);
+    deps.err(`sb new: ${e.message}${!parsed.harness && deps.defaultHarness && deps.defaultHarness !== DEFAULT_HARNESS && e.code === "no-binary" ? `; try --harness ${DEFAULT_HARNESS}` : ""}`);
     return 1;
   }
   const plan = attachPlan(result, { detach: parsed.detach, isTty: deps.isTty, insideTmux: deps.insideTmux, serverArgs: deps.config.serverArgs });
@@ -93,6 +100,7 @@ export function realNewDeps(env: Record<string, string | undefined> = process.en
   return {
     config: launchConfig(env),
     cwd: process.cwd(),
+    defaultHarness: readSettings(appPaths(env).config, env).defaultHarness,
     isTty: !!process.stdout.isTTY && !!process.stdin.isTTY,
     insideTmux: !!env.TMUX,
     attach: (args) => Bun.spawn(["tmux", ...args], { stdio: ["inherit", "inherit", "inherit"] }).exited,

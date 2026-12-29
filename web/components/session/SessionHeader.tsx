@@ -1,6 +1,6 @@
 import { Check, Copy, GitBranch, Layers, Maximize2, SquareTerminal } from "lucide-react";
 import { useState, type MouseEvent } from "react";
-import { DEFAULT_HARNESS, descriptorFor } from "../../../src/core/harnesses";
+import { descriptorFor } from "../../../src/core/harnesses";
 import type { Group, SessionState } from "../../../src/core/types";
 import { GroupSelect } from "../GroupSelect";
 import { folderNote, storyTitle } from "../../lib/board";
@@ -125,7 +125,7 @@ export function SessionHeader(p: Props) {
       <div className="flex items-start gap-2">
         <div className="flex min-h-10 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
           <StatusBadge status={s.status} />
-          {descriptor.id !== DEFAULT_HARNESS ? <HarnessMark session={s} /> : null}
+          <HarnessMark session={s} />
           <span className="text-sm text-muted-foreground tabular-nums">{timing(s, p.now)}</span>
           <CopySessionId id={s.sessionId} />
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">

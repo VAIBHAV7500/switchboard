@@ -71,7 +71,7 @@ describe("cards and panel", () => {
     test("is decorative: screen readers get the % in the card's name instead", () => {
       const html = card(37.4);
       expect(html).toMatch(/<span aria-hidden="true" class="[^"]*" data-context-ring="37">/);
-      expect(html).toMatch(/aria-label="[^"]*context 37% full"/);
+      expect(html).toMatch(/aria-label="[^"]*context 37% full, Claude Code"/);
     });
 
     test("boundaries: empty at 0%, full at 100%, clamped outside 0–100, and no ring without a reading", () => {

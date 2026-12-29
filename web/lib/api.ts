@@ -344,6 +344,8 @@ export function setEffort(sessionId: string, effort: string, fetchImpl: Fetch = 
 
 /** Server-side preferences (config.json); `macNotificationsForcedOff` means SWITCHBOARD_NOTIFY=off overrides the switch. */
 export interface ServerSettings {
+  /** Older servers omit this; new sessions default to Claude Code. */
+  defaultHarness?: HarnessId;
   /** Older servers do not send updateCheck; absent means on. */
   updateCheck?: boolean;
   notifyOn: SessionStatus[];

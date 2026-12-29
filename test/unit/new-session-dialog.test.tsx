@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { FolderCombobox } from "../../web/components/FolderCombobox";
-import { NewSessionDialog } from "../../web/components/NewSessionDialog";
+import { initialHarness, NewSessionDialog } from "../../web/components/NewSessionDialog";
 const folders = [{ dir: "~/alpha", name: "alpha", lastUsed: "2025-01-01T00:00:00Z" }];
 const render = (value: string, initialDir = "") => renderToStaticMarkup(<FolderCombobox value={value} onChange={() => {}} folders={folders} inputRef={createRef<HTMLInputElement>()} initialDir={initialDir} />);
 describe("folder combobox markup", () => {
@@ -28,5 +28,15 @@ describe("folder combobox markup", () => {
     const html = renderToStaticMarkup(<NewSessionDialog onCancel={() => {}} onSubmit={async () => undefined} />);
     expect(html.indexOf('id="new-dir"')).toBeLessThan(html.indexOf('id="new-name"'));
     expect(html).toMatch(/id="new-dir"[^>]*data-autofocus/);
+  });
+});
+
+describe("default coding agent", () => {
+  test("uses the preferred installed agent and falls back to an installed agent", () => {
+    const items = [{ id: "claude" as const, installed: true }, { id: "codex" as const, installed: true }];
+    expect(initialHarness("codex", items)).toBe("codex");
+    expect(initialHarness("opencode", [...items].reverse())).toBe("claude");
+    expect(initialHarness("opencode", [{ id: "codex", installed: true }])).toBe("codex");
+    expect(initialHarness("codex", [])).toBe("codex");
   });
 });
