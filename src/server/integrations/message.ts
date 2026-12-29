@@ -8,6 +8,7 @@ export { clip } from "../../core/text";
  */
 import { ANSWER_MAX, composeAnswer, QUESTION_TOOL, questionsOf, type Question } from "../../core/questions";
 import { CHANNEL_LABELS, type Approval, type ApprovalOutcome, type SessionState } from "../../core/types";
+import { descriptorFor } from "../../core/harnesses";
 import { sessionLine } from "../../core/story";
 import { planOf, planReadable, planText } from "../../core/plan";
 import { hasInvisible, PLAN_CHAT_MAX, plainText, revealInvisible } from "../../core/presentation";
@@ -198,7 +199,7 @@ export function renderRequest(approval: Approval, session: SessionState | undefi
     return finish([head, approval.summary, "", { text: `${previewText.slice(0, INPUT_MAX)}\n…`, code: true }, "", "Too long to show here: answer it in the dashboard or the terminal"], [], note);
   }
   if (approval.toolName === QUESTION_TOOL) {
-    const head = { text: `❓ Claude is asking · ${sessionLine(session)}`, bold: true };
+    const head = { text: `❓ ${descriptorFor(session).shortLabel} is asking · ${sessionLine(session)}`, bold: true };
     const questions = askableQuestions(approval);
     if (!questions || approval.inputDropped) return finish([head, "", "This question can’t be shown here: answer it in the terminal."], [], note);
     const at = progress ?? startProgress(questions);
@@ -238,7 +239,7 @@ export function renderSettled(approval: Approval, session: SessionState | undefi
     const questions = askableQuestions(approval) ?? [];
     const actual = answers ?? approval.decisionDetail?.answers;
     const given = actual ? questions.map((q, i) => `✓ ${revealInvisible(q.question)} → ${revealInvisible(actual[i] ?? "")}`) : questions.map((q) => q.question);
-    return finish([{ text: `❓ Claude asked · ${sessionLine(session)}`, bold: true }, "", ...given, "", settledLine(approval)]);
+    return finish([{ text: `❓ ${descriptorFor(session).shortLabel} asked · ${sessionLine(session)}`, bold: true }, "", ...given, "", settledLine(approval)]);
   }
   const detail = approval.decisionDetail;
   const via = approval.decidedVia;

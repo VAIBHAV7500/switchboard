@@ -1,5 +1,6 @@
 import { ArrowDown, CheckCircle2, Circle, CircleSlash, Loader } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type ComponentProps } from "react";
+import { descriptorFor } from "../../../src/core/harnesses";
 import type { SessionState, SessionStatus, SubagentItem, TurnDetails } from "../../../src/core/types";
 import { useSuggestion } from "../../hooks/useSuggestion";
 import { revealInScroller, useStickToBottom } from "../../hooks/useStickToBottom";
@@ -211,16 +212,16 @@ export function ActivitySection({ session: s, events, now, canLoadMore = false, 
 
       {progress && s.subagents?.length ? <SubagentsBlock agents={s.subagents} now={now} /> : null}
 
-      {turnsForSession(s.sessionId, { turns, details, liveMessage: s.narration, canLoadMore, onMore: onMoreEvents, onRetry: canSend ? retry : undefined })}
+      {turnsForSession(s.sessionId, { turns, details, label: descriptorFor(s).shortLabel, liveMessage: s.narration, canLoadMore, onMore: onMoreEvents, onRetry: canSend ? retry : undefined })}
       <div ref={footerRef} className={cn("sticky bottom-0 z-10 -mx-6 flex flex-col gap-3 border-t px-6 pt-3 pb-4", surface === "card" ? "bg-card" : "bg-background")} data-activity-footer>
         <section aria-labelledby="now-title" className="flex flex-wrap items-baseline gap-2 text-sm">
           <h3 id="now-title" className="shrink-0 font-semibold">{s.status === "ended" ? "How it ended" : "Now"}</h3>
           <p className="min-w-0 flex-1 break-words text-muted-foreground">{line}</p>
-          {nowHasMore(s.status, line, reply) ? <Button size="sm" variant="ghost" aria-label="Read more of Claude's reply" data-now-more onClick={readReply}>Read more</Button> : null}
+          {nowHasMore(s.status, line, reply) ? <Button size="sm" variant="ghost" aria-label={`Read more of ${descriptorFor(s).shortLabel}'s reply`} data-now-more onClick={readReply}>Read more</Button> : null}
           {!pinned ? <Button size="sm" variant="outline" data-jump-latest onClick={jumpToLatest}><ArrowDown aria-hidden="true" />Jump to latest</Button> : null}
         </section>
         {/* Keyed, so attached files and the loaded skills never carry over to another session. */}
-        {s.status !== "ended" && s.tmuxPane ? <PromptComposer key={s.sessionId} sessionId={s.sessionId} sessionStatus={s.status} suggestion={suggestion} blocked={s.status === "needs_approval"} onSent={jumpToLatest} /> : null}
+        {s.status !== "ended" && s.tmuxPane ? <PromptComposer key={s.sessionId} sessionId={s.sessionId} harness={s.harness} sessionStatus={s.status} suggestion={suggestion} blocked={s.status === "needs_approval"} onSent={jumpToLatest} /> : null}
       </div>
     </div>
   );

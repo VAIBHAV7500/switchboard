@@ -23,6 +23,13 @@ test("turns appear oldest first, with only the newest initially open and Show ol
 });
 
 describe("turn output is visible without opening the turn", () => {
+  test("reply headings use the harness label for completed and running turns", () => {
+    for (const [label, status, expected] of [["Claude", "done", "Claude replied"], ["Codex", "done", "Codex replied"], ["Claude", "running", "Claude, so far"], ["Codex", "running", "Codex, so far"]] as const) {
+      const html = renderToStaticMarkup(<TurnsBlock label={label} turns={[turn({ status })]} details={{ replies: { t1: "Result" }, said: {}, agents: {} }} canLoadMore={false} />);
+      expect(html).toContain(expected);
+    }
+  });
+
   test("slash-command output is labeled Output for completed and running turns", () => {
     for (const status of ["done", "running"] as const) {
       const html = render([turn({ origin: "command", status })], { t1: "Command result" });
@@ -83,6 +90,13 @@ describe("Read more on a faded reply", () => {
 });
 
 describe("an opened turn reads as it happened", () => {
+  test("screen-reader narration names the harness for timeline text", () => {
+    for (const label of ["Claude", "Codex"]) {
+      const html = renderToStaticMarkup(<TurnSteps label={label} steps={[step("a")]} filtered={false} agents={{}} said={[{ text: "Checking files.", before: "a" }]} />);
+      expect(html).toContain(`${label} wrote:`);
+    }
+  });
+
   test("Claude's text sits between the calls it led into, as prose, cut to a few lines; the reply shows once, under the turn", () => {
     const said = { t1: [{ text: "Checking the **config** first.", before: "a" }, { text: "Now the fix.", before: "b" }, { text: "All fixed." }] };
     const html = render([turn({ steps: [step("a"), step("b")] })], { t1: "All fixed." }, undefined, said);

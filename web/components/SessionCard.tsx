@@ -1,5 +1,6 @@
 import { Bot, CircleSlash, Hourglass, Terminal } from "lucide-react";
 import type { ReactNode } from "react";
+import { descriptorFor } from "../../src/core/harnesses";
 import type { SessionState } from "../../src/core/types";
 import { backgroundJobs, epicKey, folderNote, lastSegment, storyTitle, subagentName, subagentSummary, type BackgroundJobsSummary, type SubagentSummary } from "../lib/board";
 import { transitionName } from "../lib/motion";
@@ -171,13 +172,14 @@ export function SessionCard({ session: s, now, onOpen, compact = false, showRepo
             {repo}
           </span>
         ) : null}
+        {descriptorFor(s).id !== "claude" ? <Badge variant="neutral" data-harness>{descriptorFor(s).label}</Badge> : null}
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{relative(now - Date.parse(s.endedAt ?? s.updatedAt))} ago</span>
       </CardButton>
     );
   }
 
   const live = s.status !== "ended";
-  const mode = permissionModeBadge(s.permissionMode);
+  const mode = descriptorFor(s).caps.mode ? permissionModeBadge(s.permissionMode) : undefined;
   const tasks = taskProgress(s);
   const activity = cardActivity(s);
   const agents = subagentSummary(s);
@@ -190,6 +192,7 @@ export function SessionCard({ session: s, now, onOpen, compact = false, showRepo
         {/* A live card's top-right corner stays free for the Close button laid over it. */}
         <span className={cn("flex flex-wrap items-center gap-x-2 gap-y-1", live && "pr-8")}>
           <StatusBadge status={s.status} />
+          {descriptorFor(s).id !== "claude" ? <Badge variant="neutral" data-harness>{descriptorFor(s).label}</Badge> : null}
           <span className="ml-auto text-xs text-muted-foreground tabular-nums">{timing}</span>
         </span>
         <span className="min-w-0">

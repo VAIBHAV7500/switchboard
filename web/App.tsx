@@ -100,7 +100,7 @@ export function App() {
   const now = useNow(1000);
   const route = useRoute();
   const { prefs, soundPrefs, setSoundPrefs, permission, theme, onTheme, onToggleTheme, onAlertStatuses, onToggleAlerts } = useAlertPrefs();
-  const { selected, setSelected, modalTab, setModalTab, launch, setLaunch, resume, setResume, intent, openSession, showLaunch, onOpenPage, onResume } = useSessionPanel(route.view === "session" ? route.id : undefined);
+  const { selected, setSelected, modalTab, setModalTab, launch, setLaunch, resume, setResume, intent, openSession, showLaunch, onOpenPage, onResume } = useSessionPanel(route.view === "session" ? route.id : undefined, state.sessions);
   const [pageTab, setPageTab] = useState<SessionTab>(route.view === "session" ? route.tab : "activity");
   const [dialogOpen, setDialogOpen] = useState(false);
   // A project's + starts a session in its folder: which one is starting, where focus goes back to, and what a
@@ -208,13 +208,13 @@ export function App() {
   };
 
   // If the user cancelled or moved on meanwhile, the session still starts (it joins the dashboard) but no panel pops up.
-  const startSession = async (input: { name: string; dir: string }): Promise<string | undefined> => {
+  const startSession = async (input: { name: string; dir: string; harness: import("../src/core/harnesses").HarnessId }): Promise<string | undefined> => {
     const asked = intent.current;
     try {
       const result = await createSession(input);
       if (intent.current !== asked) return undefined;
       setDialogOpen(false);
-      showLaunch(result);
+      showLaunch({ ...result, harness: input.harness });
       return undefined;
     } catch (e) {
       return intent.current === asked ? errorText(e) : undefined;

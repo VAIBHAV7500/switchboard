@@ -1,4 +1,5 @@
 import type { Approval, ApprovalOutcome, ChannelKind, DetectedArtifact, Group, SessionDocument, SessionState, SessionStatus, TurnDetails, UsageSummary } from "../../src/core/types";
+import { isHarnessId, type HarnessId } from "../../src/core/harnesses";
 import type { PickResult } from "../../src/server/folder-picker";
 import type { IntegrationStatus } from "../../src/server/integrations/manager";
 import type { LaunchResult } from "../../src/server/launcher";
@@ -227,7 +228,12 @@ export function setSessionGroup(sessionId: string, groupId: string | null, fetch
   return postJson(`/api/sessions/${encodeURIComponent(sessionId)}/group`, { groupId }, fetchImpl);
 }
 
-export function createSession(input: { name: string; dir: string }, fetchImpl: Fetch = fetch): Promise<LaunchResult> {
+export async function fetchHarnesses(fetchImpl: Fetch = fetch): Promise<{ id: HarnessId; installed: boolean }[]> {
+  const { harnesses } = await getJson<{ harnesses: { id: unknown; installed: boolean }[] }>("/api/harnesses", fetchImpl);
+  return harnesses.filter((item): item is { id: HarnessId; installed: boolean } => isHarnessId(item.id));
+}
+
+export function createSession(input: { name: string; dir: string; harness?: HarnessId; model?: string; effort?: string }, fetchImpl: Fetch = fetch): Promise<LaunchResult> {
   return postJson<LaunchResult>("/api/sessions", input, fetchImpl);
 }
 

@@ -39,6 +39,7 @@ export const bySource = (list: DetectedArtifact[], selected: DetectedOrigin[]) =
   selected.length === 0 ? list : list.filter((a) => selected.includes(a.origin));
 
 interface SourceFilterProps {
+  label?: string;
   options: { origin: DetectedOrigin; count: number }[];
   selected: DetectedOrigin[];
   shown: number;
@@ -47,7 +48,7 @@ interface SourceFilterProps {
 }
 
 export function ArtifactSourceFilter({
-  options, selected, shown, total, onChange,
+  options, selected, shown, total, onChange, label = "Claude",
 }: SourceFilterProps) {
   const group = useRef<HTMLDivElement>(null);
   const clear = () => {
@@ -68,7 +69,7 @@ export function ArtifactSourceFilter({
             )}
             data-artifact-source={origin}
           >
-            {SOURCE_LABEL[origin]}
+            {SOURCE_LABEL[origin].replace("Claude", label)}
             <span className="tabular-nums opacity-70">{count}</span>
           </ToggleChip>
         ))}
@@ -114,6 +115,7 @@ export const newestFirst = (list: DetectedArtifact[]): DetectedArtifact[] =>
 
 interface Props {
   /** Links and documents found in the session's transcript; shown most recently seen first. */
+  label?: string;
   detected: DetectedArtifact[];
   now: number;
   /** In the right pane: the list stops at a fixed height and scrolls on its own, so what's under it stays in reach. */
@@ -131,7 +133,7 @@ interface Props {
  * clicking a link's row opens it in a new tab. A label cut short by the width shows in full on hover. The tab (not the
  * pane) can filter by source when there is more than one.
  */
-export function SessionArtifacts({ detected, now, contained = false, onOpenTab, sessionId, openDocument, onReadDocument, onCloseDocument }: Props) {
+export function SessionArtifacts({ label = "Claude", detected, now, contained = false, onOpenTab, sessionId, openDocument, onReadDocument, onCloseDocument }: Props) {
   const section = useRef<HTMLElement>(null);
   const returnTo = useRef<string | null>(null);
   const reading = !contained && sessionId && openDocument
@@ -199,7 +201,7 @@ export function SessionArtifacts({ detected, now, contained = false, onOpenTab, 
         )}
       </h3>
       {reading && sessionId ? (
-        <DocumentReader sessionId={sessionId} artifact={reading} now={now} onBack={() => {
+        <DocumentReader label={label} sessionId={sessionId} artifact={reading} now={now} onBack={() => {
           returnTo.current = reading.value;
           if (selected.length > 0 && !selected.includes(reading.origin)) setSources([]);
           onCloseDocument?.();
@@ -207,6 +209,7 @@ export function SessionArtifacts({ detected, now, contained = false, onOpenTab, 
       ) : <>
       {showFilter ? (
         <ArtifactSourceFilter
+          label={label}
           options={options}
           selected={selected}
           shown={shown.length}
@@ -217,7 +220,7 @@ export function SessionArtifacts({ detected, now, contained = false, onOpenTab, 
       {detected.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           No links or documents yet. PRs, Slack and Jira links, plans and
-          documents Claude writes show up here.
+          documents {label} writes show up here.
         </p>
       ) : (
         <ul
@@ -285,7 +288,7 @@ export function SessionArtifacts({ detected, now, contained = false, onOpenTab, 
                   {isUrl(a) ? a.value : homeRelative(a.value)}
                 </span>
                 <span className="text-xs text-muted-foreground">
-                  {ORIGIN_LABEL[a.origin]}
+                  {ORIGIN_LABEL[a.origin].replace("Claude", label)}
                   {a.lastSeen
                     ? ` · ${relative(now - Date.parse(a.lastSeen))} ago`
                     : ""}

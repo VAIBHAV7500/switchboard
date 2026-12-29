@@ -7,7 +7,7 @@ import { NewSessionDialog } from "../../web/components/NewSessionDialog";
 import { SessionModal } from "../../web/components/SessionModal";
 import type { ResumeState } from "../../web/components/session/SessionView";
 import { closeReason, isLeaveKey, isNewlineKey, NEWLINE_SEQUENCE, TerminalFooter } from "../../web/components/TerminalView";
-import { createSession, pickFolder, RequestFailed, resumeSession, SignedOutError, terminalUrl } from "../../web/lib/api";
+import { createSession, fetchHarnesses, pickFolder, RequestFailed, resumeSession, SignedOutError, terminalUrl } from "../../web/lib/api";
 import { findLaunched, terminalAvailability, validateNewSession } from "../../web/lib/view";
 import { at, session } from "../helpers";
 
@@ -74,6 +74,29 @@ describe("terminal and launch API", () => {
     expect((failed as RequestFailed).status).toBe(409);
     await expect(resumeSession("x", async () => new Response(null, { status: 401 }))).rejects.toBeInstanceOf(SignedOutError);
     await expect(createSession({ name: "d", dir: "/d" }, async () => new Response("oops", { status: 500 }))).rejects.toThrow("HTTP 500");
+  });
+
+  test("the harness list reports installation and ignores ids this client does not know", async () => {
+    let path = "";
+    const harnesses = await fetchHarnesses(async (url) => {
+      path = url;
+      return Response.json({ harnesses: [
+        { id: "claude", installed: false },
+        { id: "codex", installed: true },
+        { id: "future-agent", installed: true },
+      ] });
+    });
+    expect(path).toBe("/api/harnesses");
+    expect(harnesses).toEqual([{ id: "claude", installed: false }, { id: "codex", installed: true }]);
+  });
+
+  test("createSession sends the chosen harness", async () => {
+    let body: unknown;
+    await createSession({ name: "demo", dir: "/work", harness: "codex" }, async (_url, init) => {
+      body = JSON.parse(String(init?.body));
+      return Response.json({ session: "sb-demo", pane: "%3", socket: "/s", pid: 4242, dir: "/work" });
+    });
+    expect(body).toEqual({ name: "demo", dir: "/work", harness: "codex" });
   });
 
   test("pickFolder posts the trimmed typed folder (or nothing) and returns the chosen folder, or nothing when cancelled", async () => {
@@ -210,6 +233,9 @@ describe("New session", () => {
     expect(html).toContain('role="dialog"');
     expect(html).toContain('aria-modal="true"');
     expect(html).toContain('aria-labelledby="new-session-title"');
+    // The picker appears once the installation list contains multiple available harnesses.
+    expect(html).not.toContain('id="new-harness"');
+    expect(html).toContain("Starts Claude Code in tmux");
     expect(html).toContain('<label for="new-name"');
     expect(html).toContain('<label for="new-dir"');
     expect(html).toContain('aria-describedby="new-name-hint"');
@@ -262,7 +288,13 @@ describe("New session", () => {
     const html = renderToStaticMarkup(<LaunchPanel launch={{ session: "sb-demo", pane: "%3", socket: "/s", pid: 4242, dir: "/work/repo" }} onClose={noop} />);
     expect(html).toContain("sb-demo");
     expect(html).toContain("/work/repo");
+    expect(html).toContain("Starting Claude in");
+    expect(html).toContain("If Claude asks whether");
     expect(html).toContain("trust this folder");
+    const codex = renderToStaticMarkup(<LaunchPanel launch={{ session: "sb-demo", pane: "%3", socket: "/s", pid: 4242, dir: "/work/repo", harness: "codex" }} onClose={noop} />);
+    expect(codex).toContain("Starting Codex in");
+    expect(codex).toContain("If Codex asks whether");
+    expect(codex).not.toContain("Starting Claude");
     expect(html).toContain('aria-label="Terminal for sb-demo"');
     expect(html).toContain('aria-labelledby="launch-panel-title"');
     expect(html).toContain('<h2 id="launch-panel-title"');

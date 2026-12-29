@@ -282,7 +282,7 @@ export function slackChannel(api: SlackApi, dmChannel: string): Channel {
       if (!prompt.trigger) return undefined;
       await api("views.open", { trigger_id: prompt.trigger, view: {
         type: "modal", callback_id: "sb:reply", private_metadata: prompt.metadata,
-        title: { type: "plain_text", text: (prompt.title ?? "Reply to Claude").slice(0, 24) },
+        title: { type: "plain_text", text: (prompt.title ?? "Reply to session").slice(0, 24) },
         submit: { type: "plain_text", text: "Send" },
         close: { type: "plain_text", text: "Cancel" },
         blocks: [
