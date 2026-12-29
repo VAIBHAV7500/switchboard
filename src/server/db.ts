@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { chmodSync } from "node:fs";
-import { isHarnessId } from "../core/harnesses";
+import { DEFAULT_HARNESS, isHarnessId } from "../core/harnesses";
 import type { Approval, ApprovalOutcome, DecidedVia, Group, RateLimitName, RateLimitWindow, SessionState, SessionStatus, SessionUsage } from "../core/types";
 
 export interface StoredEvent {
@@ -507,7 +507,7 @@ export function createStore(db: Database): Store {
       q.putUsage.run({ id, cost: u.costUsd ?? 0, hasCost: u.costUsd === undefined ? 0 : 1, ctx: u.contextPct ?? null, inTok: u.inputTokens ?? null, outTok: u.outputTokens ?? null, win: u.contextWindow ?? null, model: u.model ?? null, effort: u.effort ?? null, ts: u.sampleTs });
     },
     putRateLimit: (w) => {
-      q.putRate.run({ window: w.harness && w.harness !== "claude" ? `${w.harness}:${w.window}` : w.window, usedPct: w.usedPct, resetsAt: w.resetsAt ?? null, usedUsd: w.usedUsd ?? null, limitUsd: w.limitUsd ?? null, period: w.period ?? null, ts: w.sampleTs });
+      q.putRate.run({ window: w.harness && w.harness !== DEFAULT_HARNESS ? `${w.harness}:${w.window}` : w.window, usedPct: w.usedPct, resetsAt: w.resetsAt ?? null, usedUsd: w.usedUsd ?? null, limitUsd: w.limitUsd ?? null, period: w.period ?? null, ts: w.sampleTs });
     },
     rateLimits: () => q.rates.all().map(toWindow),
     putApproval: (a) =>

@@ -14,6 +14,7 @@ import { planOf, planReadable, planText } from "../core/plan";
 import { answersError, QUESTION_TOOL, questionsOf } from "../core/questions";
 import { summarizeTool } from "../core/state";
 import { TERMINAL_ONLY_TOOLS, type Approval, type ApprovalCapability, type PermissionSuggestion, type ApprovalOutcome, type ChannelKind, type DecidedVia, type SpoolRecord } from "../core/types";
+import { adapterFor } from "../harness/registry";
 import type { Store } from "./db";
 
 export const APPROVAL_ID_RE = /^[0-9a-f]{16}$/;
@@ -117,7 +118,7 @@ export function applyApprovalRecord(store: Store, rec: SpoolRecord): Approval | 
   if (typeof id !== "string" || !APPROVAL_ID_RE.test(id) || typeof sessionId !== "string" || !SESSION_RE.test(sessionId)) return undefined;
   if (p.event === "ended") {
     const via = typeof p.outcome === "string" ? ENDED_VIA[p.outcome] : undefined;
-    return via && (rec.harness !== "codex" || store.getApproval(id)?.sessionId === sessionId) ? settle(store, id, via, rec.ts) : undefined;
+    return via && store.getApproval(id)?.sessionId === sessionId ? settle(store, id, via, rec.ts) : undefined;
   }
   const caps = Array.isArray(p.hook_caps) ? [...new Set(p.hook_caps.filter((c): c is ApprovalCapability => typeof c === "string" && CAPABILITIES.includes(c as ApprovalCapability)))] : undefined;
   if (p.event !== "waiting" || typeof p.tool_name !== "string" || p.tool_name === "" || (TERMINAL_ONLY_TOOLS.includes(p.tool_name) && !(p.tool_name === "ExitPlanMode" && caps?.includes("plan")))) return undefined;
@@ -201,8 +202,7 @@ export function decideApproval(deps: ApprovalDeps, id: string, decision: unknown
 }
 
 /**
- * Claude retains transition-based terminal settlement. Codex transitions lack an approval id and
- * cannot safely identify the request, so Codex relies on hook endings, session end, or expiry.
+ * Adapters decide whether a transition can settle a terminal answer.
  */
 export function reconcileApprovals(deps: ApprovalDeps): Approval[] {
   const pending = deps.store.pendingApprovals();
@@ -215,7 +215,7 @@ export function reconcileApprovals(deps: ApprovalDeps): Approval[] {
     let via: DecidedVia | undefined;
     const session = deps.store.getSession(a.sessionId);
     if (session?.status === "ended") via = "ended";
-    else if (session?.harness !== "codex" && leftApproval.some((t) => t.sessionId === a.sessionId && t.ts > a.createdAt)) via = "terminal";
+    else if (adapterFor(session).approvalSettle === "transition" && leftApproval.some((t) => t.sessionId === a.sessionId && t.ts > a.createdAt)) via = "terminal";
     else if (deps.nowMs > Date.parse(a.waitUntil) + EXPIRY_GRACE_MS) via = "expired";
     const settled = via ? settle(deps.store, a.id, via, now) : undefined;
     if (!settled) continue;

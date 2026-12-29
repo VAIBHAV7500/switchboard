@@ -151,7 +151,7 @@ export function launchSession(cfg: LaunchConfig, req: LaunchRequest): LaunchResu
   return parseLaunchOutput(r.stdout, dir);
 }
 
-export function resumeArgs(sessionId: string, harness: HarnessId = "claude"): string[] {
+export function resumeArgs(sessionId: string, harness: HarnessId = DEFAULT_HARNESS): string[] {
   const adapter = adapterFor(harness);
   if (!adapter.launch.sessionIdRe.test(sessionId)) throw new LaunchError("invalid-session", `Not a ${adapter.descriptor.label} session id`);
   return adapter.launch.resumeArgs(sessionId);

@@ -349,7 +349,6 @@ export function ingestOnce(store: Store, spoolDir: string, enrich: Enricher = re
 const adapterSamples = new WeakMap<Store, Map<string, string>>();
 
 function refreshAdapterUsage(store: Store, session: SessionState, nowIso: string): boolean {
-  if (!session.harness || session.harness === "claude") return false;
   try {
     const sample = adapterFor(session).usage?.read(session);
     if (!sample) return false;

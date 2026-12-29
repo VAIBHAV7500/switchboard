@@ -21,6 +21,9 @@ export interface HarnessAdapter {
   descriptor: HarnessDescriptor;
   /** Convert a native spool record into canonical hook records. */
   normalize(rec: SpoolRecord): SpoolRecord[];
+  /** "transition": leaving needs_approval settles a request that may be answered in the terminal while its hook waits.
+   * "hook": only the hook's ended record, session end, or expiry settles it. */
+  approvalSettle: "transition" | "hook";
   /** How the session's process is identified. */
   identity: "pid" | "binding";
   /** Binary lookup and resume arguments. */

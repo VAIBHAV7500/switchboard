@@ -45,6 +45,15 @@ export const PERMISSION_SUGGESTIONS_MAX = 4;
 const TEXT_MAX = 1000;
 export const PLAN_MAX = 30_000;
 
+type ApprovalProfile = { caps: string[]; needsAfk: boolean; terminalOnly: string[]; suggestions: boolean };
+const PROFILES: Record<string, ApprovalProfile> = {
+  claude: { caps: ["deny_message", "permissions", "plan"], needsAfk: false, terminalOnly: [], suggestions: true },
+  codex: { caps: ["deny_message"], needsAfk: true, terminalOnly: ["ExitPlanMode", QUESTION_TOOL], suggestions: false },
+};
+function profileFor(harness: string): ApprovalProfile | undefined {
+  return Object.hasOwn(PROFILES, harness) ? PROFILES[harness] : undefined;
+}
+
 export type Behavior = "allow" | "deny" | "none";
 export type Outcome = "allow" | "deny" | "resolved" | "timeout" | "no-server" | "cancelled";
 
@@ -57,7 +66,8 @@ export const approvalsDirOf = (home: string): string => join(home, "approvals");
 export function approvalsEnabled(home: string, harness = "claude"): boolean {
   try {
     const config: unknown = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
-    return isObj(config) && config.webApprovals === true && (harness !== "codex" || config.afk === true);
+    const profile = profileFor(harness);
+    return !!profile && isObj(config) && config.webApprovals === true && (!profile.needsAfk || config.afk === true);
   } catch {
     return false;
   }
@@ -184,11 +194,12 @@ export interface Waiting {
 
 /** The request, as one spool line; an input too big for a line is dropped rather than the line. */
 export function waitingLine(w: Waiting, ts: string, env: Env, harness = "claude"): string {
-  const permissionSuggestions = harness === "codex" ? undefined : suggestions(w.permissionSuggestions);
+  const profile = profileFor(harness);
+  const permissionSuggestions = profile?.suggestions ? suggestions(w.permissionSuggestions) : undefined;
   const input = w.toolName === "ExitPlanMode" && isObj(w.toolInput) && typeof w.toolInput.plan === "string"
     ? { ...(truncateStrings(w.toolInput) as Json), plan: truncateStrings(w.toolInput.plan, PLAN_MAX) }
     : truncateStrings(w.toolInput);
-  const payload = { hook_caps: harness === "codex" ? ["deny_message"] : ["deny_message", "permissions", "plan"], ...(permissionSuggestions ? { permission_suggestions: permissionSuggestions } : {}), event: "waiting", request_id: w.id, session_id: w.sessionId, tool_name: text(w.toolName, 200), tool_input: input, cwd: text(w.cwd), wait_until: w.waitUntil };
+  const payload = { hook_caps: profile?.caps ?? [], ...(permissionSuggestions ? { permission_suggestions: permissionSuggestions } : {}), event: "waiting", request_id: w.id, session_id: w.sessionId, tool_name: text(w.toolName, 200), tool_input: input, cwd: text(w.cwd), wait_until: w.waitUntil };
   const line = envelope(ts, env, payload, harness);
   if (Buffer.byteLength(line) <= MAX_LINE_BYTES) return line;
   const { permission_suggestions: _dropped, ...withoutSuggestions } = payload;
@@ -228,12 +239,13 @@ async function main(env: Env): Promise<void> {
   const { payload } = parsePayload(await Bun.stdin.text().catch(() => ""));
   const home = homeOf(env);
   const harness = harnessArg(process.argv.slice(2));
-  if (!approvalsEnabled(home, harness)) return;
+  const profile = profileFor(harness);
+  if (!profile || !approvalsEnabled(home, harness)) return;
   const p = isObj(payload) ? payload : {};
   const sessionId = typeof p.session_id === "string" && SESSION_RE.test(p.session_id) ? p.session_id : undefined;
   if (!sessionId || p.hook_event_name !== "PermissionRequest") return;
   const startMs = Date.now();
-  if (!serverAlive(home, startMs) || (harness === "codex" && (p.tool_name === "ExitPlanMode" || p.tool_name === QUESTION_TOOL)) || (p.tool_name === "ExitPlanMode" && !serverSupportsPlan(home))) return;
+  if (!serverAlive(home, startMs) || (typeof p.tool_name === "string" && profile.terminalOnly.includes(p.tool_name)) || (p.tool_name === "ExitPlanMode" && !serverSupportsPlan(home))) return;
 
   const id = randomBytes(8).toString("hex");
   const waitUntil = new Date(startMs + WAIT_MS).toISOString();
@@ -259,11 +271,14 @@ async function main(env: Env): Promise<void> {
   }
   const { outcome, answers, message, permissions } = await waitForDecision({ home, id, deadlineMs: startMs + WAIT_MS });
   finish(outcome);
-  const decisionLine = harness === "codex"
-    ? outcome === "allow" ? decisionOutput("allow") : outcome === "deny" ? decisionOutput("deny", undefined, message) : undefined
-    : output(outcome, text(p.tool_name), p.tool_input, answers, message, permissions, sentSuggestions);
+  const decisionLine = decisionFor(profile, outcome, text(p.tool_name), p.tool_input, answers, message, permissions, sentSuggestions);
   // Awaited so the decision is fully written before process.exit.
   if (decisionLine) await Bun.write(Bun.stdout, decisionLine);
+}
+
+function decisionFor(profile: ApprovalProfile, outcome: Outcome, toolName: string, toolInput: unknown, answers?: string[], message?: string, permissions?: PermissionUpdate[], sentSuggestions?: unknown[]): string | undefined {
+  if (profile.suggestions) return output(outcome, toolName, toolInput, answers, message, permissions, sentSuggestions);
+  return outcome === "allow" ? decisionOutput("allow") : outcome === "deny" ? decisionOutput("deny", undefined, message) : undefined;
 }
 
 /**

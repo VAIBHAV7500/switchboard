@@ -8,6 +8,7 @@ export const codexAdapter: HarnessAdapter = {
   descriptor: HARNESS_DESCRIPTORS.codex,
   normalize: normalizeCodex,
   identity: "pid",
+  approvalSettle: "hook",
   launch: {
     binName: "codex",
     binEnvVar: "SWITCHBOARD_CODEX_BIN",

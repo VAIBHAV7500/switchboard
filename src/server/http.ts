@@ -22,7 +22,7 @@ import { attachArgs, checkSocket, clampSize, isPaneId, paneLocation, webSessionN
 import { detectArtifacts } from "./detect-artifacts";
 import { readDocument } from "./document";
 import { PickerBusyError, type FolderPicker } from "./folder-picker";
-import { HARNESS_IDS, harnessOf, isHarnessId, type HarnessId } from "../core/harnesses";
+import { DEFAULT_HARNESS, HARNESS_IDS, harnessOf, isHarnessId, type HarnessId } from "../core/harnesses";
 import { adapterFor } from "../harness/registry";
 import { lastTurns } from "./timeline";
 import { sessionSkills } from "./skills";
@@ -244,7 +244,7 @@ async function postRoute(req: Request, url: URL, ctx: Ctx): Promise<Response> {
     if (name !== undefined && typeof name !== "string") return json({ error: "name must be text" }, 400);
     const harness = isRecord(body) ? body.harness : undefined;
     if (harness !== undefined && !isHarnessId(harness)) return json({ error: "unknown harness" }, 400);
-    if (ctx.deps.bins && !ctx.deps.bins[harness ?? "claude"]) return json({ error: "harness is not installed" }, 400);
+    if (ctx.deps.bins && !ctx.deps.bins[harness ?? DEFAULT_HARNESS]) return json({ error: "harness is not installed" }, 400);
     const model = isRecord(body) ? body.model : undefined;
     const effort = isRecord(body) ? body.effort : undefined;
     const descriptor = adapterFor(harness).descriptor;

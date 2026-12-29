@@ -39,6 +39,19 @@ describe("applyStatusRecord: spend per process, attributed to session and day", 
     store.putRateLimit({ harness: "opencode", window: "five_hour", usedPct: 40, sampleTs: ts(10) });
     expect(store.rateLimits()).toContainEqual({ harness: "opencode", window: "five_hour", usedPct: 40, sampleTs: ts(10) });
   });
+  test("cost-capable harness samples book cumulative session deltas without a pid", () => {
+    const store = freshStore();
+    const record = (cost: number, at: string): SpoolRecord => ({ v: 1, ts: at, harness: "opencode", kind: "status", payload: { session_id: "S", cost: { total_cost_usd: cost } } });
+    applyStatusRecord(store, record(1, ts(9)), UTC);
+    applyStatusRecord(store, record(1.5, ts(10)), UTC);
+    expect(store.dailyTotals("2026-11-28")[0]?.costUsd).toBe(1.5);
+    applyStatusRecord(store, record(0.2, ts(11)), UTC);
+    expect(store.dailyTotals("2026-11-28")[0]?.costUsd).toBe(1.5);
+    applyStatusRecord(store, record(0.7, ts(12)), UTC);
+    expect(store.getUsage("S")?.costUsd).toBe(0.7);
+    expect(store.dailyTotals("2026-11-28")[0]?.costUsd).toBeCloseTo(2);
+    expect(applyStatusRecord(store, record(99, ts(8)), UTC)).toBeUndefined();
+  });
   test("a session switch on one process is a baseline; later steps and resets count per session", () => {
     const store = freshStore();
     applyStatusRecord(store, sample("A", 0, ts(9)), UTC); // process starts: baseline, books nothing

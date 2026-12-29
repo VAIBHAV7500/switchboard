@@ -2,9 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { SessionState } from "../../core/types";
-import { installCodex, uninstallCodex } from "./install";
-import { readCodexUsage } from "./usage";
+import type { SessionState } from "../../src/core/types";
+import { installCodex, uninstallCodex } from "../../src/harness/codex/install";
+import { readCodexUsage } from "../../src/harness/codex/usage";
 
 const dirs: string[] = [];
 function temp() { const dir = mkdtempSync(join(tmpdir(), "sb-codex-")); dirs.push(dir); return dir; }
@@ -47,7 +47,7 @@ test("rollout usage waits for complete lines and handles truncation", () => {
 test("doctor warns only for a listening Codex daemon socket", async () => {
   const { mkdirSync } = await import("node:fs");
   const { createServer } = await import("node:net");
-  const { doctorCodex } = await import("./install");
+  const { doctorCodex } = await import("../../src/harness/codex/install");
   const home = temp(), dir = join(home, "app-server-control"), socket = join(dir, "app-server-control.sock");
   mkdirSync(dir);
   const ctx = { env: { CODEX_HOME: home, SWITCHBOARD_HOME: join(home, "switchboard"), PATH: process.env.PATH }, repoRoot: "/tmp" };
@@ -59,7 +59,7 @@ test("doctor warns only for a listening Codex daemon socket", async () => {
 });
 
 test("doctor reports version and fails missing or incomplete hooks", async () => {
-  const { doctorCodex } = await import("./install");
+  const { doctorCodex } = await import("../../src/harness/codex/install");
   const home = temp();
   const ctx = { env: { CODEX_HOME: home, SWITCHBOARD_HOME: join(home, "switchboard"), PATH: process.env.PATH }, repoRoot: "/tmp/space path", print: () => {} };
   expect((await doctorCodex(ctx)).find((check) => check.label === "codex hooks")?.level).toBe("fail");

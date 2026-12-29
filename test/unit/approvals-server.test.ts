@@ -57,13 +57,15 @@ describe("applyApprovalRecord", () => {
   });
 
   test("an ending from another session cannot settle a request", () => {
-    const store = freshStore();
-    applyApprovalRecord(store, waiting());
-    const record = ended("cancelled");
-    record.harness = "codex";
-    record.payload = { ...(record.payload as object), session_id: "another-session" };
-    expect(applyApprovalRecord(store, record)).toBeUndefined();
-    expect(store.pendingApprovals()).toHaveLength(1);
+    for (const harness of [undefined, "claude", "codex", "opencode"] as const) {
+      const store = freshStore();
+      applyApprovalRecord(store, waiting());
+      const record = ended("cancelled");
+      record.harness = harness;
+      record.payload = { ...(record.payload as object), session_id: "another-session" };
+      expect(applyApprovalRecord(store, record)).toBeUndefined();
+      expect(store.pendingApprovals()).toHaveLength(1);
+    }
   });
 });
 

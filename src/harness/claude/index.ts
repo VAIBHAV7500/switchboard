@@ -10,6 +10,7 @@ export const claudeAdapter: HarnessAdapter = {
   descriptor: HARNESS_DESCRIPTORS.claude,
   normalize: (rec) => [rec],
   identity: "pid",
+  approvalSettle: "transition",
   launch: {
     binName: "claude",
     binEnvVar: "SWITCHBOARD_CLAUDE_BIN",

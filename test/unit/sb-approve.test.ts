@@ -73,6 +73,14 @@ describe("off unless switched on, and never waiting for nobody", () => {
     }
   });
 
+  test("unknown harnesses fail open even when approvals and AFK are enabled", () => {
+    const h = home({ config: { webApprovals: true, afk: true } });
+    for (const harness of ["unknown", "__proto__", "constructor"]) {
+      expect(runSync(h, REQUEST, ["--harness", harness])).toEqual({ stdout: "", code: 0 });
+    }
+    expect(records(h)).toEqual([]);
+  });
+
   test("on, but no server heartbeat (missing or stale): exit 0 at once, nothing recorded", () => {
     const missing = home({ config: { webApprovals: true }, alive: false });
     const stale = enabled();
@@ -100,6 +108,7 @@ describe("waiting for the dashboard", () => {
     expect(runSync(off, REQUEST, args)).toEqual({ code: 0, stdout: "" });
     expect(records(off)).toEqual([]);
     const h = home({ config: { webApprovals: true, afk: true } });
+    writeFileSync(join(h, "approvals", ".alive"), JSON.stringify({ v: 2, caps: ["plan"] }));
     for (const tool_name of ["AskUserQuestion", "ExitPlanMode"]) expect(runSync(h, { ...REQUEST, tool_name }, args)).toEqual({ code: 0, stdout: "" });
     expect(records(h)).toEqual([]);
     const { proc, id, waiting } = await start(h, { ...REQUEST, session_id: "ses_123", permission_suggestions: [{ type: "addRules" }] }, args);

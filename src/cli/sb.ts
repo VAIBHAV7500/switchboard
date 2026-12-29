@@ -9,8 +9,9 @@ import { afkCommand } from "./afk";
 import { approvalsCommand } from "./approvals";
 import { doctor, doctorExitCode, realDoctorDeps, renderChecks } from "./doctor";
 import type { StepReport } from "./install";
-import { HARNESS_IDS, isHarnessId } from "../core/harnesses";
+import { DEFAULT_HARNESS, HARNESS_IDS, isHarnessId, type HarnessId } from "../core/harnesses";
 import { HARNESSES } from "../harness/registry";
+import type { HarnessAdapter, SetupCtx } from "../harness/types";
 import { logoutCommand } from "./logout";
 import { newCommand, realNewDeps } from "./new";
 import { openDashboard, realOpenDeps } from "./open";
@@ -59,12 +60,6 @@ export function renderSteps(steps: StepReport[]): { text: string; code: number }
   };
 }
 
-function printSteps(steps: StepReport[]): number {
-  const result = renderSteps(steps);
-  console.log(result.text);
-  return result.code;
-}
-
 function printResult(r: DaemonResult): number {
   console.log(r.message);
   return r.ok ? 0 : 1;
@@ -97,25 +92,45 @@ async function foreground(): Promise<number> {
   return new Promise<number>(() => {});
 }
 
+export interface HarnessSetupDeps {
+  adapters: Record<HarnessId, HarnessAdapter>;
+  ctx: SetupCtx;
+  tmux: () => StepReport;
+  print: (line: string) => void;
+  error: (line: string) => void;
+}
+
+export function harnessSetup(command: "install" | "uninstall", rest: string[], deps: HarnessSetupDeps): number {
+  const index = rest.indexOf("--harness");
+  const requested = index >= 0 ? rest[index + 1] : undefined;
+  if (index >= 0 && !isHarnessId(requested)) { deps.error("Unknown harness"); return 2; }
+  const ids = requested && isHarnessId(requested) ? [requested] : HARNESS_IDS.filter((id) =>
+    command === "uninstall" || id === DEFAULT_HARNESS || deps.adapters[id].setup.detect(deps.ctx.env).installed
+  );
+  let code = 0;
+  const report = (steps: StepReport[]) => {
+    const result = renderSteps(steps);
+    deps.print(result.text);
+    code = Math.max(code, result.code);
+  };
+  if (command === "install") report([deps.tmux()]);
+  for (const id of ids) {
+    const adapter = deps.adapters[id];
+    deps.print(`${adapter.descriptor.label}:`);
+    report(adapter.setup[command](deps.ctx));
+  }
+  return code;
+}
+
 export async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   switch (command) {
     case "install":
     case "uninstall": {
-      const index = rest.indexOf("--harness");
-      const requested = index >= 0 ? rest[index + 1] : undefined;
-      if (index >= 0 && !isHarnessId(requested)) { console.error("Unknown harness"); return 2; }
-      const ids = requested && isHarnessId(requested) ? [requested] : HARNESS_IDS.filter((id) => HARNESSES[id].setup.detect(process.env).installed);
-      const ctx = { repoRoot: REPO_ROOT, env: process.env };
-      let code = 0;
-      if (command === "install") code = printSteps([ensureTmux(realTmuxSetupDeps())]);
-      for (const id of ids) {
-        const adapter = HARNESSES[id];
-        console.log(`${adapter.descriptor.label}:`);
-        const steps = command === "install" ? adapter.setup.install(ctx) : adapter.setup.uninstall(ctx);
-        code = Math.max(code, printSteps(steps));
-      }
-      return code;
+      return harnessSetup(command, rest, {
+        adapters: HARNESSES, ctx: { repoRoot: REPO_ROOT, env: process.env },
+        tmux: () => ensureTmux(realTmuxSetupDeps()), print: console.log, error: console.error,
+      });
     }
     case "update":
       return updateCommand(rest, REPO_ROOT);
