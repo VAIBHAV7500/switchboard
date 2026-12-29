@@ -75,7 +75,7 @@ const click = (cdp: Cdp, selector: string) => evaluate(cdp, `(document.querySele
 
 async function main(): Promise<number> {
   const root = mkdtempSync(join(tmpdir(), "sb-e2e-view-"));
-  const recentDir = mkdtempSync(join(import.meta.dir, "..", ".sb-e2e-recent-"));
+  const recentDir = mkdtempSync(join(homedir(), ".sb-e2e-recent-"));
   const claudeConfig = join(root, "claude-config");
   const transcriptDir = join(claudeConfig, "projects", "recent-fixture");
   mkdirSync(transcriptDir, { recursive: true });
@@ -272,6 +272,8 @@ async function main(): Promise<number> {
     await click(cdp, "[data-new-session]");
     const list = await waitForValue<boolean>(cdp, `document.getElementById('new-dir')?.getAttribute('aria-expanded') === 'true' && !!document.querySelector('[role="listbox"] [role="option"]')`, 5000);
     record("New session opens the recent folder list", !!list, list ? "list visible" : "no list");
+    const focused = await waitForValue<boolean>(cdp, `document.activeElement?.id === 'new-dir'`, 5000);
+    record("New session puts focus on Folder", !!focused, focused ? "Folder focused" : "Folder not focused");
     const recentName = recentDir.split("/").at(-1) ?? "";
     await cdp.send("Input.insertText", { text: recentName });
     const highlighted = await waitForValue<boolean>(cdp, `(() => { const input = document.getElementById('new-dir'); const option = document.getElementById(input?.getAttribute('aria-activedescendant') ?? ''); return !!option?.textContent?.includes(${JSON.stringify(recentName)}); })()`, 3000);

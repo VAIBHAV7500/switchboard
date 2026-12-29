@@ -17,6 +17,13 @@ describe("folder combobox markup", () => {
     expect(render("nomatch")).toContain("No recent folder matches”".replace("matches”", "matches “") + "nomatch”");
     expect(render("~/alpha", "~/alpha")).toContain('aria-expanded="false"');
   });
+  test("no matches are plain text without listbox relationships", () => {
+    const html = render("nomatch");
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain('aria-controls=');
+    expect(html).not.toContain('role="listbox"');
+    expect(html).toContain('aria-live="polite"');
+  });
   test("folder precedes name and receives autofocus", () => {
     const html = renderToStaticMarkup(<NewSessionDialog onCancel={() => {}} onSubmit={async () => undefined} />);
     expect(html.indexOf('id="new-dir"')).toBeLessThan(html.indexOf('id="new-name"'));

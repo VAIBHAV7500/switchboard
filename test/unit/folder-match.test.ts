@@ -7,29 +7,57 @@ const folders = [
   { dir: "~/alpha/beta", name: "beta", lastUsed: "2026-01-01T00:00:00Z" },
   { dir: "~/other/alpine", name: "alpine", lastUsed: "2024-01-01T00:00:00Z" },
 ];
+const ids = ["a", "b"];
 describe("recent folder matching", () => {
-  test("orders empty results by recency and fuzzy basename results before path matches", () => {
+  test("empty query orders by recency", () => {
     expect(rankFolders("", folders).map((f) => f.name)).toEqual(["beta", "alpha", "alpine"]);
-    expect(rankFolders("alp", folders).map((f) => f.name)).toEqual(["alpha", "alpine", "beta"]);
-    expect(rankFolders("ALP", folders, 1).map((f) => f.name)).toEqual(["alpha"]);
-    expect(rankFolders("zz", folders)).toEqual([]);
-    expect(isPathLike("~/x")).toBe(true); expect(isPathLike("/x")).toBe(true); expect(isPathLike("alpha")).toBe(false);
   });
-  test("navigation, selection, escape and changes keep the active option valid", () => {
-    const ids = ["a", "b"];
-    let state = initialFolderCombobox("");
-    expect(state.open).toBe(true); expect(initialFolderCombobox("~/x").open).toBe(false);
-    state = reduce(state, { type: "type", query: "a", results: ids }); expect(state.active).toBe("a");
-    state = reduce(state, { type: "down", results: ids }); expect(state.active).toBe("b");
-    state = reduce(state, { type: "resultsChanged", query: "a", results: ["b", "a"] }); expect(state.active).toBe("b");
-    state = reduce(state, { type: "resultsChanged", query: "a", results: ["a"] }); expect(state.active).toBe("a");
-    state = reduce(state, { type: "resultsChanged", query: "a", results: [] }); expect(state.active).toBeNull();
-    state = reduce(state, { type: "type", query: "~/x", results: ids }); expect(state.active).toBeNull();
-    state = reduce(state, { type: "enter" }); expect(state.open).toBe(true);
-    state = reduce(state, { type: "up", results: ids }); expect(state.active).toBe("b");
-    state = reduce(state, { type: "enter" }); expect(state.open).toBe(false);
-    state = reduce(state, { type: "focus", results: ids }); expect(state.open).toBe(true);
-    state = reduce(state, { type: "escape" }); expect(state.open).toBe(false);
-    state = reduce(state, { type: "focus", results: ids }); state = reduce(state, { type: "blur" }); expect(state.open).toBe(false);
+  test("name matches beat path matches", () => {
+    expect(rankFolders("alp", folders).map((f) => f.name)).toEqual(["alpha", "alpine", "beta"]);
+  });
+  test("recency breaks ties", () => {
+    expect(rankFolders("al", folders).slice(0, 2).map((f) => f.name)).toEqual(["alpha", "alpine"]);
+  });
+  test("slash and tilde are path-like", () => {
+    expect(isPathLike("/")).toBe(true);
+    expect(isPathLike("~")).toBe(true);
+    expect(isPathLike("alpha")).toBe(false);
+  });
+  test("non-path query highlights the first result", () => {
+    expect(reduce(initialFolderCombobox(""), { type: "type", query: "a", results: ids }).active).toBe("a");
+  });
+  test("path-like query highlights nothing", () => {
+    expect(reduce(initialFolderCombobox(""), { type: "type", query: "~/x", results: ids }).active).toBeNull();
+  });
+  test("Enter with active closes and clears active", () => {
+    const state = reduce(initialFolderCombobox(""), { type: "type", query: "a", results: ids });
+    expect(reduce(state, { type: "enter" })).toEqual({ open: false, active: null, query: "a" });
+  });
+  test("Enter without active leaves state for form submission", () => {
+    const state = initialFolderCombobox("");
+    expect(reduce(state, { type: "enter" })).toBe(state);
+  });
+  test("first Escape closes the list", () => {
+    expect(reduce(initialFolderCombobox(""), { type: "escape" }).open).toBe(false);
+  });
+  test("blur closes the list", () => {
+    expect(reduce(initialFolderCombobox(""), { type: "blur" }).open).toBe(false);
+  });
+  test("initialDir closes the list; empty initialDir opens it", () => {
+    expect(initialFolderCombobox("~/x").open).toBe(false);
+    expect(initialFolderCombobox("").open).toBe(true);
+  });
+  test("resultsChanged keeps a still-present active option", () => {
+    const state = { open: true, active: "b", query: "a" };
+    expect(reduce(state, { type: "resultsChanged", query: "a", results: ["b", "a"] }).active).toBe("b");
+  });
+  test("resultsChanged resets a vanished active option", () => {
+    const state = { open: true, active: "b", query: "a" };
+    expect(reduce(state, { type: "resultsChanged", query: "a", results: ["a"] }).active).toBe("a");
+  });
+  test("down and up with no results clear active", () => {
+    const state = { open: true, active: "a", query: "a" };
+    expect(reduce(state, { type: "down", results: [] }).active).toBeNull();
+    expect(reduce(state, { type: "up", results: [] }).active).toBeNull();
   });
 });

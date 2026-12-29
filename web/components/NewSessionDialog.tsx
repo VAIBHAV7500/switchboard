@@ -1,5 +1,5 @@
 import { FolderOpen } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, useState, type FormEvent, type Ref } from "react";
 import { fetchRecentFolders, type PickOutcome, type RecentFolder } from "../lib/api";
 import { FolderCombobox } from "./FolderCombobox";
 import { validateNewSession, type NewSessionErrors } from "../lib/view";
@@ -26,14 +26,11 @@ interface FieldProps {
   error: string | undefined;
   placeholder: string;
   maxLength?: number;
-  autoFocus?: boolean;
   inputRef: Ref<HTMLInputElement>;
   onChange(value: string): void;
-  /** A control beside the input, such as Browse…. */
-  action?: ReactNode;
 }
 
-function Field({ id, label, hint, value, error, placeholder, maxLength, autoFocus, inputRef, onChange, action }: FieldProps) {
+function Field({ id, label, hint, value, error, placeholder, maxLength, inputRef, onChange }: FieldProps) {
   return (
     <div className="flex flex-col gap-1">
       <label htmlFor={id} className="text-sm font-medium">
@@ -53,9 +50,7 @@ function Field({ id, label, hint, value, error, placeholder, maxLength, autoFocu
           aria-describedby={`${id}-hint${error ? ` ${id}-error` : ""}`}
           onChange={(e) => onChange(e.target.value)}
           className="h-10 min-w-0 flex-1 rounded-md border border-input bg-card px-3 font-mono text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          {...(autoFocus ? { "data-autofocus": true } : {})}
         />
-        {action}
       </div>
       {/* Polite live region: a hint that changes (the folder one while Browse… is open) is read out. */}
       <p id={`${id}-hint`} aria-live="polite" className="text-xs text-muted-foreground">

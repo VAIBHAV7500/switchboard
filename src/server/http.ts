@@ -69,6 +69,7 @@ export interface HttpDeps {
   settings?: { read(): unknown; update(patch: unknown): unknown };
   /** The native folder dialog for New session (macOS only); without it /api/pick-folder answers 501. */
   pickFolder?: FolderPicker;
+  /** Recent folders for New session; without it the list is empty. */
   recentFolders?: () => Promise<RecentFolder[]>;
   /** Slack and Telegram for AFK mode (src/server/integrations); without it /api/integrations answers 501. */
   integrations?: IntegrationsDeps;
@@ -367,6 +368,14 @@ async function pickFolderRoute(req: Request, ctx: Ctx): Promise<Response> {
   }
 }
 
+/** GET /api/recent-folders: returns the current recent-folder list without caching. */
+async function recentFoldersRoute(req: Request, ctx: Ctx): Promise<Response> {
+  if (req.method !== "GET") return methodNotAllowed();
+  const response = json({ folders: await ctx.deps.recentFolders?.() ?? [] });
+  response.headers.set("Cache-Control", "no-store");
+  return response;
+}
+
 type ApiHandler = (req: Request, url: URL, ctx: Ctx, match: RegExpMatchArray) => Response | Promise<Response>;
 type ApiRoute = readonly [method: string, path: RegExp, handler: ApiHandler];
 
@@ -374,12 +383,7 @@ type ApiRoute = readonly [method: string, path: RegExp, handler: ApiHandler];
 const API_ROUTES: readonly ApiRoute[] = [
   ["*", /^\/api\/update$/, (req, url, ctx) => updateRoute(req, url, ctx)],
   ["*", /^\/api\/settings$/, (req, _url, ctx) => settingsRoute(req, ctx)],
-  ["*", /^\/api\/recent-folders$/, async (req, _url, ctx) => {
-    if (req.method !== "GET") return methodNotAllowed();
-    const response = json({ folders: await ctx.deps.recentFolders?.() ?? [] });
-    response.headers.set("Cache-Control", "no-store");
-    return response;
-  }],
+  ["*", /^\/api\/recent-folders$/, (req, _url, ctx) => recentFoldersRoute(req, ctx)],
   ["*", /^\/api\/pick-folder$/, (req, _url, ctx) => pickFolderRoute(req, ctx)],
   ["*", /^\/api\/integrations(?:\/.*)?$/, (req, url, ctx) => integrationsRoute(req, url, ctx)],
   ["*", /^\/api\/approvals(?:\/.*)?$/, (req, url, ctx) => approvalsRoute(req, url, ctx)],
