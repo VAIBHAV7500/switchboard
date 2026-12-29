@@ -1,8 +1,9 @@
 import { Bell, Download, Moon, Palette, Plug, ShieldCheck, Sun, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { DEFAULT_HARNESS, HARNESS_DESCRIPTORS, type HarnessId } from "../../src/core/harnesses";
 import type { UpdateInfo } from "../../src/core/update";
 import type { SessionStatus } from "../../src/core/types";
-import { fetchSettings, saveSettings, type ServerSettings } from "../lib/api";
+import { fetchHarnesses, fetchSettings, saveSettings, type ServerSettings } from "../lib/api";
 import type { AlertPrefs } from "../lib/notify";
 import { SETTINGS_SECTIONS, settingsHref, type SettingsSection } from "../lib/route";
 import type { SoundName, SoundPrefs } from "../lib/sound";
@@ -14,6 +15,7 @@ import { IntegrationsSettings, type IntegrationsApi } from "./IntegrationsSettin
 import { Button } from "./ui/button";
 import { Segmented } from "./ui/segmented";
 import { Card, SettingRow, StatusChips } from "./SettingsParts";
+import { SettingSelect } from "./SettingSelect";
 import { SoundSettings } from "./SoundSettings";
 import { Switch } from "./ui/switch";
 import { UpdateAction } from "./UpdateAction";
@@ -35,6 +37,8 @@ export interface SettingsPageProps extends AppHeaderProps {
   onApplyUpdate?: () => Promise<void>;
   /** Starts with these instead of loading them (tests). */
   initialServer?: ServerSettings;
+  /** Installed agents supplied by tests. */
+  initialHarnesses?: { id: HarnessId; installed: boolean }[];
   load?: () => Promise<ServerSettings>;
   save?: typeof saveSettings;
   /** Slack and Telegram, for the Integrations section (tests pass a fake). */
@@ -44,7 +48,7 @@ export interface SettingsPageProps extends AppHeaderProps {
 
 type Patch = Parameters<typeof saveSettings>[0];
 /** Where a server request failed: loading, or the card whose control was saving. */
-type FailedAt = "load" | "mac" | "approvals" | "afk" | "updates";
+type FailedAt = "load" | "agent" | "mac" | "approvals" | "afk" | "updates";
 interface Failure {
   at: FailedAt;
   retry(): void;
@@ -59,7 +63,7 @@ export const SETTINGS_LABELS: Record<SettingsSection, string> = { appearance: "A
 
 /** Each section's menu entry (its icon, and a summary naming the settings inside) and the line under its heading. */
 const SECTIONS: Record<SettingsSection, { icon: LucideIcon; summary: string; description: string }> = {
-  appearance: { icon: Palette, summary: "Theme", description: "Saved in this browser." },
+  appearance: { icon: Palette, summary: "Theme, default coding agent", description: "Theme is saved in this browser; the default agent is saved for every browser." },
   notifications: { icon: Bell, summary: "Browser alerts, sounds, macOS", description: "Find out when a session needs you." },
   approvals: { icon: ShieldCheck, summary: "Web approvals", description: "Saved for every browser." },
   integrations: { icon: Plug, summary: "AFK mode, Slack, Telegram", description: "Answer requests from Slack or Telegram while you’re away. Saved for every browser." },
@@ -186,7 +190,21 @@ function checkedAgo(timestamp: number): string {
   return `${value} ${unit}${value === 1 ? "" : "s"} ago`;
 }
 
-export function SettingsPage({ section, theme, onTheme, alertPrefs, onAlertStatuses, soundPrefs, onSoundPrefs, onPreviewSound, initialServer, load = fetchSettings, save = saveSettings, integrationsApi, initialIntegrations, updateInfo, updateChecking, updateError, onCheckUpdate, onApplyUpdate, ...header }: SettingsPageProps) {
+export function defaultHarnessOptions(saved: HarnessId, available: { id: HarnessId; installed: boolean }[]) {
+  const installed = available.filter((item) => item.installed).map(({ id }) => ({ value: id, label: HARNESS_DESCRIPTORS[id].label }));
+  if (!installed.some((item) => item.value === saved)) installed.push({ value: saved, label: `${HARNESS_DESCRIPTORS[saved].label} (not installed)` });
+  return installed;
+}
+
+export function SettingsPage({ section, theme, onTheme, alertPrefs, onAlertStatuses, soundPrefs, onSoundPrefs, onPreviewSound, initialServer, initialHarnesses, load = fetchSettings, save = saveSettings, integrationsApi, initialIntegrations, updateInfo, updateChecking, updateError, onCheckUpdate, onApplyUpdate, ...header }: SettingsPageProps) {
+  const [availableHarnesses, setAvailableHarnesses] = useState<{ id: HarnessId; installed: boolean }[] | undefined>(initialHarnesses);
+  const [harnessLoadFailed, setHarnessLoadFailed] = useState(false);
+  useEffect(() => {
+    if (initialHarnesses) return;
+    let live = true;
+    void fetchHarnesses().then((items) => { if (live) setAvailableHarnesses(items); }).catch(() => { if (live) setHarnessLoadFailed(true); });
+    return () => { live = false; };
+  }, [initialHarnesses]);
   const [server, setServer] = useState<ServerSettings | undefined>(initialServer);
   const [failure, setFailure] = useState<Failure>();
   const [attempt, setAttempt] = useState(0);
@@ -230,6 +248,10 @@ export function SettingsPage({ section, theme, onTheme, alertPrefs, onAlertStatu
   const panels: Record<SettingsSection, ReactNode> = {
     appearance: (
       <Card>
+        <Problem failure={failedHere("agent")} />
+        {server ? <SettingRow title="Default coding agent" group description="Used by New session and sb new when you don't pick one.">
+          {({ descriptionId }) => availableHarnesses ? <SettingSelect what="coding agent" ariaLabel="Default coding agent" title="Default coding agent" dataAttribute="data-default-harness-select" describedBy={descriptionId} placeholder="Coding agent" value={server.defaultHarness ?? DEFAULT_HARNESS} options={defaultHarnessOptions(server.defaultHarness ?? DEFAULT_HARNESS, availableHarnesses)} onPick={(value) => update({ defaultHarness: value as HarnessId }, "agent")} /> : <span className="text-sm text-muted-foreground">{harnessLoadFailed ? "Couldn’t load coding agents." : "Loading…"}</span>}
+        </SettingRow> : failure?.at === "load" ? null : <Loading />}
         <SettingRow title="Theme" description="The button in the header switches it too." group>
           {({ labelId, descriptionId }) => <Segmented name="theme" value={theme} options={THEME_OPTIONS} onChange={onTheme} aria-labelledby={labelId} aria-describedby={descriptionId} />}
         </SettingRow>

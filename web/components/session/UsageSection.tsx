@@ -61,7 +61,7 @@ export function UsageSection({ session: s, now }: { session: SessionState; now: 
                 <ContextMeter pct={u.contextPct} />
               </Stat>
             ) : null}
-            <Stat value={formatCost(u.costUsd)} caption="estimate at list price" />
+            {u.costUsd !== undefined ? <Stat value={formatCost(u.costUsd)} caption="estimate at list price" /> : null}
           </div>
           <dl className="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
             <Row term="Tokens" value={u.inputTokens !== undefined || u.outputTokens !== undefined ? `${formatTokens(u.inputTokens ?? 0)} in / ${formatTokens(u.outputTokens ?? 0)} out` : undefined} />

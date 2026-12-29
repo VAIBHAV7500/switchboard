@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { join } from "node:path";
 import { SESSION_NAME_MAX } from "../../src/core/story";
 import { MAX_ATTACHMENT_BYTES } from "../../src/server/attachments";
+import { applyBinding } from "../../src/server/bindings";
 import { createStore, migrate, openDb, type Store } from "../../src/server/db";
 import { createServer, MAX_BODY_BYTES, MAX_TERMINALS, type AppServer, type HttpDeps } from "../../src/server/http";
 import { LaunchError, type LaunchRequest, type LaunchResult } from "../../src/server/launcher";
@@ -116,7 +117,23 @@ beforeEach(() => {
 
 afterEach(() => server.stop(true));
 
+test("non-transcript harnesses cannot expose a stored Claude transcript through artifact routes", async () => {
+  const path = join(tmp(), "fake.jsonl");
+  writeFileSync(path, JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Write", input: { file_path: "/tmp/probe.md" } }] } }) + "\n");
+  store.putSession(session({ sessionId: "codex-gate", harness: "codex", transcriptPath: path }));
+  const artifacts = await fetch(`${base()}/api/sessions/codex-gate/artifacts`, { headers: headers() });
+  expect(await artifacts.json()).toEqual({ artifacts: [] });
+  const document = await fetch(`${base()}/api/sessions/codex-gate/document?path=${encodeURIComponent("/tmp/probe.md")}`, { headers: headers() });
+  expect(document.status).toBe(404);
+});
+
 describe("terminal websocket: who may connect", () => {
+  test("a stale binding cannot open a terminal", async () => {
+    store.putSession(session({ sessionId: "bound", harness: "opencode", status: "working", pid: 4242, tmuxSocket: sockPath, tmuxPane: "%3", binding: { tuiId: "old", generation: 1 } }));
+    const res = await fetch(`${base()}${termPath("bound")}`, { headers: headers() });
+    expect(res.status).toBe(409);
+    expect(runCalls).toEqual([]);
+  });
   test("needs a sign-in (not ?token=) and a same-origin Origin", async () => {
     expect((await fetch(`${base()}${termPath("live")}`, { headers: { Origin: base() } })).status).toBe(401);
     expect((await fetch(`${base()}${termPath("live", `?token=${TOKEN}`)}`, { headers: { Origin: base() } })).status).toBe(401);
@@ -280,6 +297,37 @@ describe("launching", () => {
     expect(launches[0]?.name).toBe("demo");
   });
 
+  test("reports installed harnesses and rejects unknown or missing binaries", async () => {
+    server.stop(true);
+    start({ bins: { claude: "/bin/claude" } });
+    const response = await fetch(`${base()}/api/harnesses`, { headers: headers() });
+    expect(await response.json()).toEqual({ harnesses: [
+      { id: "claude", installed: true }, { id: "codex", installed: false }, { id: "opencode", installed: false },
+    ] });
+    expect((await post("/api/sessions", JSON.stringify({ dir: "/w", harness: "bogus" }))).status).toBe(400);
+    const missing = await post("/api/sessions", JSON.stringify({ dir: "/w", harness: "codex" }));
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toEqual({ error: "The codex command was not found on PATH" });
+  });
+
+  test("uses the current default harness for launches, validation and binary checks; explicit choices win", async () => {
+    server.stop(true);
+    let defaultHarness = "codex";
+    start({ bins: { claude: "/bin/claude", codex: "/bin/codex" }, settings: { read: () => ({ defaultHarness }), update: () => ({}) } });
+    const launch = (body: object) => post("/api/sessions", JSON.stringify({ name: "demo", dir: "/w", ...body }));
+    expect((await launch({ model: "gpt-5.5", effort: "xhigh" })).status).toBe(201);
+    expect(launches.at(-1)).toEqual({ name: "demo", dir: "/w", harness: "codex", model: "gpt-5.5", effort: "xhigh" });
+    expect((await launch({ harness: "claude", model: "gpt-5.5" })).status).toBe(400);
+    expect((await launch({ harness: "claude" })).status).toBe(201);
+    expect(launches.at(-1)?.harness).toBe("claude");
+    defaultHarness = "opencode";
+    expect((await launch({})).status).toBe(201);
+    expect(launches.at(-1)?.harness).toBe("claude");
+    defaultHarness = "invalid";
+    expect((await launch({})).status).toBe(201);
+    expect(launches.at(-1)?.harness).toBe("claude");
+  });
+
   test("POST /api/sessions refuses a name that isn't text, and still needs a folder", async () => {
     const bad = await post("/api/sessions", JSON.stringify({ name: 42, dir: "~/repo" }));
     expect(bad.status).toBe(400);
@@ -294,7 +342,7 @@ describe("launching", () => {
     const res = await post("/api/sessions", JSON.stringify({ name: "demo", dir: "~/repo" }));
     expect(res.status).toBe(201);
     expect(await res.json()).toEqual(launched());
-    expect(launches).toEqual([{ name: "demo", dir: "~/repo" }]);
+    expect(launches).toEqual([{ name: "demo", dir: "~/repo", harness: "claude" }]);
     await openWs("/api/launches/sb-demo/terminal");
     expect((await until(() => terms[0]))?.opts.argv).toContain("=work");
   });
@@ -308,7 +356,7 @@ describe("launching", () => {
       [new LaunchError("invalid-dir", "Folder not found: /nope"), 400],
       [new LaunchError("invalid-name", "bad"), 400],
       [new LaunchError("exists", "A tmux session named sb-x already exists"), 409],
-      [new LaunchError("no-claude", "not found"), 500],
+      [new LaunchError("no-binary", "not found"), 500],
       [new Error("boom"), 500],
     ];
     for (const [error, expected] of cases) {
@@ -327,7 +375,7 @@ describe("launching", () => {
   test("only name and dir are taken from the body: extra keys such as args or env are ignored", async () => {
     const body = JSON.stringify({ name: "demo", dir: "/w", args: ["--dangerously-skip-permissions"], env: { X: "1" }, claude: "/bin/sh" });
     expect((await post("/api/sessions", body)).status).toBe(201);
-    expect(launches).toEqual([{ name: "demo", dir: "/w" }]);
+    expect(launches).toEqual([{ name: "demo", dir: "/w", harness: "claude" }]);
   });
 
   test("bodies are capped at MAX_BODY_BYTES, including chunked bodies without Content-Length; just under is fine", async () => {
@@ -356,7 +404,7 @@ describe("launching", () => {
   test("resume: ended sessions only, in their folder, with --resume <id>", async () => {
     const res = await post(`/api/sessions/${SESSION_ID}/resume`);
     expect(res.status).toBe(201);
-    expect(launches).toEqual([{ name: "resume-0f8e2c4a", dir: "/work/repo", args: ["--resume", SESSION_ID] }]);
+    expect(launches).toEqual([{ name: "resume-0f8e2c4a", dir: "/work/repo", harness: "claude", args: ["--resume", SESSION_ID] }]);
     expect((await post("/api/sessions/live/resume")).status).toBe(409);
     expect((await post("/api/sessions/unknown/resume")).status).toBe(404);
     store.putSession(session({ sessionId: "not-a-uuid!", status: "ended", endedAt: new Date().toISOString() }));
@@ -437,6 +485,28 @@ describe("launching", () => {
       store.putSession(session({ sessionId: "reused", status: "working", pid: 1111, tmuxSocket: sockPath, tmuxPane: "%3" }));
       expect((await post("/api/sessions/reused/close")).status).toBe(200);
       expect(kills()).toEqual([]);
+    });
+
+    test("a Claude child does not own its parent's pane", async () => {
+      store.putSession(session({ sessionId: "child", status: "working", pid: 4244, tmuxSocket: sockPath, tmuxPane: "%3" }));
+      restart({ terminal: { run: closeRun, open: fakeOpen, env: {}, parentPid: (pid) => ({ 4244: 4243, 4243: 4242 })[pid] } });
+      expect((await post("/api/sessions/child/close")).status).toBe(200);
+      expect(kills()).toEqual([]);
+    });
+
+    test("a stale binding closes without killing its pane", async () => {
+      store.putSession(session({ sessionId: "bound", harness: "opencode", status: "working", pid: 4242, tmuxSocket: sockPath, tmuxPane: "%3", binding: { tuiId: "old", generation: 1 } }));
+      expect((await post("/api/sessions/bound/close")).status).toBe(200);
+      expect(store.getSession("bound")?.endReason).toBe("closed");
+      expect(runCalls).toEqual([]);
+    });
+
+    test("a current binding owns a pane through its npm launcher parent", async () => {
+      store.putSession(session({ sessionId: "bound", harness: "opencode", status: "working" }));
+      applyBinding(store, { v: 1, ts: new Date().toISOString(), harness: "opencode", kind: "binding", pid: 4244, tmux: { socket: sockPath, pane: "%3" }, payload: { event: "show", session_id: "bound", tui_id: "tui", generation: 1 } }, new Set());
+      restart({ terminal: { run: closeRun, open: fakeOpen, env: {}, parentPid: (pid) => pid === 4244 ? 4242 : undefined }, probe: { alive: () => true, startTime: () => undefined } });
+      expect((await post("/api/sessions/bound/close")).status).toBe(200);
+      expect(kills()).toHaveLength(2);
     });
 
     test("a failed kill is logged and the session stays closed", async () => {
@@ -989,6 +1059,13 @@ describe("POST session model and effort", () => {
     expect(calls.map((c) => c[2])).toEqual(["load-buffer", "paste-buffer", "send-keys"]);
     expect(calls[0]?.at(-1)).toBe(`/${setting} ${value}`);
     expect(calls[2]?.slice(-3)).toEqual(["-t", "%3", "Enter"]);
+  });
+
+  test("passes the current Codex model when changing effort", async () => {
+    confirm = false;
+    store.putSession(session({ sessionId: "live", harness: "codex", model: "gpt-5.5", status: "working", tmuxSocket: sockPath, tmuxPane: "%3" }));
+    expect((await post("live", "effort", { effort: "high" })).status).toBe(202);
+    expect(calls[0]?.at(-1)).toBe("/model gpt-5.5 --reasoning=high");
   });
 
   test.each([["model", "opus"], ["effort", "low"]] as const)("returns pending and skips an already current %s", async (setting, value) => {

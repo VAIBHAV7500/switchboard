@@ -1,3 +1,4 @@
+import { HARNESS_DESCRIPTORS, isHarnessId } from "../../src/core/harnesses";
 import { Search, X } from "lucide-react";
 import { useRef } from "react";
 import { STAGES, type StageId } from "../lib/board";
@@ -83,6 +84,10 @@ export function BoardFilter({ filter, options, shown, total, onChange }: Props) 
       ) : null}
       {options.models.length > 1 ? (
         <MultiSelect label="Model" options={options.models.map((m) => ({ value: m, label: m }))} selected={filter.models} onChange={(models) => set({ models })} />
+      ) : null}
+
+      {options.harnesses.length > 1 ? (
+        <MultiSelect label="Harness" options={options.harnesses.map((id) => ({ value: id, label: HARNESS_DESCRIPTORS[id].label }))} selected={filter.harnesses ?? []} onChange={(values) => set({ harnesses: values.filter(isHarnessId) })} />
       ) : null}
 
       <div className="ms-auto flex items-center gap-2">

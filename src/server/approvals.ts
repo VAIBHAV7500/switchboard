@@ -14,10 +14,11 @@ import { planOf, planReadable, planText } from "../core/plan";
 import { answersError, QUESTION_TOOL, questionsOf } from "../core/questions";
 import { summarizeTool } from "../core/state";
 import { TERMINAL_ONLY_TOOLS, type Approval, type ApprovalCapability, type PermissionSuggestion, type ApprovalOutcome, type ChannelKind, type DecidedVia, type SpoolRecord } from "../core/types";
+import { adapterFor, adapterForRecord } from "../harness/registry";
 import type { Store } from "./db";
 
 export const APPROVAL_ID_RE = /^[0-9a-f]{16}$/;
-const SESSION_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
+const SESSION_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 /** Must match plugin-marketplace/sb/scripts/sb-approve.ts. */
 export const HEARTBEAT = ".alive";
@@ -117,17 +118,19 @@ export function applyApprovalRecord(store: Store, rec: SpoolRecord): Approval | 
   if (typeof id !== "string" || !APPROVAL_ID_RE.test(id) || typeof sessionId !== "string" || !SESSION_RE.test(sessionId)) return undefined;
   if (p.event === "ended") {
     const via = typeof p.outcome === "string" ? ENDED_VIA[p.outcome] : undefined;
-    return via ? settle(store, id, via, rec.ts) : undefined;
+    return via && store.getApproval(id)?.sessionId === sessionId ? settle(store, id, via, rec.ts) : undefined;
   }
   const caps = Array.isArray(p.hook_caps) ? [...new Set(p.hook_caps.filter((c): c is ApprovalCapability => typeof c === "string" && CAPABILITIES.includes(c as ApprovalCapability)))] : undefined;
   if (p.event !== "waiting" || typeof p.tool_name !== "string" || p.tool_name === "" || (TERMINAL_ONLY_TOOLS.includes(p.tool_name) && !(p.tool_name === "ExitPlanMode" && caps?.includes("plan")))) return undefined;
   if (typeof p.wait_until !== "string" || !ISO_RE.test(p.wait_until)) return undefined;
-  const input = p.tool_input ?? null;
+  const canonical = adapterForRecord(rec)?.canonicalTool?.(p.tool_name, p.tool_input ?? null);
+  const toolName = canonical?.toolName ?? p.tool_name;
+  const input = canonical ? canonical.toolInput : p.tool_input ?? null;
   const approval: Approval = {
     id,
     sessionId,
-    toolName: p.tool_name,
-    summary: p.tool_name === "ExitPlanMode" ? "Plan review" : summarizeTool(p.tool_name, input),
+    toolName,
+    summary: toolName === "ExitPlanMode" ? "Plan review" : summarizeTool(toolName, input),
     input,
     createdAt: rec.ts,
     waitUntil: p.wait_until,
@@ -201,9 +204,7 @@ export function decideApproval(deps: ApprovalDeps, id: string, decision: unknown
 }
 
 /**
- * Settles requests answered elsewhere: the session left `needs_approval` after the request (terminal
- * answer), the session ended, or the wait ran out. Uses transitions rather than the current status,
- * because the hook's record can be ingested before the PermissionRequest event that sets the status.
+ * Adapters decide whether a transition can settle a terminal answer.
  */
 export function reconcileApprovals(deps: ApprovalDeps): Approval[] {
   const pending = deps.store.pendingApprovals();
@@ -214,8 +215,9 @@ export function reconcileApprovals(deps: ApprovalDeps): Approval[] {
   const now = new Date(deps.nowMs).toISOString();
   for (const a of pending) {
     let via: DecidedVia | undefined;
-    if (deps.store.getSession(a.sessionId)?.status === "ended") via = "ended";
-    else if (leftApproval.some((t) => t.sessionId === a.sessionId && t.ts > a.createdAt)) via = "terminal";
+    const session = deps.store.getSession(a.sessionId);
+    if (session?.status === "ended") via = "ended";
+    else if (adapterFor(session).approvalSettle === "transition" && leftApproval.some((t) => t.sessionId === a.sessionId && t.ts > a.createdAt)) via = "terminal";
     else if (deps.nowMs > Date.parse(a.waitUntil) + EXPIRY_GRACE_MS) via = "expired";
     const settled = via ? settle(deps.store, a.id, via, now) : undefined;
     if (!settled) continue;

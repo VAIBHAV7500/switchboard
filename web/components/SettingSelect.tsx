@@ -10,7 +10,8 @@ interface Props {
   ariaLabel: string;
   title: string;
   disabled?: boolean;
-  dataAttribute: "data-model-select" | "data-effort-select";
+  dataAttribute: "data-model-select" | "data-effort-select" | "data-default-harness-select";
+  describedBy?: string;
   placeholder: string;
   onPick(value: string): Promise<unknown>;
 }
@@ -22,7 +23,7 @@ export function pickNote(result: unknown, what: string): string | undefined {
 }
 
 /** Selects a session setting and reports errors or pending changes. */
-export function SettingSelect({ what, value, options, ariaLabel, title, disabled, onPick, dataAttribute, placeholder }: Props) {
+export function SettingSelect({ what, value, options, ariaLabel, title, disabled, onPick, dataAttribute, placeholder, describedBy }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [note, setNote] = useState<string>();
@@ -51,7 +52,7 @@ export function SettingSelect({ what, value, options, ariaLabel, title, disabled
     <span className="inline-flex max-w-72 min-w-0 flex-col items-start gap-1">
       <span className="relative inline-flex max-w-full min-w-0">
         <select value={known ? value : ""} onChange={onChange} disabled={busy || disabled} aria-label={ariaLabel} title={title}
-          aria-invalid={error ? true : undefined} aria-describedby={error ? errorId : undefined} {...{ [dataAttribute]: true }}
+          aria-invalid={error ? true : undefined} aria-describedby={[describedBy, error ? errorId : undefined].filter(Boolean).join(" ") || undefined} {...{ [dataAttribute]: true }}
           className="h-6 w-full min-w-0 truncate appearance-none rounded-md border border-input bg-card pr-6 pl-2 text-xs font-medium text-foreground transition-colors duration-150 hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-wait"
         >
           {!known ? <option value="" disabled>{busy ? "Switching…" : placeholder}</option> : null}

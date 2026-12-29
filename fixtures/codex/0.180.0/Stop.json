@@ -1,0 +1,11 @@
+{
+  "session_id": "01900000-0000-7000-8000-000000000001",
+  "transcript_path": "/tmp/codex-rollout.jsonl",
+  "cwd": "/work/project",
+  "turn_id": "turn-1",
+  "model": "gpt-5.4",
+  "permission_mode": "default",
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "Done."
+}

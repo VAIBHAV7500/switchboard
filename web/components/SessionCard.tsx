@@ -1,5 +1,6 @@
 import { Bot, CircleSlash, Hourglass, Terminal } from "lucide-react";
 import type { ReactNode } from "react";
+import { descriptorFor } from "../../src/core/harnesses";
 import type { SessionState } from "../../src/core/types";
 import { backgroundJobs, epicKey, folderNote, lastSegment, storyTitle, subagentName, subagentSummary, type BackgroundJobsSummary, type SubagentSummary } from "../lib/board";
 import { transitionName } from "../lib/motion";
@@ -7,6 +8,7 @@ import type { SessionTab } from "../lib/route";
 import { cn } from "../lib/utils";
 import { accessibleName, cardActivity, cardLine, contextLabel, CONTEXT_HIGH_PCT, formatCost, permissionModeBadge, relative, STATUS_META, taskProgress, waitingFor } from "../lib/view";
 import { CloseSessionButton } from "./CloseSessionButton";
+import { HarnessMark } from "./HarnessIcon";
 import { StatusBadge } from "./StatusBadge";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -136,7 +138,7 @@ function UsageText({ session: s }: { session: SessionState }) {
   const pct = s.usage.contextPct;
   return (
     <span className="inline-flex items-center gap-1.5 tabular-nums" data-usage>
-      {formatCost(s.usage.costUsd)}
+      {s.usage.costUsd !== undefined ? formatCost(s.usage.costUsd) : null}
       {pct !== undefined ? <ContextRing pct={pct} /> : null}
     </span>
   );
@@ -156,7 +158,9 @@ function TerminalButton({ title, pane, onClick }: { title: string; pane: string;
 export function SessionCard({ session: s, now, onOpen, compact = false, showRepo = false }: Props) {
   const title = storyTitle(s);
   // The visible title leads the accessible name (label in name), unless it is just the folder name already in it.
-  const label = title === (s.project || "session") ? accessibleName(s) : `${title}, ${accessibleName(s)}`;
+  const named = title === (s.project || "session") ? accessibleName(s) : `${title}, ${accessibleName(s)}`;
+  // The icon sits inside the labelled button, so name the harness in the button label.
+  const label = `${named}, ${descriptorFor(s).label}`;
   const repo = showRepo ? lastSegment(epicKey(s)) || undefined : undefined;
 
   if (compact) {
@@ -171,13 +175,14 @@ export function SessionCard({ session: s, now, onOpen, compact = false, showRepo
             {repo}
           </span>
         ) : null}
+        <HarnessMark session={s} />
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{relative(now - Date.parse(s.endedAt ?? s.updatedAt))} ago</span>
       </CardButton>
     );
   }
 
   const live = s.status !== "ended";
-  const mode = permissionModeBadge(s.permissionMode);
+  const mode = descriptorFor(s).caps.mode ? permissionModeBadge(s.permissionMode) : undefined;
   const tasks = taskProgress(s);
   const activity = cardActivity(s);
   const agents = subagentSummary(s);
@@ -190,6 +195,7 @@ export function SessionCard({ session: s, now, onOpen, compact = false, showRepo
         {/* A live card's top-right corner stays free for the Close button laid over it. */}
         <span className={cn("flex flex-wrap items-center gap-x-2 gap-y-1", live && "pr-8")}>
           <StatusBadge status={s.status} />
+          <HarnessMark session={s} />
           <span className="ml-auto text-xs text-muted-foreground tabular-nums">{timing}</span>
         </span>
         <span className="min-w-0">

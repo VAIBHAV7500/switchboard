@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SpoolRecord } from "../../src/core/types";
 import { createStore, migrate, openDb, type Store } from "../../src/server/db";
 import { createServer, type AppServer } from "../../src/server/http";
-import { ingestOnce } from "../../src/server/ingest";
+import { ingestOnce, settleBackground } from "../../src/server/ingest";
 import { pruneCounters } from "../../src/server/liveness";
 import { applyStatusRecord, usageSummary } from "../../src/server/usage";
 import { fixture, rec, session, tmp } from "../helpers";
@@ -23,6 +23,35 @@ function sample(sessionId: string, cost: number | undefined, at: string, pid = 1
 }
 
 describe("applyStatusRecord: spend per process, attributed to session and day", () => {
+  test("costless samples need no pid and keep Codex quota separate from Claude", () => {
+    const store = freshStore();
+    store.putSession(session({ sessionId: "C", harness: "codex" }));
+    applyStatusRecord(store, sample("A", 0, ts(9), 100, { rate_limits: { five_hour: { used_percentage: 20 } } }), UTC);
+    const record: SpoolRecord = { v: 1, ts: ts(10), harness: "codex", kind: "status", payload: { session_id: "C", cost: { total_cost_usd: 42 }, context_window: { total_input_tokens: 123 }, rate_limits: { five_hour: { used_percentage: 70 } } } };
+    expect(applyStatusRecord(store, record, UTC)).toEqual({ sessionId: "C" });
+    expect(store.getUsage("C")).toEqual({ sampleTs: ts(10), inputTokens: 123 });
+    expect(store.getSession("C")?.usage).toEqual({ sampleTs: ts(10), inputTokens: 123 });
+    expect(store.dailyTotals("2026-11-28")).toEqual([]);
+    expect(store.rateLimits()).toEqual(expect.arrayContaining([
+      { window: "five_hour", usedPct: 20, sampleTs: ts(9) },
+      { harness: "codex", window: "five_hour", usedPct: 70, sampleTs: ts(10) },
+    ]));
+    store.putRateLimit({ harness: "opencode", window: "five_hour", usedPct: 40, sampleTs: ts(10) });
+    expect(store.rateLimits()).toContainEqual({ harness: "opencode", window: "five_hour", usedPct: 40, sampleTs: ts(10) });
+  });
+  test("cost-capable harness samples book cumulative session deltas without a pid", () => {
+    const store = freshStore();
+    const record = (cost: number, at: string): SpoolRecord => ({ v: 1, ts: at, harness: "opencode", kind: "status", payload: { session_id: "S", cost: { total_cost_usd: cost } } });
+    applyStatusRecord(store, record(1, ts(9)), UTC);
+    applyStatusRecord(store, record(1.5, ts(10)), UTC);
+    expect(store.dailyTotals("2026-11-28")[0]?.costUsd).toBe(1.5);
+    applyStatusRecord(store, record(0.2, ts(11)), UTC);
+    expect(store.dailyTotals("2026-11-28")[0]?.costUsd).toBe(1.5);
+    applyStatusRecord(store, record(0.7, ts(12)), UTC);
+    expect(store.getUsage("S")?.costUsd).toBe(0.7);
+    expect(store.dailyTotals("2026-11-28")[0]?.costUsd).toBeCloseTo(2);
+    expect(applyStatusRecord(store, record(99, ts(8)), UTC)).toBeUndefined();
+  });
   test("a session switch on one process is a baseline; later steps and resets count per session", () => {
     const store = freshStore();
     applyStatusRecord(store, sample("A", 0, ts(9)), UTC); // process starts: baseline, books nothing
@@ -202,6 +231,45 @@ describe("store: usage merged on read, never stored in the state blob", () => {
 });
 
 describe("ingest routing", () => {
+  test("Codex quota uses rollout time across sessions", () => {
+    const store = freshStore();
+    const dir = tmp();
+    const line = (at: string, used: number) => JSON.stringify({ timestamp: at, type: "event_msg", payload: { type: "token_count", rate_limits: { primary: { window_minutes: 300, used_percent: used } } } }) + "\n";
+    const newest = join(dir, "new.jsonl"), oldest = join(dir, "old.jsonl");
+    writeFileSync(newest, line(ts(11), 70));
+    writeFileSync(oldest, line(ts(9), 20));
+    store.putSession(session({ sessionId: "new", harness: "codex", nativeTranscriptPath: newest }));
+    store.putSession(session({ sessionId: "old", harness: "codex", nativeTranscriptPath: oldest }));
+    settleBackground(store, ts(12));
+    expect(store.rateLimits()).toContainEqual({ harness: "codex", window: "five_hour", usedPct: 70, sampleTs: ts(11) });
+    appendFileSync(oldest, JSON.stringify({ timestamp: ts(12), type: "turn_context", payload: { model: "gpt-5.5" } }) + "\n");
+    settleBackground(store, ts(12));
+    expect(store.rateLimits()).toContainEqual({ harness: "codex", window: "five_hour", usedPct: 70, sampleTs: ts(11) });
+  });
+  test("a final SessionEnd hook refreshes usage for the ended session", () => {
+    const store = freshStore();
+    const path = join(tmp(), "rollout.jsonl");
+    writeFileSync(path, JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: { total_token_usage: { input_tokens: 321 } } } }) + "\n");
+    store.putSession(session({ sessionId: "C", harness: "codex", nativeTranscriptPath: path }));
+    const spool = tmp("sbspool-");
+    const record = { v: 1, ts: ts(10), harness: "codex", payload: { session_id: "C", hook_event_name: "SessionEnd", reason: "exit" } };
+    writeFileSync(join(spool, "2026-11-28.jsonl"), JSON.stringify(record) + "\n");
+    expect(ingestOnce(store, spool, { gitBranch: () => undefined }).usageChanged).toBe(true);
+    expect(store.getSession("C")).toMatchObject({ status: "ended", usage: { inputTokens: 321 } });
+  });
+  test("refreshes quiet live Codex sessions and only reports changed samples", () => {
+    const store = freshStore();
+    const path = join(tmp(), "rollout.jsonl");
+    const line = (input: number) => JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: { total_token_usage: { input_tokens: input } }, rate_limits: { primary: { window_minutes: 300, used_percent: 30 } } } }) + "\n";
+    writeFileSync(path, line(123));
+    store.putSession(session({ sessionId: "C", harness: "codex", nativeTranscriptPath: path }));
+    expect(settleBackground(store, ts(10))).toEqual(["C"]);
+    expect(store.getSession("C")?.usage).toEqual({ sampleTs: ts(10), inputTokens: 123 });
+    expect(settleBackground(store, ts(11))).toEqual([]);
+    appendFileSync(path, line(456));
+    expect(settleBackground(store, ts(12))).toEqual(["C"]);
+    expect(store.getSession("C")?.usage?.inputTokens).toBe(456);
+  });
   test("status samples feed usage only: no events rows, no state changes, usageChanged set", () => {
     const store = freshStore();
     const spool = tmp("sbspool-");

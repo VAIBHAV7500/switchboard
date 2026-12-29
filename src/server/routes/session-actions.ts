@@ -1,12 +1,15 @@
 import { isRecord } from "../../core/json";
-import { EFFORT_LEVELS, MODEL_ALIASES, modelAlias } from "../../core/model";
+import { modelAlias } from "../../core/model";
+import { descriptorFor } from "../../core/harnesses";
+import { adapterFor } from "../../harness/registry";
 import { SESSION_NAME_MAX, sessionName } from "../../core/story";
 import type { SessionState } from "../../core/types";
 import { attachmentName, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, saveAttachment, savedAttachment } from "../attachments";
 import type { Store } from "../db";
 import { resolveSessionTarget, typeMessage, typingProblem } from "../session-input";
+import { bindingProblem } from "../bindings";
 import { applyTranscript } from "../ingest";
-import { ended } from "../liveness";
+import { ended, realProbe } from "../liveness";
 import { captureCommand, captureStyledCommand, suggestionFromScreen, draftFromScreen, checkSocket, cleanInput, cycleModeCommand, enterCommand, isPaneId, killSessionCommand, MAX_INPUT_CHARS, modeFromScreen, ownedSessions, promptInputCommands, type InputAttachment } from "../tmux";
 import type { Ctx, TermTarget } from "../http";
 import { json, notFound, readCapped, readJson } from "./shared";
@@ -32,7 +35,9 @@ function killOwnedTmux(ctx: Ctx, s: SessionState): void {
   const t = ctx.deps.terminal;
   const { tmuxSocket: sock, tmuxPane: pane, pid } = s;
   if (!t || !sock || !isPaneId(pane) || pid === undefined || !checkSocket(sock, t.uid).ok) return;
-  for (const name of ownedSessions(t.run, sock, pane, pid)) {
+  if (bindingProblem(ctx.deps.store, s, { sock, pane }, ctx.deps.probe ?? realProbe)) return;
+  const parentPid = adapterFor(s).identity === "binding" ? t.parentPid : undefined;
+  for (const name of ownedSessions(t.run, sock, pane, pid, parentPid)) {
     const r = t.run(killSessionCommand(sock, name));
     ctx.launches.delete(name);
     ctx.deps.log?.(r.code === 0 ? `sb: killed tmux session ${name} (closed ${s.sessionId})` : `sb: could not kill tmux session ${name}: ${r.stderr.trim() || `tmux exit ${r.code}`}`);
@@ -67,7 +72,7 @@ export async function inputRoute(req: Request, ctx: Ctx, id: string): Promise<Re
   const text = cleaned.trim() ? cleaned : "";
   if (!text && !attachments.length) return json({ error: "text is empty" }, 400);
   if (text.length > MAX_INPUT_CHARS) return json({ error: `text is longer than ${MAX_INPUT_CHARS} characters` }, 413);
-  const result = await typeMessage({ store: ctx.deps.store, terminal: t }, id, text, attachments);
+  const result = await typeMessage({ store: ctx.deps.store, terminal: t, probe: ctx.deps.probe ?? realProbe }, id, text, attachments);
   if (!result.ok) return json({ error: result.error }, result.status);
   const extra = attachments.length ? ` with ${attachments.length} attachment(s)` : "";
   ctx.deps.log?.(`sb: sent a message to ${id} from the dashboard${extra}`);
@@ -115,13 +120,17 @@ export async function renameRoute(req: Request, ctx: Ctx, id: string): Promise<R
   const target = sessionTarget(ctx.deps.store, id);
   if (target instanceof Response) return target;
   const session = ctx.deps.store.getSession(id);
-  if (session?.customTitle === name) return json({ session });
+  if (!session) return notFound();
+  const rename = adapterFor(session).controls.rename;
+  const descriptor = descriptorFor(session);
+  if (!descriptor.caps.rename || !rename) return json({ error: `renaming isn't supported for ${descriptor.label} sessions` }, 409);
+  if (session.customTitle === name) return json({ session });
   if (!isPaneId(target.pane)) return json({ error: "invalid tmux pane" }, 400);
   const sock = checkSocket(target.sock, t.uid);
   if (!sock.ok) return json({ error: `tmux socket rejected (${sock.reason})` }, 409);
   const guard = typingGuard(ctx, id, target) ?? draftGuard(ctx, target);
   if (guard) return guard;
-  for (const command of promptInputCommands(target.sock, target.pane, `/rename ${name}`, [])) {
+  for (const command of promptInputCommands(target.sock, target.pane, rename(name), [])) {
     const r = t.run(command.args, command.input);
     if (r.code !== 0) return json({ error: `could not type into the session (${r.stderr.trim() || `tmux exit ${r.code}`})` }, 502);
   }
@@ -159,11 +168,14 @@ export async function setSettingRoute(req: Request, ctx: Ctx, id: string, settin
   const body = await readJson(req);
   if (body instanceof Response) return body;
   const want = isRecord(body) ? body[setting] : undefined;
-  const options: readonly string[] = setting === "model" ? MODEL_ALIASES : EFFORT_LEVELS;
+  const session = ctx.deps.store.getSession(id);
+  const descriptor = descriptorFor(session);
+  const options = setting === "model" ? descriptor.models : descriptor.efforts;
   if (typeof want !== "string" || !options.includes(want)) return json({ error: `${setting} must be one of ${options.join(", ")}` }, 400);
   const target = sessionTarget(ctx.deps.store, id);
   if (target instanceof Response) return target;
-  const session = ctx.deps.store.getSession(id);
+  const settingCommand = adapterFor(session).controls.setting;
+  if (!(setting === "model" ? descriptor.caps.liveModel : descriptor.caps.liveEffort) || !settingCommand) return json({ error: `changing ${setting} isn't supported for ${descriptor.label} sessions` }, 409);
   if (session && currentSetting(session, setting) === want) return json({ session });
   if (!isPaneId(target.pane)) return json({ error: "invalid tmux pane" }, 400);
   const sock = checkSocket(target.sock, t.uid);
@@ -173,7 +185,7 @@ export async function setSettingRoute(req: Request, ctx: Ctx, id: string, settin
   try {
     const guard = typingGuard(ctx, id, target) ?? draftGuard(ctx, target);
     if (guard) return guard;
-    for (const command of promptInputCommands(target.sock, target.pane, `/${setting} ${want}`, [])) {
+    for (const command of promptInputCommands(target.sock, target.pane, settingCommand(setting, want, session?.usage?.model ?? session?.model), [])) {
       const result = t.run(command.args, command.input);
       if (result.code !== 0) return json({ error: `could not type into the session (${result.stderr.trim() || `tmux exit ${result.code}`})` }, 502);
     }
@@ -223,6 +235,8 @@ export async function setModeRoute(req: Request, ctx: Ctx, id: string): Promise<
   if (!PERMISSION_MODES.includes(want as never)) return json({ error: `mode must be one of ${PERMISSION_MODES.join(", ")}` }, 400);
   const target = sessionTarget(ctx.deps.store, id);
   if (target instanceof Response) return target;
+  const descriptor = descriptorFor(ctx.deps.store.getSession(id));
+  if (!descriptor.caps.mode) return json({ error: `changing mode isn't supported for ${descriptor.label} sessions` }, 409);
   if (!isPaneId(target.pane)) return json({ error: "invalid tmux pane" }, 400);
   const sock = checkSocket(target.sock, t.uid);
   if (!sock.ok) return json({ error: `tmux socket rejected (${sock.reason})` }, 409);
@@ -262,7 +276,7 @@ export async function setModeRoute(req: Request, ctx: Ctx, id: string): Promise<
 }
 
 function typingGuard(ctx: Ctx, id: string, target: TermTarget): Response | undefined {
-  const problem = typingProblem({ store: ctx.deps.store, terminal: ctx.deps.terminal! }, id, target);
+  const problem = typingProblem({ store: ctx.deps.store, terminal: ctx.deps.terminal!, probe: ctx.deps.probe ?? realProbe }, id, target);
   return problem ? json({ error: problem.error }, problem.status) : undefined;
 }
 

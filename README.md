@@ -1,6 +1,6 @@
 # <img src="web/favicon.svg" alt="" width="32" height="32" align="absmiddle"> Switchboard (`sb`)
 
-One place to see every coding-agent session on this machine (Claude Code today): what each is doing, which one needs you, and when one has ended. You can answer its permission prompts, open its terminal in the browser, and see what it costs. It works for sessions in tmux and in plain terminals. It is local-only, and it does nothing to your sessions when it isn't running.
+One place to see every coding-agent session on this machine (Claude Code, Codex and OpenCode): what each is doing, which one needs you, and when one has ended. You can answer its permission prompts, open its terminal in the browser, and see what it costs. It works for sessions in tmux and in plain terminals. It is local-only, and it does nothing to your sessions when it isn't running.
 
 ![The Switchboard Kanban board in dark mode: five columns (Working, Needs approval, Your turn, Idle, Done) and one swimlane per repository. Each session card shows its status and wait time, task, branch, subagents, cost and context ring; cards that need you have an amber border.](docs/images/kanban-board.png)
 
@@ -12,17 +12,27 @@ One place to see every coding-agent session on this machine (Claude Code today):
 ## Requirements
 - macOS (built and tested on macOS only; off macOS, `sb open --print` prints the sign-in URL)
 - [Bun](https://bun.sh) ≥ 1.4
-- Claude Code ≥ 2.1.326 (the version the hook contract was verified against)
 - tmux ≥ 3.3 (for the browser terminal, `sb new`; `sb install` offers to install it with Homebrew)
+- One or more supported agents; Claude is the default.
+
+| Agent | Verified version | Integration |
+|---|---|---|
+| Claude Code | ≥ 2.1.326 (verified 2.1.326) | Plugin and statusline |
+| Codex CLI | 0.180.x | Config hooks; trust them with `/hooks` |
+| OpenCode | 2.5–2.6 | Server and TUI plugins |
 
 ## Install
 ```bash
 bun install
 bun link        # links `sb` into Bun's bin folder (~/.bun/bin)
-sb install      # installs the Switchboard plugin and statusline, snapshots ~/.claude/settings.json, and checks tmux (offers to install it with Homebrew)
+sb install      # installs integrations for detected agents and checks tmux
 sb start        # starts the local server in the background (http://127.0.0.1:7430)
 sb open         # opens the dashboard in your browser, signed in
 ```
+By default, install always attempts Claude and also installs integrations for detected Codex and OpenCode binaries. Claude installs its plugin and statusline and snapshots `~/.claude/settings.json`; Codex adds hooks to `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`) and saves a snapshot under `~/.switchboard/backups`; OpenCode installs server and TUI loaders under its config directory’s `plugins/switchboard`, which re-export `harness-plugins/opencode/`. Restart an existing OpenCode service and TUI after installation or update so they load the plugin.
+
+Install a single integration with `sb install --harness claude`, `--harness codex`, or `--harness opencode`. After installing Codex hooks, open Codex and run `/hooks` to trust the Switchboard hooks. Switchboard never writes Codex trust state. Run `sb doctor` to inspect each integration.
+
 If your shell then says `sb: command not found`, Bun's bin folder isn't on your PATH (Homebrew's Bun doesn't add it; the bun.sh installer does). `bun install` prints the fix for your shell when it's missing. For zsh:
 ```bash
 echo 'export PATH="$HOME/.bun/bin:$PATH"' >> ~/.zshrc
@@ -39,7 +49,7 @@ Automatic checks are on by default: the server sends one git fetch to your clone
 | Command | What it does |
 |---|---|
 | `sb open` | Opens the dashboard, signed in |
-| `sb new [name] [dir] [-- claude args]` | Starts Claude in tmux (session `sb-<name>`, a random name if omitted) and attaches; the dashboard can open it too |
+| `sb new [name] [dir] [--detach] [--harness <id>] [-- agent args]` | Starts the default coding agent in tmux (session `sb-<name>`, a random name if omitted) and attaches; `--harness` overrides the default, and arguments after `--` go to the selected agent |
 | `sb status [--all]` | The same sessions in the terminal, most urgent first |
 | `sb approvals on\|off\|status` | Lets the dashboard answer permission prompts too (off by default) |
 | `sb afk on [slack\|telegram]\|off\|status` | AFK mode: permission prompts and Claude's questions also go to Slack or Telegram, answerable there (connect one in Settings → Integrations first) |
@@ -51,6 +61,32 @@ Automatic checks are on by default: the server sends one git fetch to your clone
 | `sb stop`, `sb uninstall` | Stops the server; removes Switchboard |
 
 Commands write errors to stderr and exit non-zero.
+
+## Supported coding agents
+
+Sessions share the board and activity. Select an agent when creating a session in the dashboard; existing sessions carry their agent identity. Availability depends on a live terminal binding and the request type.
+
+| Capability | Claude Code | Codex | OpenCode |
+|---|---|---|---|
+| Status and activity | Yes | Hooks | Plugin events |
+| Launch and resume | Yes | Yes | Yes |
+| Browser terminal | tmux | tmux; shared-daemon sessions have no terminal | tmux with current TUI binding |
+| Dashboard approvals | Supported requests | Supported requests, AFK mode required | Supported requests |
+| Rename | Yes | No | No |
+| Live model | Yes | Yes | No |
+| Live effort | Yes | Yes | No |
+| Permission mode | Yes | No | No |
+| Dollar cost | Yes | No | When reported |
+| Tokens and context | Yes | Yes | When reported |
+| Quota windows | Yes | 5 h and weekly | No |
+| Transcript artifacts and replies | Yes | No | No |
+| Slash-command menu | Yes | No | No |
+
+- Claude Code uses its plugin hooks and statusline.
+- Codex uses hooks; the approval hook runs before its terminal prompt, so web approvals require AFK mode.
+- OpenCode uses a server plugin for events and a TUI plugin for terminal bindings.
+- The board shows a badge for non-Claude sessions; use the agent filter to narrow the board.
+- Daily dollar totals cover only agents that report cost.
 
 ## Features
 
@@ -137,7 +173,7 @@ Any session running in tmux can be opened as a live terminal in its Terminal sec
   - Each browser tab gets its own grouped tmux session (`sbweb-…`), so your own terminal's active pane doesn't change. The window takes the size of whichever terminal you used last (tmux's `window-size latest`), so the browser fills its area while you use it and your own terminal snaps back when you type there.
   - Closing the panel or the tab removes it.
 - **Keys:** while the terminal has focus, every key goes to Claude, including Esc (interrupt) and Tab. **Ctrl+]** moves focus out of the terminal; Esc then closes the panel.
-- **New session** (header) or `sb new` starts `claude` in tmux on your default tmux server, so `tmux ls` and `tmux attach -t '=sb-<name>'` work as usual.
+- **New session** (header) or `sb new` starts an agent in tmux on your default tmux server, so `tmux ls` and `tmux attach -t '=sb-<name>'` work as usual. Choose the default coding agent in Settings; Claude is the default until changed. The dialog can override it, as can `sb new --harness claude`, `--harness codex`, or `--harness opencode`. The selected agent must be installed and available on `PATH`.
   - In the dashboard, search recent folders from Switchboard sessions and Claude Code transcripts, or type a path.
   - In the dashboard the name is optional: leave it empty and the session gets a random one, like `sb-3f2a1c9e`.
   - **Browse…** beside the folder opens the macOS folder dialog (starting at the folder you typed, if it exists) and fills in your choice, as `~/…` when it's under your home folder. Only one dialog opens at a time; it shows above the browser and takes keyboard focus once you click it.
@@ -218,7 +254,7 @@ Everything stays on this machine; Switchboard makes no network requests (except 
 | Server log | `server.log` (rotated to `server.log.1` at 5 MB) | One rotation |
 
 ## Uninstall
-`sb stop && sb uninstall`. Uninstall removes the plugin and restores your original `settings.json` bytes when Switchboard's entries are the only difference; if you changed anything else, it leaves the file untouched and tells you. Then delete `~/.switchboard` if you want the data gone too.
+`sb stop && sb uninstall` removes the installed integrations. Use `sb uninstall --harness <claude|codex|opencode>` to remove one. Claude settings and Codex hooks are restored from snapshots when safe; OpenCode restores its previous plugin directory. If an integration has changed in a way that prevents safe removal, uninstall reports it and retains the snapshot for manual recovery. Delete `~/.switchboard` if you want the data gone too.
 
 ## Troubleshooting
 | Symptom | Fix |
@@ -237,7 +273,8 @@ Everything stays on this machine; Switchboard makes no network requests (except 
 
 ## How it works
 ![Claude Code session to hooks (async, silent; statusline and approvals) to an append-only JSONL spool, tailed exactly once by the Switchboard server (Bun, 127.0.0.1 only; SQLite, state machine, liveness and reconcile), which serves the React dashboard over JSON and WebSocket, types into the session's tmux pane (browser terminal, send keys) and, in optional AFK mode, relays to Slack or Telegram.](docs/images/how-it-works.png)
-- **Hooks** (`plugin-marketplace/sb/`):
+- **Agent integrations** write native events to the spool. The server normalizes them through the registered adapter before applying session state. Claude uses `plugin-marketplace/sb/scripts/sb-hook.ts` and `sb-approve.ts`; Codex installs commands to those same scripts with `--harness codex`. OpenCode uses `harness-plugins/opencode/switchboard.ts` and `switchboard-tui.ts` for server events and TUI bindings. Missing harness identifiers on older records mean Claude.
+- **Claude hooks** (`plugin-marketplace/sb/`):
   - `sb-hook.ts` appends one line per event and records the tmux pane and the claude PID;
   - `sb-approve.ts` waits for dashboard decisions when approvals are on (AFK mode answers through the same decisions);
   - `sb-statusline.ts` records cost and context.
@@ -264,12 +301,21 @@ Everything stays on this machine; Switchboard makes no network requests (except 
 | `GET /api/sessions/:id/artifacts` | links and documents detected in the session's transcript `{artifacts: [{value, kind, label, origin, count, firstSeen?, lastSeen?}]}` |
 | `GET /api/sessions/:id/document?path=<abs>` | the text of a plan or document the session wrote `{path, name, format, text, size, mtime, truncated}`; only paths in its artifacts, no symlinks, first 1 MB |
 | `GET /api/approvals` · `POST /api/approvals/:id` `{decision}` | waiting permission requests · answer one (`allow`/`deny`; 409 if already answered) |
-| `POST /api/sessions` `{name, dir}` · `/:id/resume` | start `claude` in tmux · resume an ended session in tmux |
+| `GET /api/harnesses` | `{harnesses: [{id, installed}]}` for each registered agent |
+| `POST /api/sessions` `{name, dir, harness?, model?, effort?}` · `/:id/resume` | start the selected agent in tmux (defaults to Claude) · resume an ended session with its agent |
 | `GET /api/integrations` · `POST /api/integrations/:kind` `{…credentials}` · `/:kind/check` `{…credentials}` · `/:kind/disconnect` · `/:kind/test` | Slack and Telegram for AFK mode: each one's state (never its tokens) · connect (Telegram then waits for its pairing link) · test credentials without saving them → `{detail}` · forget · send a test message. The others answer the new states |
 | `POST /api/pick-folder` `{start?}` | opens the macOS folder dialog; once it closes → `{dir}` or `{cancelled: true}` (409 if one is already open, 501 off macOS) |
 | `WS /api/sessions/:id/terminal` · `/api/launches/:name/terminal` | the browser terminal (sign-in + same Origin, ≤8 open) |
 
 ## Known limitations
+- **Codex cost** is not reported in dollars; tokens, context and quota windows are shown instead.
+- **OpenCode tools** that are allowed and run for a long time stay in Needs approval until they finish.
+- **Codex approvals** require AFK mode as well as web approvals; questions and plan reviews remain terminal-only.
+- **OpenCode bindings** refresh about every 30 seconds; terminal access may disappear after a stale or ambiguous binding until a fresh one arrives. Restart its service and TUI after changing the plugin.
+- **OpenCode resume** restores a closed or stale session when its TUI starts or navigates to it; periodic binding refreshes alone do not reopen closed sessions.
+- **Codex hook trust:** run `/hooks` in Codex after installation. Codex runs a shared daemon by default. Sessions started outside Switchboard show status but have no terminal or PID liveness; start them from the dashboard or `sb new`, or run `codex --no-daemon`. `sb doctor` warns about the daemon and migrated duplicate hooks.
+- **OpenCode terminal access** requires a current, unambiguous TUI binding; losing it does not end the session.
+- **Downgrading to a server without harness support** can interpret newer agent records as Claude. Unknown harness records on a newer server are skipped and counted, not replayed.
 - **Shared Slack app detection** runs at connect or reconnect. Another program joining later is detected at the next reconnect.
 - **Telegram message age checks** need a roughly correct clock on this computer; mutating messages over two minutes old are refused.
 - **Chat session numbers** refer to your latest list for that app, for 15 minutes.

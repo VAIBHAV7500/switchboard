@@ -9,6 +9,7 @@ import { CHANNEL_LABELS, type ChannelKind, type SessionState, type SessionStatus
 import { endedText, NOTIFY_FRESH_MS, readableText, revealInvisible } from "../../core/presentation";
 import { oneLine } from "../../core/text";
 import { STATUS_DATA } from "../../core/status";
+import { descriptorFor } from "../../core/harnesses";
 import { formatCost } from "../../core/usage";
 import { buildMessage, clampMarks, errorText, type Channel, type MessageRef, type OutMessage } from "./channel";
 import { clip, TEXT_MAX } from "./message";
@@ -47,7 +48,7 @@ function footer(s: SessionState): string {
   const parts: string[] = [];
   if (s.tasks.length) parts.push(`Tasks ${s.tasks.filter((task) => task.done).length}/${s.tasks.length}`);
   if (s.usage) {
-    parts.push(formatCost(s.usage.costUsd));
+    if (s.usage.costUsd !== undefined) parts.push(formatCost(s.usage.costUsd));
     if (s.usage.contextPct !== undefined) parts.push(`context ${Math.round(s.usage.contextPct)}%`);
   }
   return parts.join(" · ");
@@ -61,7 +62,7 @@ function statusBody(s: SessionState, canReply: boolean): string[] {
       // Without a title of its own, the session is already named by its prompt in the heading.
       const asked = s.currentPrompt && (s.customTitle || s.aiTitle || s.title);
       return [
-        s.lastMessage && result ? shown(result, LAST_MESSAGE_MAX) : "Claude finished its turn.",
+        s.lastMessage && result ? shown(result, LAST_MESSAGE_MAX) : `${descriptorFor(s).shortLabel} finished its turn.`,
         "",
         ...(asked ? [`You asked: ${oneLine(s.currentPrompt, PROMPT_MAX)}`] : []),
         ...(details ? [details] : []),
@@ -83,7 +84,7 @@ function statusBody(s: SessionState, canReply: boolean): string[] {
     case "idle":
       return ["It started and is waiting for its first prompt."];
     case "needs_approval":
-      return [s.pendingPermission?.toolName === "ExitPlanMode" ? "Claude has a plan for you to review." : (s.pendingPermission?.summary ?? "A permission request."), "", "This one can only be answered in the terminal."];
+      return [s.pendingPermission?.toolName === "ExitPlanMode" ? `${descriptorFor(s).shortLabel} has a plan for you to review.` : (s.pendingPermission?.summary ?? "A permission request."), "", "This one can only be answered in the terminal."];
     default:
       return [STATUS_DATA[s.status].label];
   }

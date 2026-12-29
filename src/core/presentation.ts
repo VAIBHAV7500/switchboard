@@ -1,6 +1,7 @@
 import type { SessionState, SessionStatus } from "./types";
 import { oneLine } from "./text";
 import { STATUS_DATA } from "./status";
+import { descriptorFor } from "./harnesses";
 
 export const LINE_MAX = 160;
 /** Maximum readable plan length that may be approved from chat. */
@@ -128,7 +129,7 @@ export function cardLine(s: SessionState): string {
       return said ? `Done: ${oneLine(said, LINE_MAX - 6)}` : "Waiting for your next message";
     }
     case "background":
-      return oneLine(plainText(s.lastMessage) || "Claude continues when its background work finishes");
+      return oneLine(plainText(s.lastMessage) || `${descriptorFor(s).shortLabel} continues when its background work finishes`);
     case "working":
       return oneLine(s.narration ?? s.currentActivity ?? s.currentPrompt ?? "Working");
     case "compacting":
@@ -147,7 +148,7 @@ export function isFreshTransition(prev: SessionStatus | undefined, next: Session
 }
 
 export function notificationText(s: SessionState): { title: string; body: string } {
-  return { title: `${s.project || "Claude session"} · ${STATUS_DATA[s.status].label}`, body: oneLine(cardLine(s), 200) };
+  return { title: `${s.project || `${descriptorFor(s).shortLabel} session`} · ${STATUS_DATA[s.status].label}`, body: oneLine(cardLine(s), 200) };
 }
 
 /** A tool's input as readable text: strings as they are, anything else as indented JSON. */

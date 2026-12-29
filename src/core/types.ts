@@ -1,4 +1,5 @@
 import type { DocumentFormat } from "./documents";
+import type { HarnessId } from "./harnesses";
 
 export const SESSION_STATUSES = ["idle", "working", "background", "needs_approval", "waiting_for_input", "compacting", "error", "ended"] as const;
 export type SessionStatus = (typeof SESSION_STATUSES)[number];
@@ -11,13 +12,17 @@ export interface TmuxRef {
 /** One line of the spool, as written by plugin-marketplace/sb/scripts/sb-hook.ts (v1). */
 export interface SpoolRecord {
   v: 1;
+  /** Absent means Claude; set by the hook shim writer. */
+  harness?: HarnessId;
   ts: string;
   pid?: number;
+  /** Adapter could not safely attribute this event to a process. */
+  identityUnavailable?: boolean;
   tmux?: TmuxRef;
   /**
    * Not hook events: "status" is a statusline sample (cost/context/quota), "approval" a permission request waiting for (or released from) a dashboard decision.
    */
-  kind?: "status" | "approval";
+  kind?: "status" | "approval" | "binding";
   payload: unknown;
   parseError?: string;
 }
@@ -26,6 +31,7 @@ export interface PendingPermission {
   toolName: string;
   summary: string;
   since: string;
+  requestId?: string;
   toolUseId?: string;
   agentId?: string;
 }
@@ -95,6 +101,8 @@ export interface TurnDetails {
 
 /** Derived, per-session state. This shape is the session API contract. */
 export interface SessionState {
+  /** Unset means Claude. */
+  harness?: HarnessId;
   sessionId: string;
   status: SessionStatus;
   statusTs: string;
@@ -118,9 +126,13 @@ export interface SessionState {
   permissionMode?: string;
   pid?: number;
   pidStartedAt?: string;
+  /** Current OpenCode TUI binding, when exactly one TUI shows this session. */
+  binding?: { tuiId: string; generation: number };
   tmuxSocket?: string;
   tmuxPane?: string;
   transcriptPath?: string;
+  /** Private path to the harness native session log. */
+  nativeTranscriptPath?: string;
   currentPrompt?: string;
   currentActivity?: string;
   lastMessage?: string;
@@ -159,7 +171,7 @@ export interface Group {
 
 /** Latest statusline figures for a session; `costUsd` is the sum of this session's spend steps. */
 export interface SessionUsage {
-  costUsd: number;
+  costUsd?: number;
   contextPct?: number;
   inputTokens?: number;
   outputTokens?: number;
@@ -173,6 +185,8 @@ export type RateLimitName = "five_hour" | "seven_day" | "spend_limit";
 
 /** Account-level quota window from the statusline (subscribers or gateway spend limits only). */
 export interface RateLimitWindow {
+  /** Unset means Claude. */
+  harness?: HarnessId;
   window: RateLimitName;
   usedPct: number;
   /** Unix epoch seconds. */
@@ -195,6 +209,10 @@ export interface UsageSummary {
 /** The compact statusline payload the Switchboard statusline writes (see plugin-marketplace/sb/scripts/sb-statusline.ts). */
 export interface StatusSample {
   session_id?: string;
+  /** Source timestamp for adapter samples, when available. */
+  timestamp?: string;
+  /** Source timestamp of the retained rate-limit values, if different from the sample. */
+  rate_limits_timestamp?: string;
   cwd?: string;
   version?: string;
   model?: { id?: string; display_name?: string };

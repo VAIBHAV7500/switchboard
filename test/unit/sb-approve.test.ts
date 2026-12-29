@@ -34,14 +34,14 @@ function records(h: string): Array<Record<string, unknown>> {
 }
 const payloads = (h: string) => records(h).map((r) => r.payload as Record<string, unknown>);
 
-function runSync(h: string, input: unknown = REQUEST) {
-  const r = Bun.spawnSync(["bun", SCRIPT], { stdin: new TextEncoder().encode(JSON.stringify(input)), stdout: "pipe", stderr: "pipe", env: { ...process.env, SWITCHBOARD_HOME: h } as Record<string, string> });
+function runSync(h: string, input: unknown = REQUEST, args: string[] = []) {
+  const r = Bun.spawnSync(["bun", SCRIPT, ...args], { stdin: new TextEncoder().encode(JSON.stringify(input)), stdout: "pipe", stderr: "pipe", env: { ...process.env, SWITCHBOARD_HOME: h } as Record<string, string> });
   return { stdout: r.stdout.toString(), code: r.exitCode };
 }
 
 /** Starts the hook and resolves once it has recorded its request. */
-async function start(h: string, input: unknown = REQUEST) {
-  const proc = Bun.spawn(["bun", SCRIPT], { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: { ...process.env, SWITCHBOARD_HOME: h } as Record<string, string> });
+async function start(h: string, input: unknown = REQUEST, args: string[] = []) {
+  const proc = Bun.spawn(["bun", SCRIPT, ...args], { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: { ...process.env, SWITCHBOARD_HOME: h } as Record<string, string> });
   proc.stdin.write(JSON.stringify(input));
   proc.stdin.end();
   for (let i = 0; i < 100; i++) {
@@ -73,6 +73,14 @@ describe("off unless switched on, and never waiting for nobody", () => {
     }
   });
 
+  test("unknown harnesses fail open even when approvals and AFK are enabled", () => {
+    const h = home({ config: { webApprovals: true, afk: true } });
+    for (const harness of ["unknown", "__proto__", "constructor"]) {
+      expect(runSync(h, REQUEST, ["--harness", harness])).toEqual({ stdout: "", code: 0 });
+    }
+    expect(records(h)).toEqual([]);
+  });
+
   test("on, but no server heartbeat (missing or stale): exit 0 at once, nothing recorded", () => {
     const missing = home({ config: { webApprovals: true }, alive: false });
     const stale = enabled();
@@ -94,6 +102,22 @@ describe("off unless switched on, and never waiting for nobody", () => {
 });
 
 describe("waiting for the dashboard", () => {
+  test("Codex requires AFK, leaves questions and plans to the terminal, and emits only supported decisions", async () => {
+    const args = ["--harness", "codex"];
+    const off = enabled();
+    expect(runSync(off, REQUEST, args)).toEqual({ code: 0, stdout: "" });
+    expect(records(off)).toEqual([]);
+    const h = home({ config: { webApprovals: true, afk: true } });
+    writeFileSync(join(h, "approvals", ".alive"), JSON.stringify({ v: 2, caps: ["plan"] }));
+    for (const tool_name of ["AskUserQuestion", "ExitPlanMode"]) expect(runSync(h, { ...REQUEST, tool_name }, args)).toEqual({ code: 0, stdout: "" });
+    expect(records(h)).toEqual([]);
+    const { proc, id, waiting } = await start(h, { ...REQUEST, session_id: "ses_123", permission_suggestions: [{ type: "addRules" }] }, args);
+    expect(waiting.hook_caps).toEqual(["deny_message"]);
+    expect(waiting.permission_suggestions).toBeUndefined();
+    decide(h, id, { behavior: "allow", answers: ["ignored"] });
+    expect(JSON.parse((await finish(proc)).stdout).hookSpecificOutput.decision).toEqual({ behavior: "allow" });
+    expect(records(h).map((r) => r.harness)).toEqual(["codex", "codex"]);
+  });
   test("records the request, prints exactly the allow decision, records the outcome and consumes the file", async () => {
     const h = enabled();
     const { proc, id, waiting } = await start(h);
@@ -147,6 +171,19 @@ describe("waiting for the dashboard", () => {
 });
 
 describe("pure parts", () => {
+  test("Codex approval records omit tmux for app-server or unreadable parents", () => {
+    const env = { TMUX: "/s,1,0", TMUX_PANE: "%1" };
+    const w = { id: "0000000000000003", sessionId: SID, toolName: "Bash", toolInput: {}, cwd: "/", waitUntil: "later" };
+    for (const read of [() => "/path/codex app-server --listen unix://", () => undefined]) {
+      expect(JSON.parse(waitingLine(w, "now", env, "codex", read)).tmux).toBeUndefined();
+      expect(JSON.parse(endedLine(w.id, SID, "timeout", "now", env, "codex", read)).tmux).toBeUndefined();
+    }
+    expect(JSON.parse(waitingLine(w, "now", env, "codex", () => "codex --no-daemon")).tmux).toEqual({ socket: "/s", pane: "%1" });
+    expect(JSON.parse(waitingLine(w, "now", env, "claude", () => undefined)).tmux).toEqual({ socket: "/s", pane: "%1" });
+    let reads = 0;
+    waitingLine({ ...w, toolInput: Array.from({ length: 100 }, () => "x".repeat(2000)) }, "now", env, "codex", () => { reads++; return "codex"; });
+    expect(reads).toBe(1);
+  });
   test("the hook's terminal-only tools match the server's and dashboard's", () => {
     expect([...TERMINAL_ONLY_TOOLS].sort()).toEqual([...CORE_TERMINAL_ONLY].sort());
     expect(ANSWER_MAX).toBe(CORE_ANSWER_MAX);

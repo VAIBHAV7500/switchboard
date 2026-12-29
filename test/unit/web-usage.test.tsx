@@ -71,7 +71,7 @@ describe("cards and panel", () => {
     test("is decorative: screen readers get the % in the card's name instead", () => {
       const html = card(37.4);
       expect(html).toMatch(/<span aria-hidden="true" class="[^"]*" data-context-ring="37">/);
-      expect(html).toMatch(/aria-label="[^"]*context 37% full"/);
+      expect(html).toMatch(/aria-label="[^"]*context 37% full, Claude Code"/);
     });
 
     test("boundaries: empty at 0%, full at 100%, clamped outside 0–100, and no ring without a reading", () => {
@@ -138,6 +138,28 @@ describe("cards and panel", () => {
 });
 
 describe("header", () => {
+  test("identifies cost-reporting harnesses and labels non-Claude quota windows", () => {
+    const sessions = [session(), session({ harness: "codex" }), session({ harness: "opencode" })];
+    const html = renderToStaticMarkup(<UsageHeader sessions={sessions} now={NOW} usage={summary({ rateLimits: [
+      { harness: "codex", window: "five_hour", usedPct: 20, sampleTs: at(1) },
+      { window: "five_hour", usedPct: 10, sampleTs: at(1) },
+    ] })} />);
+    expect(html).toContain("Claude Code + OpenCode");
+    expect(html).toContain('aria-label="Codex 5-hour quota"');
+    expect(html).toContain('aria-label="5-hour quota"');
+  });
+
+  test("costless sessions retain context without inventing a dollar amount", () => {
+    const codex = session({ harness: "codex", usage: { contextPct: 37, sampleTs: at(10) } });
+    const card = renderToStaticMarkup(<SessionCard session={codex} now={NOW} onOpen={noop} />);
+    const panel = renderToStaticMarkup(<SessionModal session={codex} events={[]} now={NOW} tab="usage" resume={{ busy: false }} onClose={noop} onTab={noop} onResume={noop} />);
+    expect(card).not.toContain("$");
+    expect(panel).not.toContain("$");
+    expect(card).toContain('data-context-ring="37"');
+    const openCode = renderToStaticMarkup(<SessionCard session={session({ harness: "opencode", usage })} now={NOW} onOpen={noop} />);
+    expect(openCode).toContain("$0.42");
+  });
+
   test("today's spend; no quota meters when Claude provides none (API billing)", () => {
     const html = renderToStaticMarkup(<UsageHeader usage={summary()} now={NOW} />);
     expect(html).toContain("$12.31");

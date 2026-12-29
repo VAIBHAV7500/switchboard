@@ -9,6 +9,7 @@ import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { isRecord } from "../core/json";
 import type { SessionState } from "../core/types";
 import type { Store } from "./db";
+import { adapterFor } from "../harness/registry";
 
 export const REJECTION_MARKERS = ["[Request interrupted by user for tool use]", "The user doesn't want to proceed with this tool use"];
 export const TAIL_BYTES = 64 * 1024;
@@ -101,6 +102,7 @@ export function reconcileSession(s: SessionState, reader: TranscriptReader): Ses
 export function reconcile(store: Store, reader: TranscriptReader = fsReader): string[] {
   const changed: string[] = [];
   for (const session of store.liveSessions()) {
+    if (!adapterFor(session).transcript?.reconcile) continue;
     const next = reconcileSession(session, reader);
     if (!next) continue;
     store.putSession(next);

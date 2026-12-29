@@ -3,6 +3,7 @@
  * button presses into the same decisions the dashboard makes (src/server/approvals.ts decideApproval, so the
  * hook needs nothing new), and edits each message once its request is settled, wherever that happened.
  */
+import { descriptorFor } from "../../core/harnesses";
 import { DENY_NOTE_MAX, noteProblem, type DecideOptions } from "../../core/approval";
 import { DEADLINE_MARGIN_MS, decideApproval } from "../approvals";
 import type { Store } from "../db";
@@ -217,7 +218,7 @@ export function createAfkRelay(deps: AfkDeps): AfkRelay {
     if (problem) return press.done(problem);
     const purpose = action.kind === "text" ? "other" : approval.toolName === "ExitPlanMode" ? "plan_note" : "deny_note";
     const target: ApprovalReplyTarget = { type: "approval", approvalId: approval.id, purpose, ...(q !== undefined ? { q } : {}) };
-    const prompt = purpose === "other" ? `Your answer to: ${questions![q!]!.question}` : purpose === "plan_note" ? "What should change in the plan?" : "Why deny? (Claude reads this)";
+    const prompt = purpose === "other" ? `Your answer to: ${questions![q!]!.question}` : purpose === "plan_note" ? "What should change in the plan?" : `Why deny? (${descriptorFor(sessionOf(approval)).shortLabel} reads this)`;
     const title = purpose === "other" ? "Your answer" : purpose === "plan_note" ? "Keep planning" : "Deny with a note";
     const channel = deps.channel(kind);
     if (!channel?.ask) return press.done("Text replies are unavailable here.");

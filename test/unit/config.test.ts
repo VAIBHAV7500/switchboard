@@ -1,8 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DEFAULT_PORT, loadOrCreateConfig, setWebApprovals, updateSettings } from "../../src/core/config";
+import { DEFAULT_PORT, loadOrCreateConfig, readSettings, setWebApprovals, updateSettings } from "../../src/core/config";
 import { tmp } from "../helpers";
+
+test("default coding agent is validated and persists alongside other keys", () => {
+  const path = join(tmp(), "config.json");
+  expect(readSettings(path, {}).defaultHarness).toBe("claude");
+  writeFileSync(path, JSON.stringify({ token: "preserved", updateCheck: false, defaultHarness: "invalid" }));
+  expect(readSettings(path, {}).defaultHarness).toBe("claude");
+  expect(updateSettings(path, { defaultHarness: "codex" }, {})).toMatchObject({ defaultHarness: "codex" });
+  expect(readSettings(path, {}).defaultHarness).toBe("codex");
+  expect(updateSettings(path, { defaultHarness: "invalid" }, {})).toContain("defaultHarness must be one of");
+  expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ token: "preserved", updateCheck: false, defaultHarness: "codex" });
+});
 
 describe("web approvals setting", () => {
   test("off by default; on only when exactly true; toggling keeps the token and port and the 0600 mode", () => {

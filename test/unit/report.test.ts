@@ -138,6 +138,19 @@ describe("sb report", () => {
     expect(reportCommand(["--baseline", "2026-11-30..2026-12-06", "--compare", "2026-12-01..2026-12-07"], { SWITCHBOARD_HOME: home }).text).toContain("The windows overlap");
   });
 
+  test("migrates an older database before rendering a report", () => {
+    const home = tmp("sbreport-home-");
+    const db = openDb(join(home, "switchboard.db"));
+    migrate(db);
+    walk(createStore(db), "old", [["working", atLocal("2026-11-30", 8 * HOUR)]]);
+    db.run("ALTER TABLE session_usage DROP COLUMN has_cost");
+    db.run("ALTER TABLE session_usage DROP COLUMN effort");
+    db.close();
+    const result = reportCommand([], { SWITCHBOARD_HOME: home }, new Date(atLocal("2026-12-20", 0)));
+    expect(result.code).toBe(0);
+    expect(result.text).toContain("Switchboard: success metrics");
+  });
+
   test("bad arguments are a usage error; no database or no activity is explained", () => {
     const home = tmp("sbreport-home-");
     expect(reportCommand([], { SWITCHBOARD_HOME: home })).toEqual({ text: "No database yet. Run `sb install` and `sb start` first.", code: 1 });

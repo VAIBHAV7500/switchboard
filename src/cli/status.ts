@@ -8,7 +8,7 @@ import type { SessionState } from "../core/types";
 import { sortForStatus } from "../core/status";
 export { sortForStatus } from "../core/status";
 import { formatCost } from "../core/usage";
-import { createStore, openDb } from "../server/db";
+import { createStore, migrate, openDb } from "../server/db";
 
 export const ACTIVITY_WIDTH = 60;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -56,7 +56,7 @@ export function renderStatus(sessions: SessionState[], now: number): string {
     terminalSafe(s.tmuxPane ?? "-"),
     oneLine(terminalSafe(activityText(s)), ACTIVITY_WIDTH) ?? "",
     relativeTime(s.updatedAt, now),
-    s.usage ? formatCost(s.usage.costUsd) : "-",
+    s.usage?.costUsd !== undefined ? formatCost(s.usage.costUsd) : "-",
     s.usage?.contextPct !== undefined ? `${Math.round(s.usage.contextPct)}%` : "-",
     s.sessionId.slice(0, 8),
   ]);
@@ -68,14 +68,16 @@ export function renderStatus(sessions: SessionState[], now: number): string {
 export function statusText(env: Env = process.env, now = Date.now(), opts: { all?: boolean } = {}): { text: string; code: number } {
   const paths = appPaths(env);
   if (!existsSync(paths.db)) return { text: "No database yet. Run `sb install` and `sb start` first.", code: 1 };
-  const db = openDb(paths.db);
+  let db: ReturnType<typeof openDb> | undefined;
   try {
+    db = openDb(paths.db);
+    migrate(db);
     const store = createStore(db);
     const sessions = store.listSessions(opts.all ? { all: true } : { endedSinceIso: new Date(now - DAY_MS).toISOString() });
     return { text: renderStatus(sessions, now), code: 0 };
   } catch (e) {
     return { text: `Could not read ${paths.db}: ${e}`, code: 1 };
   } finally {
-    db.close();
+    db?.close();
   }
 }

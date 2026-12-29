@@ -130,14 +130,28 @@ describe("launchSession", () => {
       if (args.includes("kill-session")) return ok();
       return answers.create ?? ok(`sb-demo\t%7\t/tmp/tmux-1/default\t4242\n`);
     };
-    return { calls, cfg: { run, serverArgs: [], claude: "/bin/claude", env: {}, home, ...over } satisfies LaunchConfig };
+    return { calls, cfg: { run, serverArgs: [], bins: { claude: "/bin/claude" }, env: {}, home, ...over } satisfies LaunchConfig };
   }
 
   test("checks the exact name is free, then creates the session and returns its pane", () => {
     const { calls, cfg } = config({});
     expect(launchSession(cfg, { name: "demo", dir: "~/repo", args: ["--resume", "abc"] })).toEqual({ session: "sb-demo", pane: "%7", socket: "/tmp/tmux-1/default", pid: 4242, dir: join(home, "repo") });
     expect(calls[0]).toEqual(["has-session", "-t", "=sb-demo"]);
+    expect(calls[1]).toContain("CODEX_THREAD_ID");
+    expect(calls[1]).not.toContain("TMUX_PANE");
     expect(calls[1]?.slice(calls[1].indexOf("/bin/claude"), calls[1].indexOf(";"))).toEqual(["/bin/claude", "--resume", "abc"]);
+  });
+
+  test("launches and resumes Codex with its binary and arguments", () => {
+    const { cfg, calls } = config({}, { bins: { codex: "/bin/codex" } });
+    launchSession(cfg, { name: "demo", dir: "~/repo", harness: "codex", model: "gpt-5.5", effort: "high" });
+    const argv = calls[1]!;
+    expect(argv.slice(argv.indexOf("/bin/codex"), argv.indexOf(";"))).toEqual(["/bin/codex", "--no-daemon", "-m", "gpt-5.5", "-c", "model_reasoning_effort=high"]);
+    expect(resumeArgs("0f8e2c4a-1b2c-4d5e-8f90-123456789abc", "codex")).toEqual(["resume", "0f8e2c4a-1b2c-4d5e-8f90-123456789abc"]);
+    launchSession(cfg, { name: "resume", dir: "~/repo", harness: "codex", args: resumeArgs("0f8e2c4a-1b2c-4d5e-8f90-123456789abc", "codex") });
+    const resumed = calls[3]!;
+    expect(resumed.slice(resumed.indexOf("/bin/codex"), resumed.indexOf(";"))).toEqual(["/bin/codex", "--no-daemon", "resume", "0f8e2c4a-1b2c-4d5e-8f90-123456789abc"]);
+    expect(code(() => resumeArgs("bad", "codex"))).toBe("invalid-session");
   });
 
   test("an existing session with a live pane (or a create race) is 'exists' and is left alone", () => {
@@ -171,7 +185,7 @@ describe("launchSession", () => {
     expect(code(() => launchSession(bad.cfg, { name: "!!", dir: "~/repo" }))).toBe("invalid-name");
     expect(code(() => launchSession(bad.cfg, { name: "demo", dir: "~/missing" }))).toBe("invalid-dir");
     expect(bad.calls).toEqual([]);
-    expect(code(() => launchSession(config({}, { claude: undefined }).cfg, { name: "demo", dir: "~/repo" }))).toBe("no-claude");
+    expect(code(() => launchSession(config({}, { bins: {} }).cfg, { name: "demo", dir: "~/repo" }))).toBe("no-binary");
     expect(code(() => launchSession(config({ create: fail("server exited unexpectedly") }).cfg, { name: "demo", dir: "~/repo" }))).toBe("tmux-failed");
   });
 });
@@ -188,12 +202,12 @@ describe("launchConfig", () => {
   test("default server and PATH lookup; SWITCHBOARD_TMUX_SOCKET, SWITCHBOARD_CLAUDE_BIN and SWITCHBOARD_HOME override", () => {
     const plain = launchConfig({ PATH: "/nonexistent", HOME: home });
     expect(plain.serverArgs).toEqual([]);
-    expect(plain.claude).toBeUndefined();
+    expect(plain.bins.claude).toBeUndefined();
     expect(plain.env).toEqual({});
     expect(plain.home).toBe(home);
     const custom = launchConfig({ PATH: "/nonexistent", HOME: home, SWITCHBOARD_TMUX_SOCKET: "sbt", SWITCHBOARD_CLAUDE_BIN: "/x/claude", SWITCHBOARD_HOME: "/sbh" });
     expect(custom.serverArgs).toEqual(["-L", "sbt"]);
-    expect(custom.claude).toBe("/x/claude");
+    expect(custom.bins.claude).toBe("/x/claude");
     expect(custom.env).toEqual({ SWITCHBOARD_HOME: "/sbh" });
   });
 

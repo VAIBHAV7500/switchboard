@@ -77,6 +77,17 @@ describe("sb stats", () => {
     expect(renderStats({ days: 1, since: at(0), byStatus: { needs_approval: { count: 0, medianMs: null, p90Ms: null, maxMs: null, over5m: 0, open: 0 }, waiting_for_input: { count: 0, medianMs: null, p90Ms: null, maxMs: null, over5m: 0, open: 0 } } })).toContain("last 1 day ");
   });
 
+  test("migrates an older database before reading metrics", () => {
+    const home = tmp();
+    const db = openDb(join(home, "switchboard.db"));
+    migrate(db);
+    createStore(db).putSession(session({ sessionId: "old", status: "working", statusTs: at(0) }));
+    db.run("ALTER TABLE session_usage DROP COLUMN has_cost");
+    db.run("ALTER TABLE session_usage DROP COLUMN effort");
+    db.close();
+    expect(statsText({ SWITCHBOARD_HOME: home }, 7, at(59)).code).toBe(0);
+  });
+
   test("hints at setup when there is no database", () => {
     expect(statsText({ SWITCHBOARD_HOME: tmp() }).code).toBe(1);
   });

@@ -73,6 +73,7 @@ export function initialState(sessionId: string, rec: SpoolRecord): SessionState 
   const cwd = str(rec.payload, ["cwd"]) ?? "";
   return {
     sessionId,
+    ...(rec.harness ? { harness: rec.harness } : {}),
     status: "idle",
     statusTs: rec.ts,
     cwd,
@@ -125,7 +126,7 @@ const onSessionStart: Handler = (s, p, rec) => {
 
 const onPermissionRequest: Handler = (s, p, rec) => {
   const toolName = str(p, ["tool_name"]) ?? "tool";
-  const pendingPermission = { toolName, summary: summarizeTool(toolName, getPath(p, ["tool_input"])), since: rec.ts, toolUseId: str(p, ["tool_use_id"]), agentId: str(p, ["agent_id"]) };
+  const pendingPermission = { toolName, summary: summarizeTool(toolName, getPath(p, ["tool_input"])), since: rec.ts, requestId: str(p, ["request_id"]), toolUseId: str(p, ["tool_use_id"]), agentId: str(p, ["agent_id"]) };
   return setStatus({ ...s, pendingPermission }, "needs_approval", rec.ts);
 };
 
@@ -154,7 +155,11 @@ const HANDLERS: Record<string, Handler> = {
   Notification: onNotification,
   PostToolUse: toolDone,
   PostToolUseFailure: toolDone,
-  PermissionDenied: toolDone,
+  PermissionDenied: (s, p, rec) => {
+    const requestId = str(p, ["request_id"]);
+    if (requestId) return requestId === s.pendingPermission?.requestId ? setStatus({ ...s, pendingPermission: undefined }, "working", rec.ts) : s;
+    return toolDone(s, p, rec);
+  },
   Stop: (s, p, rec) =>
     setStatus(
       { ...s, lastMessage: clipOptional(str(p, ["last_assistant_message"]), MESSAGE_MAX) ?? s.lastMessage, currentActivity: undefined, narration: undefined, narrationTs: undefined, narrationToolsAgo: undefined, pendingPermission: undefined },
@@ -187,12 +192,15 @@ const TASK_HANDLERS: Record<string, TaskHandler> = {
 function bookkeeping(s: SessionState, rec: SpoolRecord): SessionState {
   const mode = str(rec.payload, ["permission_mode"]);
   const transcript = str(rec.payload, ["transcript_path"]);
+  const nativeTranscript = str(rec.payload, ["native_transcript_path"]);
   return {
     ...s,
+    ...(rec.identityUnavailable && rec.ts >= s.updatedAt ? { pid: undefined, pidStartedAt: undefined, tmuxSocket: undefined, tmuxPane: undefined } : {}),
     updatedAt: rec.ts > s.updatedAt ? rec.ts : s.updatedAt,
     eventCount: s.eventCount + 1,
     ...(mode ? { permissionMode: mode } : {}),
     ...(!s.transcriptPath && transcript ? { transcriptPath: transcript } : {}),
+    ...(!s.nativeTranscriptPath && nativeTranscript ? { nativeTranscriptPath: nativeTranscript } : {}),
     ...(s.pid === undefined && rec.pid !== undefined ? { pid: rec.pid } : {}),
     ...(!s.tmuxPane && rec.tmux ? { tmuxSocket: rec.tmux.socket, tmuxPane: rec.tmux.pane } : {}),
   };

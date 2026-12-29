@@ -80,7 +80,7 @@ describe("SessionCard", () => {
   test("is a labelled button with a text status badge, terminal button, wait time and risky mode badge", () => {
     const html = renderToStaticMarkup(<SessionCard session={approval} now={NOW} onOpen={noop} />);
     expect(html).toContain('<button type="button"');
-    expect(html).toContain('aria-label="repo-a, Needs approval, Bash: npm run migrate, bypassing permissions"');
+    expect(html).toContain('aria-label="repo-a, Needs approval, Bash: npm run migrate, bypassing permissions, Claude Code"');
     expect(html).toContain("Needs approval");
     expect(html).toContain('aria-label="Open terminal: repo-a"');
     expect(html).toContain('title="tmux %3"');

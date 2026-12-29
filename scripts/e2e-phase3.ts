@@ -125,10 +125,10 @@ async function main(): Promise<number> {
     await submitPrompt(s, OK_PROMPT);
     await waitFor(() => eventsFor(s).find((e) => e.event === "Stop"), { timeoutMs: 60_000 });
     const first = await until(async () => (await sessions()).find((x) => (x.usage?.costUsd ?? 0) > 0), 20_000);
-    record("a statusline sample gives the session a cost and context", !!first?.usage, first?.usage ? `${formatCost(first.usage.costUsd)}, ctx ${first.usage.contextPct ?? "?"}%, model ${first.usage.model ?? "?"}` : "no usage");
+    record("a statusline sample gives the session a cost and context", !!first?.usage, first?.usage?.costUsd !== undefined ? `${formatCost(first.usage.costUsd)}, ctx ${first.usage.contextPct ?? "?"}%, model ${first.usage.model ?? "?"}` : "no usage");
     const statusShown = await until(() => /·\s*ctx \d+%\s*·\s*\$\d/.test(paneText(s)), 10_000);
     record("Claude's footer shows the Switchboard statusline", !!statusShown, statusShown ? "model · ctx N% · $cost" : "not found in the pane");
-    if (!first?.usage) return 1;
+    if (first?.usage?.costUsd === undefined) return 1;
     const a = first.sessionId;
     const aCost = first.usage.costUsd;
 
@@ -156,7 +156,7 @@ async function main(): Promise<number> {
     await until(() => eventsFor(s).filter((e) => e.event === "Stop").length >= 2, 60_000);
     const second = b ? await until(async () => (await sessions()).find((x) => x.sessionId === b && (x.usage?.costUsd ?? 0) > 0), 20_000) : undefined;
     const aAfter = (await sessions()).find((x) => x.sessionId === a)?.usage?.costUsd;
-    record("after /clear the old session keeps its cost and the new one gets its own", !!second?.usage && aAfter === aCost, `A ${formatCost(aCost)} → ${aAfter === undefined ? "?" : formatCost(aAfter)}; B ${second?.usage ? formatCost(second.usage.costUsd) : "none"}`);
+    record("after /clear the old session keeps its cost and the new one gets its own", !!second?.usage && aAfter === aCost, `A ${formatCost(aCost)} → ${aAfter === undefined ? "?" : formatCost(aAfter)}; B ${second?.usage?.costUsd !== undefined ? formatCost(second.usage.costUsd) : "none"}`);
 
     await Bun.sleep(1500);
     const all = await sessions();

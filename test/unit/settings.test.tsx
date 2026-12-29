@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { loadOrCreateConfig, readSettings, updateSettings } from "../../src/core/config";
 import { createStore, migrate, openDb } from "../../src/server/db";
 import { createServer, type AppServer } from "../../src/server/http";
-import { optimisticSaver, Problem, SETTINGS_LABELS, SettingsPage, type SettingsPageProps } from "../../web/components/SettingsPage";
+import { defaultHarnessOptions, optimisticSaver, Problem, SETTINGS_LABELS, SettingsPage, type SettingsPageProps } from "../../web/components/SettingsPage";
 import type { ServerSettings } from "../../web/lib/api";
 import { loadPrefs } from "../../web/lib/notify";
 import { parseRoute, SETTINGS_HREF, SETTINGS_SECTIONS, settingsHref, type SettingsSection } from "../../web/lib/route";
@@ -17,6 +17,7 @@ describe("server settings in config.json", () => {
   test("defaults when the file is missing: the usual statuses, macOS notifications on, web approvals off", () => {
     expect(readSettings(configPath(), {})).toEqual({
       updateCheck: true,
+      defaultHarness: "claude",
       notifyOn: ["needs_approval", "waiting_for_input", "error"],
       macNotifications: true,
       webApprovals: false,
@@ -156,6 +157,7 @@ describe("<SettingsPage>", () => {
     onSoundPrefs: noop,
     onPreviewSound: noop,
     initialServer: server,
+    initialHarnesses: [{ id: "claude", installed: true }, { id: "codex", installed: true }, { id: "opencode", installed: false }],
     ...over,
   });
   const render = (over: Partial<SettingsPageProps> = {}) => renderToStaticMarkup(<SettingsPage {...props(over)} />);
@@ -164,6 +166,18 @@ describe("<SettingsPage>", () => {
   const control = (html: string, name: string) => html.match(/<(input|button|select)[^>]*>/g)?.find((tag) => tag.includes(`data-setting="${name}"`)) ?? "";
   const on = (html: string, name: string) => /checked=""|aria-checked="true"|aria-pressed="true"/.test(control(html, name));
   const menuLink = (html: string, section: SettingsSection) => html.match(/<a[^>]*>/g)?.find((tag) => tag.includes(`data-settings-section="${section}"`)) ?? "";
+
+  test("shows the saved default coding agent with accessible options", () => {
+    const html = render({ initialServer: { ...server, defaultHarness: "codex" } });
+    expect(html).toContain("Default coding agent");
+    expect(html.match(/<select[^>]*data-default-harness-select[^>]*>/)?.[0]).toContain("aria-describedby=");
+    expect(html).toContain('<option value="codex" selected="">Codex</option>');
+    expect(html).toContain('<option value="claude">Claude Code</option>');
+    expect(html).not.toContain('<option value="opencode">OpenCode</option>');
+    expect(defaultHarnessOptions("opencode", [{ id: "codex", installed: true }, { id: "opencode", installed: false }])).toEqual([
+      { value: "codex", label: "Codex" }, { value: "opencode", label: "OpenCode (not installed)" },
+    ]);
+  });
 
   test("the menu: a labelled nav with a link per section, each with its heading and summary, the shown one marked current", () => {
     const html = at("notifications");
@@ -174,7 +188,7 @@ describe("<SettingsPage>", () => {
       expect(link.includes('aria-current="page"')).toBe(section === "notifications");
       expect(link).not.toContain("aria-describedby");
     }
-    for (const label of ["Appearance", "Notifications", "Approvals", "Integrations", "Theme", "Browser alerts, sounds, macOS", "Web approvals", "AFK mode, Slack, Telegram"]) expect(html).toContain(`>${label}</span>`);
+    for (const label of ["Appearance", "Notifications", "Approvals", "Integrations", "Theme, default coding agent", "Browser alerts, sounds, macOS", "Web approvals", "AFK mode, Slack, Telegram"]) expect(html).toContain(`>${label}</span>`);
   });
 
   test("only the chosen section's settings are shown, under its own heading", () => {
@@ -297,7 +311,8 @@ describe("<SettingsPage>", () => {
     expect(at("notifications", loading)).toContain('data-setting="browserAlerts"');
     expect(at("approvals", loading)).toContain("Loading…");
     expect(at("approvals", loading)).not.toContain('data-setting="webApprovals"');
-    expect(at("appearance", loading)).not.toContain("Loading…");
+    expect(at("appearance", loading)).toContain("Loading…");
+    expect(at("appearance", loading)).toContain('data-setting="theme.light"');
   });
 
   test("one h1, and the header marks Settings as the current page", () => {

@@ -12,8 +12,9 @@ import type { Approval, SessionState, SpoolRecord } from "../core/types";
 import { applyApprovalRecord } from "./approvals";
 import type { Store } from "./db";
 import { realEnrich, type Enricher } from "./enrich";
-import { scanTranscript } from "./transcript";
+import { adapterFor, adapterForRecord } from "../harness/registry";
 import { applyStatusRecord } from "./usage";
+import { applyBinding, refreshBinding } from "./bindings";
 
 export interface IngestResult {
   lines: number;
@@ -98,7 +99,8 @@ function lookupGit(records: SpoolRecord[], enrich: Enricher): Map<string, GitInf
   for (const rec of records) {
     const cwd = str(rec.payload, ["cwd"]);
     const event = str(rec.payload, ["hook_event_name"]) ?? "";
-    if (!cwd || !GIT_EVENTS.has(event) || found.has(cwd)) continue;
+    const bindingShow = rec.kind === "binding" && str(rec.payload, ["event"]) === "show" && ["start", "route"].includes(str(rec.payload, ["reason"]) ?? "");
+    if (!cwd || (!GIT_EVENTS.has(event) && !bindingShow) || found.has(cwd)) continue;
     found.set(cwd, gitInfo(cwd, enrich));
   }
   return found;
@@ -125,11 +127,11 @@ export function backfillRepos(store: Store, enrich: Enricher, endedSinceIso: str
 
 /** End every other live session of the same claude process; link the newest one as previous. */
 function supersede(store: Store, next: SessionState, rec: SpoolRecord, changed: Set<string>): SessionState {
-  if (next.pid === undefined) return next;
+  if (next.pid === undefined || adapterFor(next).identity !== "pid") return next;
   const source = str(rec.payload, ["source"]) ?? "startup";
   let previousSessionId = next.previousSessionId;
   for (const other of store.liveByPid(next.pid)) {
-    if (other.sessionId === next.sessionId) continue;
+    if (other.sessionId === next.sessionId || adapterFor(other).identity !== "pid") continue;
     store.putSession({
       ...stopRunning(other, rec.ts),
       status: "ended",
@@ -144,7 +146,7 @@ function supersede(store: Store, next: SessionState, rec: SpoolRecord, changed: 
   }
   if (!previousSessionId && source === "clear") {
     const start = Date.parse(rec.ts);
-    const recent = store.listSessions({ all: true }).filter((s) => s.sessionId !== next.sessionId && s.pid === next.pid && s.endReason === "clear" && s.endedAt && start - Date.parse(s.endedAt) >= 0 && start - Date.parse(s.endedAt) <= 10_000)
+    const recent = store.listSessions({ all: true }).filter((s) => s.sessionId !== next.sessionId && adapterFor(s).identity === "pid" && s.pid === next.pid && s.endReason === "clear" && s.endedAt && start - Date.parse(s.endedAt) >= 0 && start - Date.parse(s.endedAt) <= 10_000)
       .sort((a, b) => (b.endedAt ?? "").localeCompare(a.endedAt ?? ""))[0];
     previousSessionId = recent?.sessionId;
   }
@@ -158,7 +160,7 @@ export const PARENT_HOPS = 8;
 
 /** An agent that runs `claude` (Bash, a wrapper script, a hook) makes a child session: its nearest ancestor claude with a live session. */
 function findParent(store: Store, s: SessionState, enrich: Enricher): string | undefined {
-  if (s.pid === undefined || !enrich.parentPid) return undefined;
+  if (s.pid === undefined || adapterFor(s).identity !== "pid" || !enrich.parentPid) return undefined;
   let pid = s.pid;
   for (let hop = 0; hop < PARENT_HOPS; hop++) {
     let up: number | undefined;
@@ -168,7 +170,7 @@ function findParent(store: Store, s: SessionState, enrich: Enricher): string | u
       return undefined;
     }
     if (up === undefined || up <= 1 || up === pid) return undefined;
-    const owner = store.liveByPid(up).find((o) => o.sessionId !== s.sessionId);
+    const owner = store.liveByPid(up).find((o) => o.sessionId !== s.sessionId && adapterFor(o).identity === "pid");
     if (owner) return owner.sessionId;
     pid = up;
   }
@@ -285,6 +287,7 @@ function applyRecord(store: Store, rec: SpoolRecord, git: Map<string, GitInfo>, 
   }
   store.putSession(next);
   changed.add(sessionId);
+  if (adapterFor(next).identity === "binding") refreshBinding(store, sessionId, changed);
   return true;
 }
 
@@ -302,6 +305,15 @@ function applyAny(ctx: Context, rec: SpoolRecord, git: Map<string, GitInfo>): bo
     if (applied) ctx.acc.hookEvents++;
     return applied;
   }
+  if (rec.kind === "binding") return applyBinding(ctx.store, rec, ctx.changed, (sessionId) => {
+    const reason = str(rec.payload, ["reason"]);
+    const cwd = str(rec.payload, ["cwd"]);
+    if ((reason !== "start" && reason !== "route") || !cwd) return;
+    const session = ctx.store.getSession(sessionId);
+    if (session && (session.status !== "ended" || session.endReason === "deleted" || session.endReason === "archived" || rec.ts <= (session.endedAt ?? session.statusTs))) return;
+    const start: SpoolRecord = { v: 1, ts: rec.ts, harness: rec.harness, payload: { session_id: sessionId, hook_event_name: "SessionStart", cwd, source: "resume" } };
+    if (applyRecord(ctx.store, start, git, ctx.changed, ctx.enrich)) ctx.acc.hookEvents++;
+  });
   if (rec.kind === "status") return applyStatus(ctx.store, rec, ctx.changed, ctx.acc);
   if (rec.kind === "approval") {
     const approval = applyApprovalRecord(ctx.store, rec);
@@ -317,7 +329,13 @@ function ingestFile(ctx: Context, dir: string, name: string): void {
   const chunk = readChunk(join(dir, name), offset);
   if (chunk.nextOffset === offset) return;
   const parsed = parseLines(chunk.text);
-  const records = parsed.records.map((r, i) => ({ r, i })).sort((a, b) => (a.r.ts < b.r.ts ? -1 : a.r.ts > b.r.ts ? 1 : a.i - b.i)).map((x) => x.r);
+  const sorted = parsed.records.map((r, i) => ({ r, i })).sort((a, b) => (a.r.ts < b.r.ts ? -1 : a.r.ts > b.r.ts ? 1 : a.i - b.i)).map((x) => x.r);
+  const records = sorted.flatMap((rec) => {
+    const adapter = adapterForRecord(rec);
+    if (adapter) return adapter.normalize(rec);
+    acc.skipped++;
+    return [];
+  });
   const git = lookupGit(records, ctx.enrich);
   acc.lines += parsed.lines;
   acc.skipped += parsed.skipped;
@@ -331,8 +349,32 @@ export function ingestOnce(store: Store, spoolDir: string, enrich: Enricher = re
   const acc: IngestResult = { lines: 0, applied: 0, skipped: 0, changed: [], usageChanged: false, approvals: [], hookEvents: 0 };
   const ctx: Context = { store, enrich, acc, changed: new Set<string>() };
   for (const name of spoolFiles(spoolDir)) ingestFile(ctx, spoolDir, name);
-  for (const id of ctx.changed) applyTranscript(store, id);
+  for (const id of ctx.changed) {
+    applyTranscript(store, id);
+    const session = store.getSession(id);
+    if (session && refreshAdapterUsage(store, session, new Date().toISOString())) acc.usageChanged = true;
+  }
   return { ...acc, changed: [...ctx.changed] };
+}
+
+/** Avoid rewriting unchanged cumulative samples on every background tick. */
+const adapterSamples = new WeakMap<Store, Map<string, string>>();
+
+function refreshAdapterUsage(store: Store, session: SessionState, nowIso: string): boolean {
+  try {
+    const sample = adapterFor(session).usage?.read(session);
+    if (!sample) return false;
+    let seen = adapterSamples.get(store);
+    if (!seen) { seen = new Map(); adapterSamples.set(store, seen); }
+    const fingerprint = JSON.stringify(sample);
+    if (seen.get(session.sessionId) === fingerprint) return false;
+    const applied = applyStatusRecord(store, { v: 1, ts: sample.timestamp ?? nowIso, harness: session.harness, kind: "status", payload: { ...sample, session_id: session.sessionId } });
+    if (!applied) return false;
+    seen.set(session.sessionId, fingerprint);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Byte offset read so far in each live session's transcript (keyed by path). In memory: after a restart the tail is read again. */
@@ -347,7 +389,9 @@ export function applyTranscript(store: Store, sessionId: string): boolean {
     transcriptOffsets.delete(path);
     return false;
   }
-  const scan = scanTranscript(path, transcriptOffsets.get(path));
+  const transcript = adapterFor(s).transcript;
+  if (!transcript) return false;
+  const scan = transcript.scan(path, transcriptOffsets.get(path));
   transcriptOffsets.set(path, scan.offset);
   // Narration only describes a turn in progress; a prompt or Stop clears it (core/state).
   const working = s.status === "working";
@@ -377,8 +421,12 @@ export function applyTranscript(store: Store, sessionId: string): boolean {
 export function settleBackground(store: Store, nowIso: string): string[] {
   const changed: string[] = [];
   for (const session of store.liveSessions()) {
-    if (session.status !== "background") continue;
-    let saved = applyTranscript(store, session.sessionId);
+    let saved = refreshAdapterUsage(store, session, nowIso);
+    if (session.status !== "background") {
+      if (saved) changed.push(session.sessionId);
+      continue;
+    }
+    saved = applyTranscript(store, session.sessionId) || saved;
     const current = store.getSession(session.sessionId);
     if (current?.status === "background") {
       const expired = expireTasks(current, nowIso);

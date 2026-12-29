@@ -78,6 +78,17 @@ describe("applyEvent — state table", () => {
     expect(s.pendingPermission?.toolName).toBe("Bash");
   });
 
+  test("permission denial with a request ID only clears its matching request", () => {
+    const request = ev("PermissionRequest", 1, { tool_name: "Bash", request_id: "per_1" });
+    const unmatched = run(request, ev("PermissionDenied", 2, { request_id: "per_2" }));
+    expect(unmatched.status).toBe("needs_approval");
+    expect(unmatched.pendingPermission?.requestId).toBe("per_1");
+    const matched = run(request, ev("PermissionDenied", 2, { request_id: "per_1" }));
+    expect(matched.status).toBe("working");
+    expect(matched.pendingPermission).toBeUndefined();
+    expect(run(ev("Stop", 1), ev("PermissionDenied", 2, { request_id: "per_1" })).status).toBe("waiting_for_input");
+  });
+
   test("Stop (fixture) → waiting_for_input with the last assistant message", () => {
     const stop = fixture("Stop");
     const s = run(ev("UserPromptSubmit", 1), ev("PreToolUse", 2, { tool_name: "Bash" }), fx("Stop", 3));
@@ -159,6 +170,12 @@ describe("applyEvent — ordering, lifecycle and edge cases", () => {
     expect(s).toMatchObject({ status: "idle", pid: 200 });
     expect(s.tmuxPane).toBeUndefined();
     expect(s.tmuxSocket).toBeUndefined();
+  });
+
+  test("unattributed events clear an earlier process and terminal binding", () => {
+    let s = applyEvent(undefined, rec({ hook_event_name: "SessionStart", session_id: SID }, at(0), { pid: 100, tmux: { socket: "/s", pane: "%5" } }))!;
+    s = applyEvent({ ...s, pidStartedAt: "Mon 10:00" }, rec({ hook_event_name: "SessionStart", session_id: SID }, at(1), { identityUnavailable: true }))!;
+    expect([s.pid, s.pidStartedAt, s.tmuxPane, s.tmuxSocket]).toEqual([undefined, undefined, undefined, undefined]);
   });
 
   test("a repeated SessionStart from the same process keeps its known start time", () => {

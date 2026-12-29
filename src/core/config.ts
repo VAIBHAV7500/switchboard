@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { dirname } from "node:path";
 import { envVar, type Env } from "./env";
 import { isRecord } from "./json";
+import { DEFAULT_HARNESS, HARNESS_IDS, isHarnessId, type HarnessId } from "./harnesses";
 import { DEFAULT_NOTIFY_ON } from "./status";
 export { DEFAULT_NOTIFY_ON } from "./status";
 import { CHANNEL_KINDS, CHANNEL_LABELS, SESSION_STATUSES, type ChannelKind, type SessionStatus } from "./types";
@@ -112,6 +113,7 @@ export function setWebApprovals(path: string, on: boolean): void {
 
 /** The preferences the dashboard's Settings page can change (the rest of config.json is not a preference). */
 export interface Settings {
+  defaultHarness: HarnessId;
   updateCheck: boolean;
   notifyOn: SessionStatus[];
   macNotifications: boolean;
@@ -132,6 +134,7 @@ const isChannel = (value: unknown): value is ChannelKind => CHANNEL_KINDS.includ
 export function readSettings(path: string, env: Env = process.env): Settings & { macNotificationsForcedOff: boolean } {
   const stored = readStored(path);
   return {
+    defaultHarness: isHarnessId(stored.defaultHarness) ? stored.defaultHarness : DEFAULT_HARNESS,
     updateCheck: stored.updateCheck !== false,
     notifyOn: parseNotifyOn(stored.notifyOn),
     macNotifications: stored.macNotifications !== false,
@@ -174,6 +177,9 @@ export function updateSettings(path: string, patch: unknown, env: Env = process.
   for (const [key, value] of Object.entries(patch)) {
     if (key === "macNotifications" || key === "webApprovals" || key === "afk" || key === "afkReplies" || key === "updateCheck") {
       if (typeof value !== "boolean") return `${key} must be true or false`;
+      next[key] = value;
+    } else if (key === "defaultHarness") {
+      if (!isHarnessId(value)) return `defaultHarness must be one of ${HARNESS_IDS.join(", ")}`;
       next[key] = value;
     } else if (key === "afkChannel") {
       if (!isChannel(value)) return `afkChannel must be one of ${CHANNEL_KINDS.join(", ")}`;

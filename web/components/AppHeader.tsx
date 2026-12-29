@@ -90,7 +90,7 @@ export function AppHeader({ variant, children, ...p }: AppHeaderProps & { varian
             <p className="text-sm text-muted-foreground">{summary(groupSessions(p.sessions, p.now))}</p>
           </div>
         </div>
-        <UsageHeader usage={p.usage} now={p.now} />
+        <UsageHeader usage={p.usage} now={p.now} sessions={p.sessions} />
         <div className="flex flex-wrap items-center gap-3">
           <ConnectionStatus connection={p.connection} />
           <AlertsToggle enabled={p.alertsEnabled} permission={p.alertPermission} onToggle={p.onToggleAlerts} />

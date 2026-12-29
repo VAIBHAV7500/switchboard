@@ -1,7 +1,7 @@
 {
   "name": "switchboard",
   "version": "0.1.0",
-  "description": "A local dashboard for Claude Code sessions.",
+  "description": "A local dashboard for coding-agent sessions.",
   "license": "MIT",
   "author": "Vaibhav Solanki",
   "repository": { "type": "git", "url": "git+https://github.com/VAIBHAV7500/switchboard.git" },

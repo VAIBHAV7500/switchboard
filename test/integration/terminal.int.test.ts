@@ -186,7 +186,7 @@ describe.skipIf(!RUN)("closing a session on real tmux", () => {
 });
 
 describe.skipIf(!RUN)("launching on real tmux", () => {
-  const config = (claude: string): LaunchConfig => ({ run, serverArgs: ["-L", INNER, "-f", "/dev/null"], claude, env: {}, home: tmp() });
+  const config = (claude: string): LaunchConfig => ({ run, serverArgs: ["-L", INNER, "-f", "/dev/null"], bins: { claude }, env: {}, home: tmp() });
   const paneInfo = (pane: string, format: string) => inner("display-message", "-p", "-t", pane, format).stdout.trim();
 
   test("a folder whose name looks like a tmux format (#S, #(cmd)) is used literally", async () => {

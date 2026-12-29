@@ -16,15 +16,19 @@ import { decideApproval } from "./approvals";
 import { MAX_ATTACHMENT_BYTES } from "./attachments";
 import { authenticate, newSession, offersAppProtocol, redeemTicket, safeEqual, stillValid, WS_PROTOCOL, type Credential } from "./auth";
 import type { Store } from "./db";
+import { realProbe, type ProcessProbe } from "./liveness";
+import { bindingProblem } from "./bindings";
 import type { RecentFolder } from "./recent-folders";
-import { LaunchError, randomSessionName, resumeArgs, resumeName, type LaunchErrorCode, type LaunchRequest, type LaunchResult } from "./launcher";
+import { LaunchError, missingBinaryMessage, randomSessionName, resumeArgs, resumeName, type LaunchErrorCode, type LaunchRequest, type LaunchResult } from "./launcher";
 import type { OpenTerminal, TerminalHandle } from "./terminal";
 import { attachArgs, checkSocket, clampSize, isPaneId, paneLocation, webSessionName, type TmuxRun } from "./tmux";
 import { detectArtifacts } from "./detect-artifacts";
 import { readDocument } from "./document";
 import { PickerBusyError, type FolderPicker } from "./folder-picker";
+import { DEFAULT_HARNESS, HARNESS_IDS, harnessOf, isHarnessId, type HarnessId } from "../core/harnesses";
+import { adapterFor } from "../harness/registry";
+import { lastTurns } from "./timeline";
 import { sessionSkills } from "./skills";
-import { lastTurns, transcriptTimeline } from "./timeline";
 import { serveUi } from "./ui";
 import { API_HEADERS, json, methodNotAllowed, notFound, readJson, safeDecode } from "./routes/shared";
 export { MAX_BODY_BYTES } from "./routes/shared";
@@ -38,6 +42,7 @@ export interface TerminalDeps {
   env: Record<string, string>;
   /** Owner the tmux socket must have; defaults to the current user. */
   uid?: number;
+  parentPid?: (pid: number) => number | undefined;
 }
 
 export interface HttpDeps {
@@ -53,11 +58,13 @@ export interface HttpDeps {
   /** Today's spend, daily totals and open quota windows for the last `days` days. */
   usage?: (days: number) => UsageSummary;
   launch?: (req: LaunchRequest) => LaunchResult;
+  bins?: Partial<Record<HarnessId, string>>;
   /** Where dashboard decisions for waiting permission hooks go ($SWITCHBOARD_HOME/approvals); without it the approval routes answer 501. */
   approvalsDir?: string;
   terminal?: TerminalDeps;
   /** Wait between Shift+Tab and reading the footer back; tests set 0. */
   modeRedrawMs?: number;
+  probe?: ProcessProbe;
   /** How long rename waits for Claude to save the name (tests shorten it). */
   renameWaitMs?: number;
   /** How long setting changes wait for statusline confirmation (tests shorten it). */
@@ -141,7 +148,7 @@ const LAUNCH_STATUS: Record<LaunchErrorCode, number> = {
   "invalid-dir": 400,
   "invalid-session": 400,
   exists: 409,
-  "no-claude": 500,
+  "no-binary": 500,
   "tmux-failed": 500,
 };
 
@@ -226,11 +233,11 @@ function resumeRoute(ctx: Ctx, id: string): Response {
   if (session.status !== "ended") return json({ error: "the session is still running" }, 409);
   let args: string[];
   try {
-    args = resumeArgs(id);
+    args = resumeArgs(id, harnessOf(session));
   } catch (e) {
     return json({ error: (e as Error).message }, 400);
   }
-  return launchResponse(ctx, { name: resumeName(id), dir: session.cwd, args });
+  return launchResponse(ctx, { name: resumeName(id), dir: session.cwd, args, harness: harnessOf(session) });
 }
 
 async function postRoute(req: Request, url: URL, ctx: Ctx): Promise<Response> {
@@ -241,8 +248,20 @@ async function postRoute(req: Request, url: URL, ctx: Ctx): Promise<Response> {
     const dir = isRecord(body) ? body.dir : undefined;
     if (typeof dir !== "string") return json({ error: "dir is required" }, 400);
     if (name !== undefined && typeof name !== "string") return json({ error: "name must be text" }, 400);
+    const requestedHarness = isRecord(body) ? body.harness : undefined;
+    if (requestedHarness !== undefined && !isHarnessId(requestedHarness)) return json({ error: "unknown harness" }, 400);
+    const settings = requestedHarness === undefined ? ctx.deps.settings?.read() : undefined;
+    const configuredHarness = isRecord(settings) ? settings.defaultHarness : undefined;
+    const preferred = isHarnessId(configuredHarness) ? configuredHarness : DEFAULT_HARNESS;
+    const harness = requestedHarness ?? (ctx.deps.bins && !ctx.deps.bins[preferred] ? DEFAULT_HARNESS : preferred);
+    if (ctx.deps.bins && !ctx.deps.bins[harness]) return json({ error: missingBinaryMessage(adapterFor(harness).launch.binName) }, 400);
+    const model = isRecord(body) ? body.model : undefined;
+    const effort = isRecord(body) ? body.effort : undefined;
+    const descriptor = adapterFor(harness).descriptor;
+    if (model !== undefined && (typeof model !== "string" || !descriptor.models.includes(model))) return json({ error: "invalid model" }, 400);
+    if (effort !== undefined && (typeof effort !== "string" || !descriptor.efforts.includes(effort))) return json({ error: "invalid effort" }, 400);
     // The name is optional: without one (or with only spaces) the session gets a random one.
-    return launchResponse(ctx, { name: name?.trim() ? name : randomSessionName(), dir });
+    return launchResponse(ctx, { name: name?.trim() ? name : randomSessionName(), dir, harness, ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) });
   }
   return notFound();
 }
@@ -398,6 +417,7 @@ const API_ROUTES: readonly ApiRoute[] = [
   ["POST", /^\/api\/sessions\/([^/]+)\/rename$/, (req, _url, ctx, match) => withId(match, (id) => renameRoute(req, ctx, id))],
   ["POST", /^\/api\/sessions\/([^/]+)\/group$/, (req, _url, ctx, match) => withId(match, (id) => sessionGroupRoute(req, ctx, id))],
   ["POST", /^\/api\/sessions\/([^/]+)\/resume$/, (_req, _url, ctx, match) => withId(match, (id) => resumeRoute(ctx, id))],
+  ["GET", /^\/api\/harnesses$/, (_req, _url, ctx) => json({ harnesses: HARNESS_IDS.map((id) => ({ id, installed: !!ctx.deps.bins?.[id] })) })],
   ["GET", /^\/api\/sessions$/, (_req, url, ctx) => sessionsRoute(url, ctx.deps.store)],
   ["GET", /^\/api\/metrics$/, (_req, url, ctx) => json(ctx.deps.metrics?.(clampDays(url.searchParams.get("days"))) ?? {})],
   ["GET", /^\/api\/usage$/, (_req, url, ctx) => ctx.deps.usage ? json(ctx.deps.usage(clampDays(url.searchParams.get("days")))) : json({ error: "usage is not available" }, 501)],
@@ -426,17 +446,18 @@ function sessionReadRoute(url: URL, store: Store, pathMatch: RegExpMatchArray): 
   if (!id || !session) return notFound();
   if (!match?.[2]) return json({ session });
   // The path came from the session's own hooks; only a transcript (.jsonl) is ever read.
-  const transcript = session.transcriptPath?.endsWith(".jsonl") ? session.transcriptPath : undefined;
+  const transcriptAdapter = adapterFor(session).transcript;
+  const transcript = transcriptAdapter && session.transcriptPath?.endsWith(".jsonl") ? session.transcriptPath : undefined;
   if (match[2] === "/document") {
     const result = readDocument(transcript, url.searchParams.get("path") ?? "");
     return json(result.body, result.status);
   }
-  if (match[2] === "/replies") return json(transcript ? transcriptTimeline(transcript).details : { replies: {}, said: {}, errors: {}, agents: {} });
+  if (match[2] === "/replies") return json(transcript && transcriptAdapter ? transcriptAdapter.timeline(transcript).details : { replies: {}, said: {}, errors: {}, agents: {} });
   if (match[2] === "/timeline") {
-    if (!transcript || !existsSync(transcript)) return json({ events: store.eventsFor(id, clampLimit(url.searchParams.get("limit") ?? "500")), hasOlder: false, source: "hooks" });
+    if (!transcript || !transcriptAdapter || !existsSync(transcript)) return json({ events: store.eventsFor(id, clampLimit(url.searchParams.get("limit") ?? "500")), hasOlder: false, source: "hooks" });
     const raw = Number(url.searchParams.get("turns") ?? 20);
     const count = Number.isFinite(raw) ? Math.min(1000, Math.max(1, Math.floor(raw))) : 20;
-    const win = lastTurns(transcriptTimeline(transcript).events, count);
+    const win = lastTurns(transcriptAdapter.timeline(transcript).events, count);
     const ids = new Set(win.promptIds);
     const extra = store.hookExtrasSince(id, win.events[0]?.ts ?? "", 5000).filter((e) =>
       isRecord(e.payload) && typeof e.payload.prompt_id === "string" && ids.has(e.payload.prompt_id));
@@ -444,7 +465,7 @@ function sessionReadRoute(url: URL, store: Store, pathMatch: RegExpMatchArray): 
     return json({ events, hasOlder: win.hasOlder, source: "transcript" });
   }
   if (match[2] === "/artifacts") return json({ artifacts: transcript ? detectArtifacts(transcript) : [] });
-  if (match[2] === "/skills") return json({ skills: sessionSkills(transcript, session.cwd) });
+  if (match[2] === "/skills") return json({ skills: transcriptAdapter ? transcriptAdapter.skills(transcript, session.cwd) : sessionSkills(undefined, session.cwd) });
   return json({ events: store.eventsFor(id, clampLimit(url.searchParams.get("limit"))) });
 }
 
@@ -464,6 +485,10 @@ function terminalUpgrade(req: Request, url: URL, server: Server<WsData>, ctx: Ct
   if (req.method !== "GET") return json({ error: "method not allowed" }, 405);
   const target = kind === "sessions" ? sessionTarget(ctx.deps.store, key) : launchTarget(ctx, key);
   if (target instanceof Response) return target;
+  if (kind === "sessions") {
+    const problem = bindingProblem(ctx.deps.store, ctx.deps.store.getSession(key), target, ctx.deps.probe ?? realProbe);
+    if (problem) return json({ error: problem.error }, problem.status);
+  }
   if (!isPaneId(target.pane)) return json({ error: "invalid tmux pane" }, 400);
   const sock = checkSocket(target.sock, t.uid);
   if (!sock.ok) return json({ error: `tmux socket rejected (${sock.reason})` }, 409);

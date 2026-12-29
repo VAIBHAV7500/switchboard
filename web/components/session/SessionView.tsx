@@ -9,6 +9,7 @@ import { ApprovalSection, answerableHere } from "../ApprovalSection";
 import { ActivitySection, SubagentsBlock, TasksBlock } from "./ActivitySection";
 import { DetailsSection } from "./DetailsSection";
 import { SessionArtifacts } from "./SessionArtifacts";
+import { descriptorFor } from "../../../src/core/harnesses";
 import { SessionHeader, type ResumeState } from "./SessionHeader";
 import { TabList, TabPanel, tabId } from "./Tabs";
 import { TerminalTab } from "./TerminalTab";
@@ -87,7 +88,7 @@ export function SessionView(p: Props) {
     activity: <ActivitySection session={s} events={p.events} now={p.now} canLoadMore={p.canLoadMoreEvents} onMoreEvents={p.onMoreEvents} progress={!wide} surface={p.layout === "modal" ? "background" : "card"} />,
     terminal: <TerminalTab session={s} shown={active === "terminal"} />,
     usage: <UsageSection session={s} now={p.now} />,
-    artifacts: <SessionArtifacts key={s.sessionId} detected={detected} now={p.now} sessionId={s.sessionId} openDocument={openDocument} onReadDocument={readDocument} onCloseDocument={() => setOpened(null)} />,
+    artifacts: <SessionArtifacts key={s.sessionId} label={descriptorFor(s).shortLabel} detected={detected} now={p.now} sessionId={s.sessionId} openDocument={openDocument} onReadDocument={readDocument} onCloseDocument={() => setOpened(null)} />,
     details: <DetailsSection session={s} now={p.now} />,
   };
   // Activity's sticky footer ends the panel; Chrome sticks inside the scroller's padding, leaving content visible beneath it.
@@ -113,7 +114,7 @@ export function SessionView(p: Props) {
     document.getElementById(tabId(base, "artifacts"))?.focus();
   };
   const pane: { id: string; node: ReactNode; hidden?: boolean }[] = [
-    { id: "artifacts", node: <SessionArtifacts key={s.sessionId} detected={detected} now={p.now} contained onOpenTab={openArtifacts} onReadDocument={readDocument} />, hidden: active === "artifacts" },
+    { id: "artifacts", node: <SessionArtifacts key={s.sessionId} label={descriptorFor(s).shortLabel} detected={detected} now={p.now} contained onOpenTab={openArtifacts} onReadDocument={readDocument} />, hidden: active === "artifacts" },
     ...(progress ? [{ id: "progress", node: progress }] : []),
     { id: "usage", node: sections.usage },
   ];
