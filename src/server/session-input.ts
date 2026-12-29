@@ -1,6 +1,8 @@
 import type { SessionState } from "../core/types";
 import { adapterFor } from "../harness/registry";
 import type { Store } from "./db";
+import { currentBinding } from "./ingest";
+import { realProbe } from "./liveness";
 import type { TermTarget, Ctx } from "./http";
 import { captureCommand, checkSocket, enterCommand, imagesInInputBox, isPaneId, promptInputCommands, type InputAttachment } from "./tmux";
 
@@ -29,21 +31,25 @@ const inputQueues = new Map<string, Promise<void>>();
 
 /** Type into a session using the same terminal guards as the dashboard. */
 export async function typeMessage(deps: { store: Store; terminal: Pick<NonNullable<Ctx["deps"]["terminal"]>, "run" | "uid">; waitMs?: number; pollMs?: number; sleep?: (ms: number) => Promise<void> }, id: string, text: string, attachments: InputAttachment[] = []): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
-  const resolved = resolveSessionTarget(deps.store.getSession(id), id);
+  const initial = deps.store.getSession(id);
+  const resolved = resolveSessionTarget(initial, id);
   if (!resolved.ok) return resolved;
+  const binding = initial?.binding;
   const target = resolved.target;
   const key = `${target.sock}\n${target.pane}`;
   const previous = inputQueues.get(key) ?? Promise.resolve();
-  const result = previous.then(() => typeMessageInTarget(deps, id, text, attachments, target));
+  const result = previous.then(() => typeMessageInTarget(deps, id, text, attachments, target, binding));
   const tail = result.then(() => {}, () => {});
   inputQueues.set(key, tail);
   void tail.then(() => { if (inputQueues.get(key) === tail) inputQueues.delete(key); });
   return result;
 }
 
-async function typeMessageInTarget(deps: { store: Store; terminal: Pick<NonNullable<Ctx["deps"]["terminal"]>, "run" | "uid">; waitMs?: number; pollMs?: number; sleep?: (ms: number) => Promise<void> }, id: string, text: string, attachments: InputAttachment[], target: TermTarget): Promise<{ ok: true } | Problem> {
+async function typeMessageInTarget(deps: { store: Store; terminal: Pick<NonNullable<Ctx["deps"]["terminal"]>, "run" | "uid">; waitMs?: number; pollMs?: number; sleep?: (ms: number) => Promise<void> }, id: string, text: string, attachments: InputAttachment[], target: TermTarget, binding: SessionState["binding"]): Promise<{ ok: true } | Problem> {
   const resolved = resolveSessionTarget(deps.store.getSession(id), id);
   if (!resolved.ok) return resolved;
+  const current = deps.store.getSession(id);
+  if (binding && (current?.binding?.tuiId !== binding.tuiId || current.binding.generation !== binding.generation)) return { ok: false, status: 409, error: "the session binding changed; send again" };
   if (resolved.target.sock !== target.sock || resolved.target.pane !== target.pane) return { ok: false, status: 409, error: "the session's tmux target changed; send again" };
   if (!isPaneId(target.pane)) return { ok: false, status: 400, error: "invalid tmux pane" };
   const sock = checkSocket(target.sock, deps.terminal.uid);
@@ -64,6 +70,12 @@ async function typeMessageInTarget(deps: { store: Store; terminal: Pick<NonNulla
       if (screen.code === 0 && (imagesInInputBox(screen.stdout) ?? -1) >= baseline + imageCount) break;
     }
   }
+  if (binding) {
+    const latest = deps.store.getSession(id);
+    if (latest?.binding?.tuiId !== binding.tuiId || latest.binding.generation !== binding.generation) return { ok: false, status: 409, error: "the session binding changed; send again" };
+    const finalGuard = typingProblem(deps, id, target);
+    if (finalGuard) return { ok: false, ...finalGuard };
+  }
   const result = deps.terminal.run(enterCommand(target.sock, target.pane));
   if (result.code !== 0) return { ok: false, status: 502, error: `could not type into the session (${result.stderr.trim() || `tmux exit ${result.code}`})` };
   return { ok: true };
@@ -71,6 +83,7 @@ async function typeMessageInTarget(deps: { store: Store; terminal: Pick<NonNulla
 
 export function typingProblem(deps: { store: Store; terminal: Pick<NonNullable<Ctx["deps"]["terminal"]>, "run" | "uid"> }, id: string, target: TermTarget): { status: number; error: string } | undefined {
   const session = deps.store.getSession(id);
+  if (session?.harness === "opencode" && (!currentBinding(deps.store, session) || !session.pid || !realProbe.alive(session.pid) || (session.pidStartedAt && realProbe.startTime(session.pid) !== session.pidStartedAt) || session.tmuxSocket !== target.sock || session.tmuxPane !== target.pane)) return { status: 409, error: "the session has no current live terminal binding" };
   if (session?.status === "needs_approval") return { status: 409, error: "the session is showing an approval prompt; answer it first" };
   const run = deps.terminal.run;
   const mode = run(["-S", target.sock, "display-message", "-p", "-t", target.pane, "#{pane_in_mode}"]);

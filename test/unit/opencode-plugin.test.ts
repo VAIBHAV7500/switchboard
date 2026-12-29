@@ -1,0 +1,219 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import tui from "../../harness-plugins/opencode/switchboard-tui";
+import { waitForPermission } from "../../harness-plugins/opencode/switchboard";
+
+const oldHome = process.env.SWITCHBOARD_HOME;
+let home = "";
+function setup() {
+  home = mkdtempSync(join(tmpdir(), "sb-opencode-"));
+  process.env.SWITCHBOARD_HOME = home;
+}
+function records() {
+  const dir = join(home, "spool");
+  return readFileSync(join(dir, readdirSync(dir)[0]!), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+}
+afterEach(() => { if (oldHome === undefined) delete process.env.SWITCHBOARD_HOME; else process.env.SWITCHBOARD_HOME = oldHome; if (home) rmSync(home, { recursive: true, force: true }); });
+
+test("TUI show, navigation and cleanup publish ordered bindings", async () => {
+  setup();
+  let sessionID = "ses_one";
+  const cleanup = tui.setup({ ui: { router: { current: () => ({ type: "session", sessionID }) } } });
+  sessionID = "ses_two";
+  await Bun.sleep(300);
+  cleanup();
+  const lines = records();
+  expect(lines.map((r) => [r.payload.event, r.payload.session_id, r.payload.generation])).toEqual([
+    ["show", "ses_one", 1], ["detach", "ses_one", 2], ["show", "ses_two", 3], ["detach", "ses_two", 4],
+  ]);
+  expect(new Set(lines.map((r) => r.payload.tui_id)).size).toBe(1);
+  expect(lines.every((r) => r.kind === "binding" && r.pid === process.pid)).toBe(true);
+});
+
+test("web permission replies once and closes its approval", async () => {
+  setup();
+  mkdirSync(join(home, "approvals"));
+  writeFileSync(join(home, "approvals", ".alive"), "{}");
+  writeFileSync(join(home, "config.json"), '{"webApprovals":true}');
+  const replies: unknown[] = [];
+  const waiting = waitForPermission({ id: "per_1", sessionID: "ses_1", action: "bash", resources: ["ls"] }, "/project", { reply: async (input) => { replies.push(input); } }, () => false);
+  const first = records()[0];
+  writeFileSync(join(home, "approvals", `${first.payload.request_id}.json`), '{"behavior":"allow"}');
+  await waiting;
+  expect(replies).toEqual([{ sessionID: "ses_1", requestID: "per_1", decision: "once" }]);
+  expect(records().map((r) => r.payload.event)).toEqual(["waiting", "ended"]);
+  expect(records()[1].payload.outcome).toBe("resolved");
+});
+
+test("a terminal reply cancels the dashboard wait", async () => {
+  setup();
+  mkdirSync(join(home, "approvals"));
+  writeFileSync(join(home, "approvals", ".alive"), "{}");
+  writeFileSync(join(home, "config.json"), '{"webApprovals":true}');
+  let cancelled = false;
+  const replies: unknown[] = [];
+  const waiting = waitForPermission({ id: "per_1", sessionID: "ses_1", action: "bash", resources: [] }, "/project", { reply: async (input) => { replies.push(input); } }, () => cancelled);
+  cancelled = true;
+  await waiting;
+  expect(replies).toEqual([]);
+  expect(records()[1].payload.outcome).toBe("resolved");
+});
+
+test("oversized native events retain identifying correlation fields", async () => {
+  setup();
+  const { write } = await import("../../harness-plugins/opencode/switchboard");
+  write({ type: "tool.execute.before", data: { sessionID: "ses_1", messageID: "msg_1", id: "call_1", tool: "bash", input: Array(100).fill("x".repeat(2000)) } });
+  expect(records()[0].payload).toEqual({ type: "tool.execute.before", data: { sessionID: "ses_1", messageID: "msg_1", id: "call_1", tool: "bash" }, truncated: true });
+});
+
+test("other native permission actions can be answered with denial feedback", async () => {
+  setup();
+  mkdirSync(join(home, "approvals"));
+  writeFileSync(join(home, "approvals", ".alive"), "{}");
+  writeFileSync(join(home, "config.json"), '{"webApprovals":true}');
+  const replies: unknown[] = [];
+  const waiting = waitForPermission({ id: "per_2", sessionID: "ses_1", action: "custom", resources: [] }, "/project", { reply: async (input) => { replies.push(input); } }, () => false);
+  const first = records()[0];
+  expect(first.payload.native_request_id).toBe("per_2");
+  expect(first.payload.hook_caps).toEqual(["deny_message"]);
+  writeFileSync(join(home, "approvals", `${first.payload.request_id}.json`), JSON.stringify({ behavior: "deny", message: "Please revise" }));
+  await waiting;
+  expect(replies).toEqual([{ sessionID: "ses_1", requestID: "per_2", decision: "reject", message: "Please revise" }]);
+});
+
+
+test("strings are recursively shortened before writing", async () => {
+  setup();
+  const { write } = await import("../../harness-plugins/opencode/switchboard");
+  write({ type: "example", data: { text: "x".repeat(2100), nested: ["y".repeat(2100)] } });
+  expect(records()[0].payload.data.text).toEndWith("…[+100 chars]");
+  expect(records()[0].payload.data.nested[0]).toEndWith("…[+100 chars]");
+});
+
+test("oversized event fallback retains location and permission source", async () => {
+  setup();
+  const { write } = await import("../../harness-plugins/opencode/switchboard");
+  write({ type: "permission.asked", data: { sessionID: "ses_1", id: "per_1", location: { directory: "/project" }, source: { type: "tool", messageID: "msg_1", id: "call_1" }, data: Array(100).fill("x".repeat(2000)) } });
+  expect(records()[0].payload.data).toEqual({ sessionID: "ses_1", id: "per_1", location: { directory: "/project" }, source: { type: "tool", messageID: "msg_1", id: "call_1" } });
+});
+
+test("a malformed event does not stop the server subscription", async () => {
+  setup();
+  const { default: server } = await import("../../harness-plugins/opencode/switchboard");
+  const malformed = { get type(): string { throw new Error("bad event"); }, data: {} };
+  async function* events() { yield malformed; yield { type: "session.idle", data: { sessionID: "ses_1" } }; }
+  const cleanup = await server.setup({ location: { directory: "/project" }, event: { subscribe: events }, session: { hook: async () => {} }, tool: { hook: async () => {} }, permission: { reply: async () => {} } });
+  await Bun.sleep(50);
+  cleanup();
+  expect(records().some((r) => r.payload.type === "session.idle")).toBe(true);
+});
+
+test("TUI router failures and cleanup remain safe", () => {
+  setup();
+  const cleanup = tui.setup({ ui: { router: { current: () => { throw new Error("router"); } } } });
+  expect(() => cleanup()).not.toThrow();
+});
+
+test("disabled web approvals do not create a dashboard request", async () => {
+  setup();
+  mkdirSync(join(home, "approvals"));
+  writeFileSync(join(home, "approvals", ".alive"), "{}");
+  writeFileSync(join(home, "config.json"), '{"webApprovals":false}');
+  const replies: unknown[] = [];
+  await waitForPermission({ id: "per_1", sessionID: "ses_1", action: "bash", resources: [] }, "/project", { reply: async (input) => { replies.push(input); } }, () => false);
+  expect(replies).toEqual([]);
+  expect(readdirSync(home)).not.toContain("spool");
+});
+
+test("a stale heartbeat leaves the permission to OpenCode", async () => {
+  setup();
+  mkdirSync(join(home, "approvals"));
+  writeFileSync(join(home, "approvals", ".alive"), "{}");
+  writeFileSync(join(home, "config.json"), '{"webApprovals":true}');
+  const originalNow = Date.now;
+  try {
+    Date.now = () => originalNow() + 60_000;
+    const replies: unknown[] = [];
+    await waitForPermission({ id: "per_1", sessionID: "ses_1", action: "bash", resources: [] }, "/project", { reply: async (input) => { replies.push(input); } }, () => false);
+    expect(replies).toEqual([]);
+    expect(readdirSync(home)).not.toContain("spool");
+  } finally { Date.now = originalNow; }
+});
+
+test("permission expiry closes the dashboard request without a reply", async () => {
+  setup();
+  mkdirSync(join(home, "approvals"));
+  writeFileSync(join(home, "approvals", ".alive"), "{}");
+  writeFileSync(join(home, "config.json"), '{"webApprovals":true}');
+  const originalNow = Date.now;
+  const start = originalNow();
+  let calls = 0;
+  try {
+    Date.now = () => ++calls <= 2 ? start : start + 600_001;
+    const replies: unknown[] = [];
+    await waitForPermission({ id: "per_1", sessionID: "ses_1", action: "bash", resources: [] }, "/project", { reply: async (input) => { replies.push(input); } }, () => false);
+    expect(replies).toEqual([]);
+    expect(records().map((r) => [r.payload.event, r.payload.outcome])).toEqual([["waiting", undefined], ["ended", "timeout"]]);
+  } finally { Date.now = originalNow; }
+});
+
+test("an already replied permission ignores a dashboard decision", async () => {
+  setup();
+  mkdirSync(join(home, "approvals"));
+  writeFileSync(join(home, "approvals", ".alive"), "{}");
+  writeFileSync(join(home, "config.json"), '{"webApprovals":true}');
+  const replies: unknown[] = [];
+  const waiting = waitForPermission({ id: "per_1", sessionID: "ses_1", action: "bash", resources: [] }, "/project", { reply: async (input) => { replies.push(input); } }, () => true);
+  await waiting;
+  expect(replies).toEqual([]);
+  expect(records().map((r) => [r.payload.event, r.payload.outcome])).toEqual([["waiting", undefined], ["ended", "resolved"]]);
+});
+
+test("TUI periodically refreshes a binding with a new generation", async () => {
+  setup();
+  const originalNow = Date.now;
+  let now = originalNow();
+  try {
+    Date.now = () => now;
+    const cleanup = tui.setup({ ui: { router: { current: () => ({ type: "session", sessionID: "ses_1" }) } } });
+    now += 30_001;
+    await Bun.sleep(300);
+    cleanup();
+    expect(records().map((r) => [r.payload.event, r.payload.generation])).toEqual([["show", 1], ["show", 2], ["detach", 3]]);
+  } finally { Date.now = originalNow; }
+});
+
+test("server filters unrelated events and deduplicates pending permissions", async () => {
+  setup();
+  mkdirSync(join(home, "approvals"));
+  writeFileSync(join(home, "approvals", ".alive"), "{}");
+  writeFileSync(join(home, "config.json"), '{"webApprovals":true}');
+  const { default: server } = await import("../../harness-plugins/opencode/switchboard");
+  const request = { id: "per_1", sessionID: "ses_1", action: "bash", resources: [] };
+  async function* events() {
+    yield { type: "session.text.delta", data: { sessionID: "ses_1", text: "unneeded" } };
+    yield { type: "permission.asked", data: request };
+    yield { type: "permission.asked", data: request };
+    yield { type: "permission.replied", data: { requestID: "per_1", sessionID: "ses_1", reply: "once" } };
+  }
+  const cleanup = await server.setup({ location: { directory: "/project" }, event: { subscribe: events }, session: { hook: async () => {} }, tool: { hook: async () => {} }, permission: { reply: async () => {} } });
+  await Bun.sleep(350);
+  cleanup();
+  const lines = records();
+  expect(lines.some((r) => r.payload.type === "session.text.delta")).toBe(false);
+  expect(lines.filter((r) => r.kind === "approval" && r.payload.event === "waiting")).toHaveLength(1);
+  expect(lines.filter((r) => r.kind === "approval" && r.payload.event === "ended")).toHaveLength(1);
+});
+
+
+test("server forwards execution failures", async () => {
+  setup();
+  const { default: server } = await import("../../harness-plugins/opencode/switchboard");
+  async function* events() { yield { type: "session.execution.failed", data: { sessionID: "ses_1" } }; }
+  const cleanup = await server.setup({ location: { directory: "/project" }, event: { subscribe: events }, session: { hook: async () => {} }, tool: { hook: async () => {} }, permission: { reply: async () => {} } });
+  await Bun.sleep(30);
+  cleanup();
+  expect(records().map((r) => r.payload.type)).toEqual(["session.execution.failed"]);
+});
