@@ -15,13 +15,14 @@ const ICONS: Record<IconName, LucideIcon> = {
   "circle-slash": CircleSlash,
 };
 
-export function StatusBadge({ status }: { status: SessionStatus }) {
+/** In a tight row (pass `min-w-0`), the label ellipsizes before the row wraps; the icon keeps its size. */
+export function StatusBadge({ status, className }: { status: SessionStatus; className?: string }) {
   const meta = STATUS_META[status];
   const Icon = ICONS[meta.icon];
   return (
-    <Badge variant={meta.tone} data-status-badge={status}>
-      <Icon aria-hidden="true" className={cn(status === "working" && "motion-safe:animate-spin")} />
-      {meta.label}
+    <Badge variant={meta.tone} data-status-badge={status} title={meta.label} className={className}>
+      <Icon aria-hidden="true" className={cn("shrink-0", status === "working" && "motion-safe:animate-spin")} />
+      <span className="truncate">{meta.label}</span>
     </Badge>
   );
 }
