@@ -1,0 +1,1 @@
+{"name":"switchboard-opencode","version":"1.0.0","type":"module","exports":{"./server":"./switchboard.ts","./tui":"./switchboard-tui.ts"}}

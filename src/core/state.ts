@@ -126,7 +126,7 @@ const onSessionStart: Handler = (s, p, rec) => {
 
 const onPermissionRequest: Handler = (s, p, rec) => {
   const toolName = str(p, ["tool_name"]) ?? "tool";
-  const pendingPermission = { toolName, summary: summarizeTool(toolName, getPath(p, ["tool_input"])), since: rec.ts, toolUseId: str(p, ["tool_use_id"]), agentId: str(p, ["agent_id"]) };
+  const pendingPermission = { toolName, summary: summarizeTool(toolName, getPath(p, ["tool_input"])), since: rec.ts, requestId: str(p, ["request_id"]), toolUseId: str(p, ["tool_use_id"]), agentId: str(p, ["agent_id"]) };
   return setStatus({ ...s, pendingPermission }, "needs_approval", rec.ts);
 };
 
@@ -155,7 +155,11 @@ const HANDLERS: Record<string, Handler> = {
   Notification: onNotification,
   PostToolUse: toolDone,
   PostToolUseFailure: toolDone,
-  PermissionDenied: toolDone,
+  PermissionDenied: (s, p, rec) => {
+    const requestId = str(p, ["request_id"]);
+    if (requestId) return requestId === s.pendingPermission?.requestId ? setStatus({ ...s, pendingPermission: undefined }, "working", rec.ts) : s;
+    return toolDone(s, p, rec);
+  },
   Stop: (s, p, rec) =>
     setStatus(
       { ...s, lastMessage: clipOptional(str(p, ["last_assistant_message"]), MESSAGE_MAX) ?? s.lastMessage, currentActivity: undefined, narration: undefined, narrationTs: undefined, narrationToolsAgo: undefined, pendingPermission: undefined },

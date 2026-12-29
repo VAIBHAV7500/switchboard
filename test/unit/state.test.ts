@@ -78,6 +78,17 @@ describe("applyEvent — state table", () => {
     expect(s.pendingPermission?.toolName).toBe("Bash");
   });
 
+  test("permission denial with a request ID only clears its matching request", () => {
+    const request = ev("PermissionRequest", 1, { tool_name: "Bash", request_id: "per_1" });
+    const unmatched = run(request, ev("PermissionDenied", 2, { request_id: "per_2" }));
+    expect(unmatched.status).toBe("needs_approval");
+    expect(unmatched.pendingPermission?.requestId).toBe("per_1");
+    const matched = run(request, ev("PermissionDenied", 2, { request_id: "per_1" }));
+    expect(matched.status).toBe("working");
+    expect(matched.pendingPermission).toBeUndefined();
+    expect(run(ev("Stop", 1), ev("PermissionDenied", 2, { request_id: "per_1" })).status).toBe("waiting_for_input");
+  });
+
   test("Stop (fixture) → waiting_for_input with the last assistant message", () => {
     const stop = fixture("Stop");
     const s = run(ev("UserPromptSubmit", 1), ev("PreToolUse", 2, { tool_name: "Bash" }), fx("Stop", 3));

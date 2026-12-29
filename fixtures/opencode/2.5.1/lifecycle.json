@@ -1,0 +1,32 @@
+[
+  {
+    "id": "evt_created_1", "type": "session.created", "created": 1767225600000,
+    "durable": { "aggregateID": "ses_example", "seq": 1, "version": 1 },
+    "data": { "sessionID": "ses_example", "projectID": "prj_example", "location": { "directory": "/work" }, "slug": "example", "title": "Example", "version": "2.5.1" }
+  },
+  {
+    "type": "session.prompt",
+    "data": { "sessionID": "ses_example", "messageID": "msg_user", "prompt": { "text": "Inspect files" }, "delivery": "steer" }
+  },
+  {
+    "type": "tool.execute.before",
+    "data": { "sessionID": "ses_example", "messageID": "msg_assistant", "id": "call_1", "tool": "bash", "agent": "build", "codemode": false, "input": { "command": "pwd" } }
+  },
+  {
+    "id": "evt_permission_1", "type": "permission.asked", "created": 1767225603000,
+    "data": { "id": "per_1", "sessionID": "ses_example", "action": "bash", "resources": ["pwd"], "source": { "type": "tool", "messageID": "msg_assistant", "id": "call_1" } }
+  },
+  {
+    "type": "tool.execute.after",
+    "data": { "sessionID": "ses_example", "messageID": "msg_assistant", "id": "call_1", "tool": "bash", "agent": "build", "codemode": false, "input": { "command": "pwd" }, "status": "completed", "result": { "content": [{ "type": "text", "text": "/work" }] } }
+  },
+  {
+    "id": "evt_idle_1", "type": "session.idle", "created": 1767225605000,
+    "data": { "sessionID": "ses_example" }
+  },
+  {
+    "id": "evt_deleted_1", "type": "session.deleted", "created": 1767225606000,
+    "durable": { "aggregateID": "ses_example", "seq": 2, "version": 2 },
+    "data": { "sessionID": "ses_example" }
+  }
+]

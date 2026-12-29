@@ -20,7 +20,7 @@ export interface SpoolRecord {
   /**
    * Not hook events: "status" is a statusline sample (cost/context/quota), "approval" a permission request waiting for (or released from) a dashboard decision.
    */
-  kind?: "status" | "approval";
+  kind?: "status" | "approval" | "binding";
   payload: unknown;
   parseError?: string;
 }
@@ -29,6 +29,7 @@ export interface PendingPermission {
   toolName: string;
   summary: string;
   since: string;
+  requestId?: string;
   toolUseId?: string;
   agentId?: string;
 }
@@ -123,6 +124,8 @@ export interface SessionState {
   permissionMode?: string;
   pid?: number;
   pidStartedAt?: string;
+  /** Current OpenCode TUI binding, when exactly one TUI shows this session. */
+  binding?: { tuiId: string; generation: number };
   tmuxSocket?: string;
   tmuxPane?: string;
   transcriptPath?: string;

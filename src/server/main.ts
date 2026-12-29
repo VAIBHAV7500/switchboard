@@ -291,7 +291,7 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
     store, afk: afkState, afkReplies: () => runtimeSettings().afkReplies,
     sharedSlack: () => !!integrations.status().find((status) => status.kind === "slack")?.warning,
     channel: (kind) => integrations.channel(kind),
-    type: (id, text) => typeMessage({ store, terminal: { run: runTmux, uid: process.getuid?.() } }, id, text),
+    type: (id, text) => typeMessage({ store, terminal: { run: runTmux, uid: process.getuid?.() }, probe: realProbe }, id, text),
     log: (message) => console.log(message),
   });
   commands = createCommands({

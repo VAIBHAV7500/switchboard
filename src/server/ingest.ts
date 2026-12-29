@@ -14,6 +14,7 @@ import type { Store } from "./db";
 import { realEnrich, type Enricher } from "./enrich";
 import { adapterFor, adapterForRecord } from "../harness/registry";
 import { applyStatusRecord } from "./usage";
+import { applyBinding, refreshBinding } from "./bindings";
 
 export interface IngestResult {
   lines: number;
@@ -285,6 +286,7 @@ function applyRecord(store: Store, rec: SpoolRecord, git: Map<string, GitInfo>, 
   }
   store.putSession(next);
   changed.add(sessionId);
+  if (adapterFor(next).identity === "binding") refreshBinding(store, sessionId, changed);
   return true;
 }
 
@@ -302,6 +304,7 @@ function applyAny(ctx: Context, rec: SpoolRecord, git: Map<string, GitInfo>): bo
     if (applied) ctx.acc.hookEvents++;
     return applied;
   }
+  if (rec.kind === "binding") return applyBinding(ctx.store, rec, ctx.changed);
   if (rec.kind === "status") return applyStatus(ctx.store, rec, ctx.changed, ctx.acc);
   if (rec.kind === "approval") {
     const approval = applyApprovalRecord(ctx.store, rec);
