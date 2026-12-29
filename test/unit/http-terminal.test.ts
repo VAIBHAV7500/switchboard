@@ -116,6 +116,16 @@ beforeEach(() => {
 
 afterEach(() => server.stop(true));
 
+test("non-transcript harnesses cannot expose a stored Claude transcript through artifact routes", async () => {
+  const path = join(tmp(), "fake.jsonl");
+  writeFileSync(path, JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Write", input: { file_path: "/tmp/probe.md" } }] } }) + "\n");
+  store.putSession(session({ sessionId: "codex-gate", harness: "codex", transcriptPath: path }));
+  const artifacts = await fetch(`${base()}/api/sessions/codex-gate/artifacts`, { headers: headers() });
+  expect(await artifacts.json()).toEqual({ artifacts: [] });
+  const document = await fetch(`${base()}/api/sessions/codex-gate/document?path=${encodeURIComponent("/tmp/probe.md")}`, { headers: headers() });
+  expect(document.status).toBe(404);
+});
+
 describe("terminal websocket: who may connect", () => {
   test("needs a sign-in (not ?token=) and a same-origin Origin", async () => {
     expect((await fetch(`${base()}${termPath("live")}`, { headers: { Origin: base() } })).status).toBe(401);
@@ -280,6 +290,17 @@ describe("launching", () => {
     expect(launches[0]?.name).toBe("demo");
   });
 
+  test("reports installed harnesses and rejects unknown or missing binaries", async () => {
+    server.stop(true);
+    start({ bins: { claude: "/bin/claude" } });
+    const response = await fetch(`${base()}/api/harnesses`, { headers: headers() });
+    expect(await response.json()).toEqual({ harnesses: [
+      { id: "claude", installed: true }, { id: "codex", installed: false }, { id: "opencode", installed: false },
+    ] });
+    expect((await post("/api/sessions", JSON.stringify({ dir: "/w", harness: "bogus" }))).status).toBe(400);
+    expect((await post("/api/sessions", JSON.stringify({ dir: "/w", harness: "codex" }))).status).toBe(400);
+  });
+
   test("POST /api/sessions refuses a name that isn't text, and still needs a folder", async () => {
     const bad = await post("/api/sessions", JSON.stringify({ name: 42, dir: "~/repo" }));
     expect(bad.status).toBe(400);
@@ -308,7 +329,7 @@ describe("launching", () => {
       [new LaunchError("invalid-dir", "Folder not found: /nope"), 400],
       [new LaunchError("invalid-name", "bad"), 400],
       [new LaunchError("exists", "A tmux session named sb-x already exists"), 409],
-      [new LaunchError("no-claude", "not found"), 500],
+      [new LaunchError("no-binary", "not found"), 500],
       [new Error("boom"), 500],
     ];
     for (const [error, expected] of cases) {
@@ -356,7 +377,7 @@ describe("launching", () => {
   test("resume: ended sessions only, in their folder, with --resume <id>", async () => {
     const res = await post(`/api/sessions/${SESSION_ID}/resume`);
     expect(res.status).toBe(201);
-    expect(launches).toEqual([{ name: "resume-0f8e2c4a", dir: "/work/repo", args: ["--resume", SESSION_ID] }]);
+    expect(launches).toEqual([{ name: "resume-0f8e2c4a", dir: "/work/repo", harness: "claude", args: ["--resume", SESSION_ID] }]);
     expect((await post("/api/sessions/live/resume")).status).toBe(409);
     expect((await post("/api/sessions/unknown/resume")).status).toBe(404);
     store.putSession(session({ sessionId: "not-a-uuid!", status: "ended", endedAt: new Date().toISOString() }));

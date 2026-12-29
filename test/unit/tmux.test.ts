@@ -221,3 +221,11 @@ describe("inline image pastes", () => {
     expect(imagesInInputBox("no box [Image #1]")).toBeUndefined();
   });
 });
+
+
+test("owned sessions require the pane process to be an ancestor within three hops", () => {
+  const run: TmuxRun = () => ({ code: 0, stdout: "%3\t10\tsb-demo\n", stderr: "" });
+  const parents: Record<number, number> = { 40: 30, 30: 20, 20: 10 };
+  expect(ownedSessions(run, "/tmp/s", "%3", 40, (pid) => parents[pid])).toEqual(["sb-demo"]);
+  expect(ownedSessions(run, "/tmp/s", "%3", 50, (pid) => ({ 50: 40, ...parents })[pid])).toEqual([]);
+});

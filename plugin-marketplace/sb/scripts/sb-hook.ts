@@ -14,7 +14,7 @@ type Env = Record<string, string | undefined>;
 
 export const MAX_STRING = 2000;
 export const MAX_LINE_BYTES = 64 * 1024;
-const FALLBACK_KEYS = ["session_id", "hook_event_name", "cwd", "tool_name", "notification_type", "reason", "source"];
+const FALLBACK_KEYS = ["session_id", "hook_event_name", "cwd", "tool_name", "notification_type", "reason", "source", "tool_use_id", "prompt_id", "turn_id", "agent_id", "agent_type", "transcript_path", "model"];
 
 export interface TmuxInfo {
   socket: string;
@@ -25,6 +25,15 @@ export interface LineContext {
   ts: string;
   pid: number;
   env: Env;
+  harness?: string;
+}
+
+export function harnessArg(args: string[]): string {
+  const index = args.indexOf("--harness");
+  if (index === -1) return "claude";
+  const value = args[index + 1];
+  if (!value || value.startsWith("--")) throw new Error("--harness requires an id");
+  return value;
 }
 
 /** Use the configured data folder or the default Switchboard folder. */
@@ -71,7 +80,7 @@ function fallbackPayload(payload: unknown): Record<string, unknown> {
 /** Build one spool line (newline-terminated). Oversized lines keep only identifying fields. */
 export function buildLine(payload: unknown, ctx: LineContext, parseError?: string): string {
   const tmux = tmuxInfo(ctx.env);
-  const base = { v: 1, ts: ctx.ts, pid: ctx.pid, ...(tmux ? { tmux } : {}), ...(parseError ? { parseError } : {}) };
+  const base = { v: 1, ts: ctx.ts, pid: ctx.pid, ...(ctx.harness && ctx.harness !== "claude" ? { harness: ctx.harness } : {}), ...(tmux ? { tmux } : {}), ...(parseError ? { parseError } : {}) };
   const line = JSON.stringify({ ...base, payload: truncateStrings(payload) }) + "\n";
   if (Buffer.byteLength(line) <= MAX_LINE_BYTES) return line;
   return JSON.stringify({ ...base, payload: fallbackPayload(payload) }) + "\n";
@@ -92,7 +101,7 @@ async function main(): Promise<void> {
   const { payload, parseError } = parsePayload(raw);
   const dir = spoolDir();
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const line = buildLine(payload, { ts: now.toISOString(), pid: process.ppid, env: process.env }, parseError);
+  const line = buildLine(payload, { ts: now.toISOString(), pid: process.ppid, env: process.env, harness: harnessArg(process.argv.slice(2)) }, parseError);
   appendFileSync(spoolFile(dir, now), line, { mode: 0o600 });
 }
 

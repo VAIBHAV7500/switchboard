@@ -22,7 +22,7 @@ import { attachArgs, checkSocket, clampSize, isPaneId, paneLocation, webSessionN
 import { detectArtifacts } from "./detect-artifacts";
 import { readDocument } from "./document";
 import { PickerBusyError, type FolderPicker } from "./folder-picker";
-import { harnessOf } from "../core/harnesses";
+import { HARNESS_IDS, harnessOf, isHarnessId, type HarnessId } from "../core/harnesses";
 import { adapterFor } from "../harness/registry";
 import { lastTurns } from "./timeline";
 import { sessionSkills } from "./skills";
@@ -39,6 +39,7 @@ export interface TerminalDeps {
   env: Record<string, string>;
   /** Owner the tmux socket must have; defaults to the current user. */
   uid?: number;
+  parentPid?: (pid: number) => number | undefined;
 }
 
 export interface HttpDeps {
@@ -54,6 +55,7 @@ export interface HttpDeps {
   /** Today's spend, daily totals and open quota windows for the last `days` days. */
   usage?: (days: number) => UsageSummary;
   launch?: (req: LaunchRequest) => LaunchResult;
+  bins?: Partial<Record<HarnessId, string>>;
   /** Where dashboard decisions for waiting permission hooks go ($SWITCHBOARD_HOME/approvals); without it the approval routes answer 501. */
   approvalsDir?: string;
   terminal?: TerminalDeps;
@@ -140,7 +142,7 @@ const LAUNCH_STATUS: Record<LaunchErrorCode, number> = {
   "invalid-dir": 400,
   "invalid-session": 400,
   exists: 409,
-  "no-claude": 500,
+  "no-binary": 500,
   "tmux-failed": 500,
 };
 
@@ -229,7 +231,7 @@ function resumeRoute(ctx: Ctx, id: string): Response {
   } catch (e) {
     return json({ error: (e as Error).message }, 400);
   }
-  return launchResponse(ctx, { name: resumeName(id), dir: session.cwd, args });
+  return launchResponse(ctx, { name: resumeName(id), dir: session.cwd, args, harness: harnessOf(session) });
 }
 
 async function postRoute(req: Request, url: URL, ctx: Ctx): Promise<Response> {
@@ -240,8 +242,16 @@ async function postRoute(req: Request, url: URL, ctx: Ctx): Promise<Response> {
     const dir = isRecord(body) ? body.dir : undefined;
     if (typeof dir !== "string") return json({ error: "dir is required" }, 400);
     if (name !== undefined && typeof name !== "string") return json({ error: "name must be text" }, 400);
+    const harness = isRecord(body) ? body.harness : undefined;
+    if (harness !== undefined && !isHarnessId(harness)) return json({ error: "unknown harness" }, 400);
+    if (ctx.deps.bins && !ctx.deps.bins[harness ?? "claude"]) return json({ error: "harness is not installed" }, 400);
+    const model = isRecord(body) ? body.model : undefined;
+    const effort = isRecord(body) ? body.effort : undefined;
+    const descriptor = adapterFor(harness).descriptor;
+    if (model !== undefined && (typeof model !== "string" || !descriptor.models.includes(model))) return json({ error: "invalid model" }, 400);
+    if (effort !== undefined && (typeof effort !== "string" || !descriptor.efforts.includes(effort))) return json({ error: "invalid effort" }, 400);
     // The name is optional: without one (or with only spaces) the session gets a random one.
-    return launchResponse(ctx, { name: name?.trim() ? name : randomSessionName(), dir });
+    return launchResponse(ctx, { name: name?.trim() ? name : randomSessionName(), dir, ...(harness !== undefined ? { harness } : {}), ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) });
   }
   return notFound();
 }
@@ -388,6 +398,7 @@ const API_ROUTES: readonly ApiRoute[] = [
   ["POST", /^\/api\/sessions\/([^/]+)\/rename$/, (req, _url, ctx, match) => withId(match, (id) => renameRoute(req, ctx, id))],
   ["POST", /^\/api\/sessions\/([^/]+)\/group$/, (req, _url, ctx, match) => withId(match, (id) => sessionGroupRoute(req, ctx, id))],
   ["POST", /^\/api\/sessions\/([^/]+)\/resume$/, (_req, _url, ctx, match) => withId(match, (id) => resumeRoute(ctx, id))],
+  ["GET", /^\/api\/harnesses$/, (_req, _url, ctx) => json({ harnesses: HARNESS_IDS.map((id) => ({ id, installed: !!ctx.deps.bins?.[id] })) })],
   ["GET", /^\/api\/sessions$/, (_req, url, ctx) => sessionsRoute(url, ctx.deps.store)],
   ["GET", /^\/api\/metrics$/, (_req, url, ctx) => json(ctx.deps.metrics?.(clampDays(url.searchParams.get("days"))) ?? {})],
   ["GET", /^\/api\/usage$/, (_req, url, ctx) => ctx.deps.usage ? json(ctx.deps.usage(clampDays(url.searchParams.get("days")))) : json({ error: "usage is not available" }, 501)],
@@ -416,12 +427,12 @@ function sessionReadRoute(url: URL, store: Store, pathMatch: RegExpMatchArray): 
   if (!id || !session) return notFound();
   if (!match?.[2]) return json({ session });
   // The path came from the session's own hooks; only a transcript (.jsonl) is ever read.
-  const transcript = session.transcriptPath?.endsWith(".jsonl") ? session.transcriptPath : undefined;
+  const transcriptAdapter = adapterFor(session).transcript;
+  const transcript = transcriptAdapter && session.transcriptPath?.endsWith(".jsonl") ? session.transcriptPath : undefined;
   if (match[2] === "/document") {
     const result = readDocument(transcript, url.searchParams.get("path") ?? "");
     return json(result.body, result.status);
   }
-  const transcriptAdapter = adapterFor(session).transcript;
   if (match[2] === "/replies") return json(transcript && transcriptAdapter ? transcriptAdapter.timeline(transcript).details : { replies: {}, said: {}, errors: {}, agents: {} });
   if (match[2] === "/timeline") {
     if (!transcript || !transcriptAdapter || !existsSync(transcript)) return json({ events: store.eventsFor(id, clampLimit(url.searchParams.get("limit") ?? "500")), hasOlder: false, source: "hooks" });

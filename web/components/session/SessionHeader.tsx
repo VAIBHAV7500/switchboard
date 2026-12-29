@@ -165,7 +165,7 @@ export function SessionHeader(p: Props) {
         ) : null}
         {s.usage ? (
           <span className="inline-flex items-center gap-1.5 tabular-nums">
-            {formatCost(s.usage.costUsd)}
+            {s.usage.costUsd !== undefined ? formatCost(s.usage.costUsd) : null}
             {s.usage.contextPct !== undefined ? (
               <>
                 <ContextRingIcon pct={s.usage.contextPct} />

@@ -8,7 +8,9 @@ import { hasHealthyServer, runningPid, startDetached, stopServer, type DaemonRes
 import { afkCommand } from "./afk";
 import { approvalsCommand } from "./approvals";
 import { doctor, doctorExitCode, realDoctorDeps, renderChecks } from "./doctor";
-import { install, uninstall, type StepReport } from "./install";
+import type { StepReport } from "./install";
+import { HARNESS_IDS, isHarnessId } from "../core/harnesses";
+import { HARNESSES } from "../harness/registry";
 import { logoutCommand } from "./logout";
 import { newCommand, realNewDeps } from "./new";
 import { openDashboard, realOpenDeps } from "./open";
@@ -25,9 +27,9 @@ export const USAGE = `sb — Switchboard: one place to watch every coding-agent 
 Usage: sb <command>
 
 Commands:
-  install                Install the plugin and check tmux (offers brew install tmux when missing); snapshots settings.json first
+  install [--harness id] Install the plugin and check tmux (offers brew install tmux when missing); snapshots settings.json first
   update [--check]       Update Switchboard from its Git checkout (--check: only check for updates)
-  uninstall              Remove the plugin; restore settings.json when only Switchboard's entries changed
+  uninstall [--harness id] Remove the plugin; restore settings.json when only Switchboard's entries changed
   start [--foreground]   Start the local server (detached by default)
   stop                   Stop the local server
   open [--print]         Open the dashboard in your browser, signed in (--print: show the URL instead)
@@ -99,11 +101,24 @@ export async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   switch (command) {
     case "install":
-      return printSteps([ensureTmux(realTmuxSetupDeps()), ...install({ repoRoot: REPO_ROOT })]);
+    case "uninstall": {
+      const index = rest.indexOf("--harness");
+      const requested = index >= 0 ? rest[index + 1] : undefined;
+      if (index >= 0 && !isHarnessId(requested)) { console.error("Unknown harness"); return 2; }
+      const ids = requested && isHarnessId(requested) ? [requested] : HARNESS_IDS.filter((id) => HARNESSES[id].setup.detect(process.env).installed);
+      const ctx = { repoRoot: REPO_ROOT, env: process.env };
+      let code = 0;
+      if (command === "install") code = printSteps([ensureTmux(realTmuxSetupDeps())]);
+      for (const id of ids) {
+        const adapter = HARNESSES[id];
+        console.log(`${adapter.descriptor.label}:`);
+        const steps = command === "install" ? adapter.setup.install(ctx) : adapter.setup.uninstall(ctx);
+        code = Math.max(code, printSteps(steps));
+      }
+      return code;
+    }
     case "update":
       return updateCommand(rest, REPO_ROOT);
-    case "uninstall":
-      return printSteps(uninstall());
     case "start":
       return rest.includes("--foreground") ? foreground() : printResult(await startDetached());
     case "stop":
@@ -131,8 +146,15 @@ export async function main(argv: string[]): Promise<number> {
       return emit(statsText(process.env, parseDays(rest)));
     }
     case "doctor": {
-      const checks = await doctor(realDoctorDeps(REPO_ROOT));
+      const deps = realDoctorDeps(REPO_ROOT);
+      const checks = await doctor(deps);
       console.log(renderChecks(checks));
+      for (const id of HARNESS_IDS.filter((id) => id !== "claude" && HARNESSES[id].setup.detect(process.env).installed)) {
+        console.log(`${HARNESSES[id].descriptor.label}:`);
+        const extra = await HARNESSES[id].setup.doctor({ repoRoot: REPO_ROOT, env: process.env, doctorDeps: deps });
+        console.log(renderChecks(extra));
+        checks.push(...extra);
+      }
       return doctorExitCode(checks);
     }
     case undefined:

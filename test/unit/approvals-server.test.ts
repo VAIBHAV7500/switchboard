@@ -55,16 +55,27 @@ describe("applyApprovalRecord", () => {
     }
     expect(store.pendingApprovals()).toEqual([]);
   });
+
+  test("an ending from another session cannot settle a request", () => {
+    const store = freshStore();
+    applyApprovalRecord(store, waiting());
+    const record = ended("cancelled");
+    record.harness = "codex";
+    record.payload = { ...(record.payload as object), session_id: "another-session" };
+    expect(applyApprovalRecord(store, record)).toBeUndefined();
+    expect(store.pendingApprovals()).toHaveLength(1);
+  });
 });
 
 describe("reconcileApprovals", () => {
-  function pendingWith(status: Parameters<typeof session>[0]) {
+  function pendingWith(status: Parameters<typeof session>[0], codex = false) {
     const store = freshStore();
     const dir = tmp("sbappr-");
-    store.putSession(session({ sessionId: S, status: "idle", statusTs: at(1) }));
-    store.putSession(session({ sessionId: S, status: "needs_approval", statusTs: at(9) }));
+    const harness = codex ? { harness: "codex" as const } : {};
+    store.putSession(session({ sessionId: S, ...harness, status: "idle", statusTs: at(1) }));
+    store.putSession(session({ sessionId: S, ...harness, status: "needs_approval", statusTs: at(9) }));
     applyApprovalRecord(store, waiting());
-    if (status) store.putSession(session({ sessionId: S, ...status }));
+    if (status) store.putSession(session({ sessionId: S, ...harness, ...status }));
     return { store, dir };
   }
 
@@ -91,11 +102,39 @@ describe("reconcileApprovals", () => {
     expect(existsSync(join(dir, `${ID}.json`))).toBe(false);
   });
 
-  test("the session left needs_approval after the request (answered in the terminal): settled, and the hook is released", () => {
+  test("Claude transitions settle terminal answers and release the hook", () => {
     const { store, dir } = pendingWith({ status: "working", statusTs: at(15) });
     expect(reconcileApprovals({ store, dir, nowMs: NOW_MS }).map((a) => a.decidedVia)).toEqual(["terminal"]);
     expect(decisionIn(dir)).toEqual({ behavior: "none" });
     expect(reconcileApprovals({ store, dir, nowMs: NOW_MS })).toEqual([]);
+  });
+
+  test("an uncorrelated Codex session transition does not settle a request", () => {
+    const { store, dir } = pendingWith({ status: "working", statusTs: at(15) }, true);
+    expect(reconcileApprovals({ store, dir, nowMs: NOW_MS })).toEqual([]);
+    expect(existsSync(join(dir, `${ID}.json`))).toBe(false);
+  });
+
+  test("a transition from a previous same-tool request cannot settle the next request", () => {
+    const { store, dir } = pendingWith(undefined, true);
+    const next = "fedcba9876543210";
+    applyApprovalRecord(store, waiting(next, at(12)));
+    store.putSession(session({ sessionId: S, harness: "codex", status: "working", statusTs: at(15) }));
+    applyApprovalRecord(store, ended("cancelled", ID, at(16)));
+    expect(reconcileApprovals({ store, dir, nowMs: NOW_MS })).toEqual([]);
+    expect(store.pendingApprovals().map((a) => a.id)).toEqual([next]);
+    expect(existsSync(join(dir, `${next}.json`))).toBe(false);
+  });
+
+  test("a transition cannot select between simultaneous pending requests", () => {
+    const { store, dir } = pendingWith(undefined, true);
+    const next = "fedcba9876543210";
+    applyApprovalRecord(store, waiting(next, at(10)));
+    store.putSession(session({ sessionId: S, harness: "codex", status: "working", statusTs: at(15) }));
+    expect(reconcileApprovals({ store, dir, nowMs: NOW_MS })).toEqual([]);
+    expect(store.pendingApprovals()).toHaveLength(2);
+    expect(existsSync(join(dir, `${ID}.json`))).toBe(false);
+    expect(existsSync(join(dir, `${next}.json`))).toBe(false);
   });
 
   test("leaving needs_approval before the request (an earlier prompt) doesn't settle it", () => {

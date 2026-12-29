@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { chmodSync } from "node:fs";
+import { isHarnessId } from "../core/harnesses";
 import type { Approval, ApprovalOutcome, DecidedVia, Group, RateLimitName, RateLimitWindow, SessionState, SessionStatus, SessionUsage } from "../core/types";
 
 export interface StoredEvent {
@@ -152,7 +153,7 @@ const MIGRATIONS: string[][] = [
 ];
 
 /** Nullable columns added independently of numbered migrations to avoid collisions across branches. */
-const ADDED_COLUMNS = [{ table: "session_usage", column: "effort", type: "TEXT" }] as const;
+const ADDED_COLUMNS = [{ table: "session_usage", column: "effort", type: "TEXT" }, { table: "session_usage", column: "has_cost", type: "INTEGER NOT NULL DEFAULT 1" }] as const;
 
 /** The database holds prompts and tool inputs: keep it (and its WAL files, which inherit this) owner-only. */
 function makePrivate(path: string): void {
@@ -205,6 +206,7 @@ interface DataRow {
   gSet: string | null;
   gId: string | null;
   uCost: number | null;
+  uHasCost: number | null;
   uCtx: number | null;
   uIn: number | null;
   uOut: number | null;
@@ -216,6 +218,7 @@ interface DataRow {
 
 interface UsageRow {
   cost_usd: number;
+  has_cost: number;
   context_pct: number | null;
   input_tokens: number | null;
   output_tokens: number | null;
@@ -226,7 +229,7 @@ interface UsageRow {
 }
 
 interface RateRow {
-  window: RateLimitName;
+  window: string;
   used_pct: number;
   resets_at: number | null;
   used_usd: number | null;
@@ -280,9 +283,9 @@ interface EventRow {
   payload: string;
 }
 
-function usageOf(cost: number, r: { ctx: number | null; inTok: number | null; outTok: number | null; win: number | null; model: string | null; effort: string | null; ts: string }): SessionUsage {
+function usageOf(cost: number | undefined, r: { ctx: number | null; inTok: number | null; outTok: number | null; win: number | null; model: string | null; effort: string | null; ts: string }): SessionUsage {
   return {
-    costUsd: cost,
+    ...(cost !== undefined ? { costUsd: cost } : {}),
     sampleTs: r.ts,
     ...(r.ctx !== null ? { contextPct: r.ctx } : {}),
     ...(r.inTok !== null ? { inputTokens: r.inTok } : {}),
@@ -297,7 +300,7 @@ function toState(row: DataRow): SessionState {
   const parsed = JSON.parse(row.data) as SessionState;
   const state = row.gSet === null ? parsed : { ...parsed, assignedGroup: row.gId };
   if (row.uCost === null || row.uTs === null) return state;
-  return { ...state, usage: usageOf(row.uCost, { ctx: row.uCtx, inTok: row.uIn, outTok: row.uOut, win: row.uWin, model: row.uModel, effort: row.uEffort, ts: row.uTs }) };
+  return { ...state, usage: usageOf(row.uHasCost ? row.uCost : undefined, { ctx: row.uCtx, inTok: row.uIn, outTok: row.uOut, win: row.uWin, model: row.uModel, effort: row.uEffort, ts: row.uTs }) };
 }
 
 interface GroupRow {
@@ -306,17 +309,23 @@ interface GroupRow {
   createdAt: string;
 }
 
-const toWindow = (r: RateRow): RateLimitWindow => ({
-  window: r.window,
-  usedPct: r.used_pct,
-  sampleTs: r.sample_ts,
-  ...(r.resets_at !== null ? { resetsAt: r.resets_at } : {}),
-  ...(r.used_usd !== null ? { usedUsd: r.used_usd } : {}),
-  ...(r.limit_usd !== null ? { limitUsd: r.limit_usd } : {}),
-  ...(r.period !== null ? { period: r.period } : {}),
-});
+const toWindow = (r: RateRow): RateLimitWindow => {
+  const separator = r.window.indexOf(":");
+  const prefix = separator < 0 ? undefined : r.window.slice(0, separator);
+  const harness = isHarnessId(prefix) ? prefix : undefined;
+  return {
+    window: (harness ? r.window.slice(separator + 1) : r.window) as RateLimitName,
+    ...(harness ? { harness } : {}),
+    usedPct: r.used_pct,
+    sampleTs: r.sample_ts,
+    ...(r.resets_at !== null ? { resetsAt: r.resets_at } : {}),
+    ...(r.used_usd !== null ? { usedUsd: r.used_usd } : {}),
+    ...(r.limit_usd !== null ? { limitUsd: r.limit_usd } : {}),
+    ...(r.period !== null ? { period: r.period } : {}),
+  };
+};
 
-const SESSION_SELECT = `SELECT s.data, u.cost_usd AS uCost, u.context_pct AS uCtx, u.input_tokens AS uIn, u.output_tokens AS uOut,
+const SESSION_SELECT = `SELECT s.data, u.cost_usd AS uCost, u.has_cost AS uHasCost, u.context_pct AS uCtx, u.input_tokens AS uIn, u.output_tokens AS uOut,
   u.context_window AS uWin, u.model AS uModel, u.effort AS uEffort, u.sample_ts AS uTs, g.session_id AS gSet, g.group_id AS gId
   FROM sessions s LEFT JOIN session_usage u ON u.session_id = s.session_id LEFT JOIN session_groups g ON g.session_id = s.session_id`;
 
@@ -370,9 +379,9 @@ export function createStore(db: Database): Store {
     ),
     getUsage: db.query<UsageRow, { id: string }>("SELECT * FROM session_usage WHERE session_id = $id"),
     putUsage: db.query(
-      `INSERT INTO session_usage (session_id, cost_usd, context_pct, input_tokens, output_tokens, context_window, model, effort, sample_ts)
-       VALUES ($id, $cost, $ctx, $inTok, $outTok, $win, $model, $effort, $ts)
-       ON CONFLICT(session_id) DO UPDATE SET cost_usd = excluded.cost_usd, context_pct = excluded.context_pct, input_tokens = excluded.input_tokens,
+      `INSERT INTO session_usage (session_id, cost_usd, has_cost, context_pct, input_tokens, output_tokens, context_window, model, effort, sample_ts)
+       VALUES ($id, $cost, $hasCost, $ctx, $inTok, $outTok, $win, $model, $effort, $ts)
+       ON CONFLICT(session_id) DO UPDATE SET cost_usd = excluded.cost_usd, has_cost = excluded.has_cost, context_pct = excluded.context_pct, input_tokens = excluded.input_tokens,
          output_tokens = excluded.output_tokens, context_window = excluded.context_window, model = excluded.model, effort = excluded.effort, sample_ts = excluded.sample_ts`,
     ),
     putRate: db.query(
@@ -492,13 +501,13 @@ export function createStore(db: Database): Store {
     dailyTotals: (since) => q.dailyTotals.all({ since }),
     getUsage: (id) => {
       const r = q.getUsage.get({ id });
-      return r ? usageOf(r.cost_usd, { ctx: r.context_pct, inTok: r.input_tokens, outTok: r.output_tokens, win: r.context_window, model: r.model, effort: r.effort, ts: r.sample_ts }) : undefined;
+      return r ? usageOf(r.has_cost ? r.cost_usd : undefined, { ctx: r.context_pct, inTok: r.input_tokens, outTok: r.output_tokens, win: r.context_window, model: r.model, effort: r.effort, ts: r.sample_ts }) : undefined;
     },
     putUsage: (id, u) => {
-      q.putUsage.run({ id, cost: u.costUsd, ctx: u.contextPct ?? null, inTok: u.inputTokens ?? null, outTok: u.outputTokens ?? null, win: u.contextWindow ?? null, model: u.model ?? null, effort: u.effort ?? null, ts: u.sampleTs });
+      q.putUsage.run({ id, cost: u.costUsd ?? 0, hasCost: u.costUsd === undefined ? 0 : 1, ctx: u.contextPct ?? null, inTok: u.inputTokens ?? null, outTok: u.outputTokens ?? null, win: u.contextWindow ?? null, model: u.model ?? null, effort: u.effort ?? null, ts: u.sampleTs });
     },
     putRateLimit: (w) => {
-      q.putRate.run({ window: w.window, usedPct: w.usedPct, resetsAt: w.resetsAt ?? null, usedUsd: w.usedUsd ?? null, limitUsd: w.limitUsd ?? null, period: w.period ?? null, ts: w.sampleTs });
+      q.putRate.run({ window: w.harness && w.harness !== "claude" ? `${w.harness}:${w.window}` : w.window, usedPct: w.usedPct, resetsAt: w.resetsAt ?? null, usedUsd: w.usedUsd ?? null, limitUsd: w.limitUsd ?? null, period: w.period ?? null, ts: w.sampleTs });
     },
     rateLimits: () => q.rates.all().map(toWindow),
     putApproval: (a) =>

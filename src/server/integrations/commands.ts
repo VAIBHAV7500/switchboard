@@ -115,7 +115,7 @@ export function renderDetail(s: SessionState, now = Date.now(), home = homedir()
   }
   lines.push(...contextLines(s, home).filter((line) => line.startsWith("In ")));
   const footer = [
-    s.usage ? formatCost(s.usage.costUsd) : "",
+    s.usage?.costUsd !== undefined ? formatCost(s.usage.costUsd) : "",
     s.usage?.contextPct !== undefined ? `context ${Math.round(s.usage.contextPct)}%` : "",
     `started ${age(s.startedAt, now)}`, `updated ${age(s.updatedAt, now)}`,
   ].filter(Boolean);

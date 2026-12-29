@@ -125,11 +125,11 @@ export function backfillRepos(store: Store, enrich: Enricher, endedSinceIso: str
 
 /** End every other live session of the same claude process; link the newest one as previous. */
 function supersede(store: Store, next: SessionState, rec: SpoolRecord, changed: Set<string>): SessionState {
-  if (next.pid === undefined) return next;
+  if (next.pid === undefined || adapterFor(next).identity !== "pid") return next;
   const source = str(rec.payload, ["source"]) ?? "startup";
   let previousSessionId = next.previousSessionId;
   for (const other of store.liveByPid(next.pid)) {
-    if (other.sessionId === next.sessionId) continue;
+    if (other.sessionId === next.sessionId || adapterFor(other).identity !== "pid") continue;
     store.putSession({
       ...stopRunning(other, rec.ts),
       status: "ended",
@@ -144,7 +144,7 @@ function supersede(store: Store, next: SessionState, rec: SpoolRecord, changed: 
   }
   if (!previousSessionId && source === "clear") {
     const start = Date.parse(rec.ts);
-    const recent = store.listSessions({ all: true }).filter((s) => s.sessionId !== next.sessionId && s.pid === next.pid && s.endReason === "clear" && s.endedAt && start - Date.parse(s.endedAt) >= 0 && start - Date.parse(s.endedAt) <= 10_000)
+    const recent = store.listSessions({ all: true }).filter((s) => s.sessionId !== next.sessionId && adapterFor(s).identity === "pid" && s.pid === next.pid && s.endReason === "clear" && s.endedAt && start - Date.parse(s.endedAt) >= 0 && start - Date.parse(s.endedAt) <= 10_000)
       .sort((a, b) => (b.endedAt ?? "").localeCompare(a.endedAt ?? ""))[0];
     previousSessionId = recent?.sessionId;
   }
@@ -158,7 +158,7 @@ export const PARENT_HOPS = 8;
 
 /** An agent that runs `claude` (Bash, a wrapper script, a hook) makes a child session: its nearest ancestor claude with a live session. */
 function findParent(store: Store, s: SessionState, enrich: Enricher): string | undefined {
-  if (s.pid === undefined || !enrich.parentPid) return undefined;
+  if (s.pid === undefined || adapterFor(s).identity !== "pid" || !enrich.parentPid) return undefined;
   let pid = s.pid;
   for (let hop = 0; hop < PARENT_HOPS; hop++) {
     let up: number | undefined;
@@ -168,7 +168,7 @@ function findParent(store: Store, s: SessionState, enrich: Enricher): string | u
       return undefined;
     }
     if (up === undefined || up <= 1 || up === pid) return undefined;
-    const owner = store.liveByPid(up).find((o) => o.sessionId !== s.sessionId);
+    const owner = store.liveByPid(up).find((o) => o.sessionId !== s.sessionId && adapterFor(o).identity === "pid");
     if (owner) return owner.sessionId;
     pid = up;
   }
@@ -337,8 +337,33 @@ export function ingestOnce(store: Store, spoolDir: string, enrich: Enricher = re
   const acc: IngestResult = { lines: 0, applied: 0, skipped: 0, changed: [], usageChanged: false, approvals: [], hookEvents: 0 };
   const ctx: Context = { store, enrich, acc, changed: new Set<string>() };
   for (const name of spoolFiles(spoolDir)) ingestFile(ctx, spoolDir, name);
-  for (const id of ctx.changed) applyTranscript(store, id);
+  for (const id of ctx.changed) {
+    applyTranscript(store, id);
+    const session = store.getSession(id);
+    if (session && refreshAdapterUsage(store, session, new Date().toISOString())) acc.usageChanged = true;
+  }
   return { ...acc, changed: [...ctx.changed] };
+}
+
+/** Avoid rewriting unchanged cumulative samples on every background tick. */
+const adapterSamples = new WeakMap<Store, Map<string, string>>();
+
+function refreshAdapterUsage(store: Store, session: SessionState, nowIso: string): boolean {
+  if (!session.harness || session.harness === "claude") return false;
+  try {
+    const sample = adapterFor(session).usage?.read(session);
+    if (!sample) return false;
+    let seen = adapterSamples.get(store);
+    if (!seen) { seen = new Map(); adapterSamples.set(store, seen); }
+    const fingerprint = JSON.stringify(sample);
+    if (seen.get(session.sessionId) === fingerprint) return false;
+    const applied = applyStatusRecord(store, { v: 1, ts: nowIso, harness: session.harness, kind: "status", payload: { ...sample, session_id: session.sessionId } });
+    if (!applied) return false;
+    seen.set(session.sessionId, fingerprint);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Byte offset read so far in each live session's transcript (keyed by path). In memory: after a restart the tail is read again. */
@@ -385,8 +410,12 @@ export function applyTranscript(store: Store, sessionId: string): boolean {
 export function settleBackground(store: Store, nowIso: string): string[] {
   const changed: string[] = [];
   for (const session of store.liveSessions()) {
-    if (session.status !== "background") continue;
-    let saved = applyTranscript(store, session.sessionId);
+    let saved = refreshAdapterUsage(store, session, nowIso);
+    if (session.status !== "background") {
+      if (saved) changed.push(session.sessionId);
+      continue;
+    }
+    saved = applyTranscript(store, session.sessionId) || saved;
     const current = store.getSession(session.sessionId);
     if (current?.status === "background") {
       const expired = expireTasks(current, nowIso);

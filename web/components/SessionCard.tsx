@@ -136,7 +136,7 @@ function UsageText({ session: s }: { session: SessionState }) {
   const pct = s.usage.contextPct;
   return (
     <span className="inline-flex items-center gap-1.5 tabular-nums" data-usage>
-      {formatCost(s.usage.costUsd)}
+      {s.usage.costUsd !== undefined ? formatCost(s.usage.costUsd) : null}
       {pct !== undefined ? <ContextRing pct={pct} /> : null}
     </span>
   );

@@ -1,10 +1,20 @@
 import { DEFAULT_HARNESS, harnessOf, isHarnessId, type HarnessId } from "../core/harnesses";
 import type { SpoolRecord } from "../core/types";
 import { claudeAdapter } from "./claude";
+import { codexAdapter } from "./codex";
+import { HARNESS_DESCRIPTORS } from "../core/harnesses";
 import type { HarnessAdapter } from "./types";
 
 // timeline imports ingest, so defer reading the adapter until the modules have initialized.
-export const HARNESSES: Record<HarnessId, HarnessAdapter> = { get claude() { return claudeAdapter; } };
+/** OpenCode records are recognised but intentionally ignored until its adapter is implemented. */
+const opencodeAdapter: HarnessAdapter = {
+  descriptor: HARNESS_DESCRIPTORS.opencode,
+  normalize: () => [], identity: "binding",
+  launch: { binName: "opencode", binEnvVar: "SWITCHBOARD_OPENCODE_BIN", sessionIdRe: /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/, resumeArgs: (id) => ["-s", id], args: () => [] },
+  terminal: { dialogRe: /$a/ }, controls: {},
+  setup: { detect: () => ({ installed: false }), install: () => [], uninstall: () => [], doctor: () => [] },
+};
+export const HARNESSES: Record<HarnessId, HarnessAdapter> = { get claude() { return claudeAdapter; }, get codex() { return codexAdapter; }, opencode: opencodeAdapter };
 
 export function adapterFor(x: { harness?: HarnessId } | HarnessId | undefined): HarnessAdapter {
   return HARNESSES[typeof x === "string" ? x : harnessOf(x)];

@@ -131,7 +131,8 @@ export function accessibleName(s: SessionState): string {
   const base = `${[s.project || "session", label, ...(line && line !== label ? [line] : []), ...(mode ? [mode.label] : [])].join(", ")}${jobs}${agents}`;
   if (!s.usage) return base;
   const ctx = s.usage.contextPct !== undefined ? `, context ${Math.round(s.usage.contextPct)}% full` : "";
-  return `${base}, ${formatCost(s.usage.costUsd)} spent${ctx}`;
+  const cost = s.usage.costUsd !== undefined ? `, ${formatCost(s.usage.costUsd)} spent` : "";
+  return `${base}${cost}${ctx}`;
 }
 
 /** What the panel's Terminal section can offer for a session. */

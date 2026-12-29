@@ -56,7 +56,7 @@ export function renderStatus(sessions: SessionState[], now: number): string {
     terminalSafe(s.tmuxPane ?? "-"),
     oneLine(terminalSafe(activityText(s)), ACTIVITY_WIDTH) ?? "",
     relativeTime(s.updatedAt, now),
-    s.usage ? formatCost(s.usage.costUsd) : "-",
+    s.usage?.costUsd !== undefined ? formatCost(s.usage.costUsd) : "-",
     s.usage?.contextPct !== undefined ? `${Math.round(s.usage.contextPct)}%` : "-",
     s.sessionId.slice(0, 8),
   ]);

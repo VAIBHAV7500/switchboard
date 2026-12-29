@@ -47,7 +47,9 @@ describe("Claude harness facade", () => {
     expect(harnessOf({})).toBe("claude");
     expect(harnessOf({ harness: "claude" })).toBe("claude");
     expect(isHarnessId("claude")).toBe(true);
-    for (const value of ["codex", "", null, 1, {}, undefined]) expect(isHarnessId(value)).toBe(false);
+    expect(isHarnessId("codex")).toBe(true);
+    expect(isHarnessId("opencode")).toBe(true);
+    for (const value of ["unknown", "", null, 1, {}, undefined]) expect(isHarnessId(value)).toBe(false);
     expect(descriptorFor({ harness: "claude" })).toEqual(HARNESS_DESCRIPTORS.claude);
     expect(claudeAdapter.descriptor).toEqual(descriptorFor({ harness: "claude" }));
     expect(claudeAdapter.descriptor.models).toEqual(MODEL_ALIASES);

@@ -242,10 +242,11 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
     metrics: (days) => computeMetrics(store, days, new Date().toISOString()),
     usage: (days) => usageSummary(store, days, Date.now()),
     launch: (req) => launchSession(launch, req),
+    bins: launch.bins,
     ...(process.platform === "darwin" ? { pickFolder: createFolderPicker({ home: launch.home }) } : {}),
     approvalsDir: paths.approvalsDir,
     uploadsDir: paths.uploads,
-    terminal: { run: runTmux, open: openTerminal, env: terminalEnv(env) },
+    terminal: { run: runTmux, open: openTerminal, env: terminalEnv(env), parentPid: realEnrich.parentPid },
     terminals,
     log: (message) => console.log(message),
     settings: {
@@ -364,8 +365,12 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
     });
     guard("liveness sweep", () => {
       const now = new Date().toISOString();
-      const changed = [...new Set([...sweep(store, realProbe, now), ...reconcile(store), ...settleBackground(store, now)])];
+      const swept = sweep(store, realProbe, now);
+      const reconciled = reconcile(store);
+      const settled = settleBackground(store, now);
+      const changed = [...new Set([...swept, ...reconciled, ...settled])];
       if (changed.length) publish(changed);
+      if (settled.length) publishUsage(server, usageSummary(store, USAGE_DAYS, Date.now()));
       const approvals = reconcileApprovals({ store, dir: paths.approvalsDir, nowMs: Date.now() });
       if (approvals.length) publishApprovals(server, approvals);
     });

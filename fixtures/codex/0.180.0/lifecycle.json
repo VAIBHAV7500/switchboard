@@ -1,0 +1,81 @@
+[
+  {
+    "session_id": "01900000-0000-7000-8000-000000000001",
+    "transcript_path": "/tmp/codex-rollout.jsonl",
+    "cwd": "/work/project",
+    "hook_event_name": "SessionStart",
+    "model": "gpt-5.4",
+    "permission_mode": "default",
+    "source": "startup"
+  },
+  {
+    "session_id": "01900000-0000-7000-8000-000000000001",
+    "transcript_path": "/tmp/codex-rollout.jsonl",
+    "cwd": "/work/project",
+    "turn_id": "turn-1",
+    "model": "gpt-5.4",
+    "permission_mode": "default",
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Inspect files"
+  },
+  {
+    "session_id": "01900000-0000-7000-8000-000000000001",
+    "transcript_path": "/tmp/codex-rollout.jsonl",
+    "cwd": "/work/project",
+    "turn_id": "turn-1",
+    "model": "gpt-5.4",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "exec_command",
+    "tool_input": {
+      "cmd": "ls"
+    },
+    "tool_use_id": "call-1"
+  },
+  {
+    "session_id": "01900000-0000-7000-8000-000000000001",
+    "transcript_path": "/tmp/codex-rollout.jsonl",
+    "cwd": "/work/project",
+    "turn_id": "turn-1",
+    "model": "gpt-5.4",
+    "permission_mode": "default",
+    "hook_event_name": "PermissionRequest",
+    "tool_name": "exec_command",
+    "tool_input": {
+      "cmd": "ls"
+    }
+  },
+  {
+    "session_id": "01900000-0000-7000-8000-000000000001",
+    "transcript_path": "/tmp/codex-rollout.jsonl",
+    "cwd": "/work/project",
+    "turn_id": "turn-1",
+    "model": "gpt-5.4",
+    "permission_mode": "default",
+    "hook_event_name": "PostToolUse",
+    "tool_name": "exec_command",
+    "tool_input": {
+      "cmd": "ls"
+    },
+    "tool_response": "file.txt",
+    "tool_use_id": "call-1"
+  },
+  {
+    "session_id": "01900000-0000-7000-8000-000000000001",
+    "transcript_path": "/tmp/codex-rollout.jsonl",
+    "cwd": "/work/project",
+    "turn_id": "turn-1",
+    "model": "gpt-5.4",
+    "permission_mode": "default",
+    "hook_event_name": "Stop",
+    "stop_hook_active": false,
+    "last_assistant_message": "Done."
+  },
+  {
+    "session_id": "01900000-0000-7000-8000-000000000001",
+    "transcript_path": "/tmp/codex-rollout.jsonl",
+    "cwd": "/work/project",
+    "hook_event_name": "SessionEnd",
+    "reason": "other"
+  }
+]

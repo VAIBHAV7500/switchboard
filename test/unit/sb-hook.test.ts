@@ -11,8 +11,8 @@ function baseEnv(extra: Record<string, string> = {}): Record<string, string> {
   return { ...env, ...extra };
 }
 
-async function runHook(input: string, env: Record<string, string>) {
-  const proc = Bun.spawn(["bun", SCRIPT], { stdin: new Blob([input]), stdout: "pipe", stderr: "pipe", env });
+async function runHook(input: string, env: Record<string, string>, args: string[] = []) {
+  const proc = Bun.spawn(["bun", SCRIPT, ...args], { stdin: new Blob([input]), stdout: "pipe", stderr: "pipe", env });
   const [stdout, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
   return { stdout, code };
 }
@@ -24,6 +24,11 @@ function spoolLines(home: string): Array<Record<string, any>> {
 }
 
 describe("sb-hook subprocess", () => {
+  test("marks non-Claude harnesses and keeps legacy Claude records unchanged", async () => {
+    const home = tmp();
+    for (const args of [[], ["--harness", "claude"], ["--harness", "codex"]]) await runHook('{"session_id":"s"}', baseEnv({ SWITCHBOARD_HOME: home }), args);
+    expect(spoolLines(home).map((line) => line.harness)).toEqual([undefined, undefined, "codex"]);
+  });
   test("valid payload: exit 0, silent stdout, one v1 line in today's UTC spool file", async () => {
     const home = tmp();
     const r = await runHook(JSON.stringify(fixture("SessionStart")), baseEnv({ SWITCHBOARD_HOME: home }));
@@ -106,6 +111,14 @@ describe("sb-hook pure helpers", () => {
     expect(Buffer.byteLength(line)).toBeLessThan(MAX_LINE_BYTES);
     const parsed = JSON.parse(line);
     expect(parsed.payload).toEqual({ truncated: true, session_id: "keep-me", hook_event_name: "PostToolUse" });
+  });
+
+  test("oversized records retain lifecycle identifiers and harness", () => {
+    const fields = { tool_use_id: "tool", prompt_id: "prompt", turn_id: "turn", agent_id: "agent", agent_type: "type", transcript_path: "/path", model: "model" };
+    const payload = { ...fields, values: Array.from({ length: 100 }, () => "x".repeat(1000)) };
+    const record = JSON.parse(buildLine(payload, { ...ctx, harness: "codex" }));
+    expect(record.harness).toBe("codex");
+    expect(record.payload).toEqual({ truncated: true, ...fields });
   });
 
   test("truncateStrings walks nested arrays and objects", () => {

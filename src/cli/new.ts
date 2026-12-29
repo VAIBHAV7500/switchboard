@@ -1,8 +1,9 @@
 /** `sb new [name] [dir] [--detach] [-- claude args]`: start Claude Code in tmux, then attach or print how to. */
 import { resolve } from "node:path";
+import { isHarnessId, type HarnessId } from "../core/harnesses";
 import { LaunchError, launchConfig, launchSession, randomSessionName, type LaunchConfig, type LaunchResult } from "../server/launcher";
 
-export const NEW_USAGE = "Usage: sb new [name] [dir] [--detach] [-- <claude args>]";
+export const NEW_USAGE = "Usage: sb new [name] [dir] [--detach] [--harness <id>] [-- <agent args>]";
 
 export interface NewArgs {
   /** Undefined when omitted (or given as ""): a random name is picked at launch. */
@@ -10,18 +11,22 @@ export interface NewArgs {
   dir: string | undefined;
   detach: boolean;
   claudeArgs: string[];
+  harness?: HarnessId;
 }
 
 export function parseNewArgs(argv: string[]): NewArgs | { error: string } {
   const split = argv.indexOf("--");
   const own = split === -1 ? argv : argv.slice(0, split);
   const claudeArgs = split === -1 ? [] : argv.slice(split + 1);
-  const positional = own.filter((a) => a !== "--detach");
+  const harnessIndex = own.indexOf("--harness");
+  const harness = harnessIndex < 0 ? undefined : own[harnessIndex + 1];
+  if (harnessIndex >= 0 && !isHarnessId(harness)) return { error: "unknown or missing harness" };
+  const positional = own.filter((a, index) => a !== "--detach" && (harnessIndex < 0 || (index !== harnessIndex && index !== harnessIndex + 1)));
   const unknown = positional.find((a) => a.startsWith("-"));
   if (unknown) return { error: `unknown option: ${unknown}` };
   const [name, dir, extra] = positional;
   if (extra !== undefined) return { error: `unexpected argument: ${extra}` };
-  return { name: name?.trim() ? name : undefined, dir, detach: own.includes("--detach"), claudeArgs };
+  return { name: name?.trim() ? name : undefined, dir, detach: own.includes("--detach"), claudeArgs, ...(harness !== undefined ? { harness: harness as HarnessId } : {}) };
 }
 
 /** A relative folder is relative to where `sb new` runs; `~` is expanded by the launcher. */
@@ -73,7 +78,7 @@ export async function newCommand(argv: string[], deps: NewDeps): Promise<number>
   }
   let result: LaunchResult;
   try {
-    result = launchSession(deps.config, { name: parsed.name ?? randomSessionName(), dir: resolveDir(parsed.dir, deps.cwd), args: parsed.claudeArgs });
+    result = launchSession(deps.config, { name: parsed.name ?? randomSessionName(), dir: resolveDir(parsed.dir, deps.cwd), args: parsed.claudeArgs, harness: parsed.harness });
   } catch (e) {
     if (!(e instanceof LaunchError)) throw e;
     deps.err(`sb new: ${e.message}`);

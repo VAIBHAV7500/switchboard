@@ -33,6 +33,8 @@ export const SCRUBBED_ENV = [
   "CLAUDE_CODE_VERSION",
   "CLAUDE_PID",
   "CLAUDE_EFFORT",
+  "CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_TOOL_CALL_ID", "CODEX_PERMISSION_PROFILE",
+  "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "OPENCODE", "OPENCODE_SESSION_ID",
 ];
 
 const PANE_RE = /^%\d+$/;
@@ -118,11 +120,22 @@ export const webSessionName = (): string => `${WEB_PREFIX}${randomBytes(4).toStr
  * with it (grouped sessions share windows, so Claude would outlive the `sb-*` session alone). None when the pane is
  * in a session Switchboard didn't start, or no longer runs `pid` (tmux reuses pane ids after a server restart).
  */
-export function ownedSessions(run: TmuxRun, sock: string, pane: string, pid: number): string[] {
+export function ownedSessions(run: TmuxRun, sock: string, pane: string, pid: number, parentPid?: (pid: number) => number | undefined): string[] {
   const r = run(["-S", sock, "list-panes", "-a", "-F", "#{pane_id}\t#{pane_pid}\t#{session_name}"]);
   if (r.code !== 0) return [];
   const rows = r.stdout.split("\n").map((line) => line.split("\t")).filter(([id]) => id === pane);
-  const ours = rows.some(([, panePid, name]) => panePid === String(pid) && name?.startsWith(SESSION_PREFIX));
+  const belongs = (panePid: string | undefined): boolean => {
+    const target = Number(panePid);
+    if (!Number.isInteger(target) || target <= 1) return false;
+    let current = pid;
+    for (let hop = 0; hop <= 3; hop++) {
+      if (current === target) return true;
+      if (!parentPid || current <= 1) break;
+      try { current = parentPid(current) ?? 0; } catch { return false; }
+    }
+    return false;
+  };
+  const ours = rows.some(([, panePid, name]) => belongs(panePid) && name?.startsWith(SESSION_PREFIX));
   if (!ours) return [];
   const names = rows.map(([, , name]) => name ?? "").filter((name) => name.startsWith(SESSION_PREFIX) || name.startsWith(WEB_PREFIX));
   return [...new Set(names)];

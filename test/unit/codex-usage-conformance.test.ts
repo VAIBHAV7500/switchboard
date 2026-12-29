@@ -1,0 +1,21 @@
+import { expect, test } from "bun:test";
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { SessionState } from "../../src/core/types";
+import { readCodexUsage } from "../../src/harness/codex/usage";
+
+test("Codex rollout usage reads complete token_count records without a process id", () => {
+  const dir = mkdtempSync(join(tmpdir(), "codex-usage-conformance-"));
+  try {
+    const path = join(dir, "rollout.jsonl");
+    const fixture = readFileSync(join(import.meta.dir, "../../fixtures/codex/0.180.0/token-count.jsonl"), "utf8");
+    writeFileSync(path, `{invalid json}\n${fixture}`);
+    const sample = readCodexUsage({ sessionId: "s", nativeTranscriptPath: path } as SessionState);
+    expect(sample?.context_window).toMatchObject({ total_input_tokens: 1000, total_output_tokens: 120, context_window_size: 10000, used_percentage: 4 });
+    expect(sample?.rate_limits).toMatchObject({ five_hour: { used_percentage: 12, resets_at: 1767229200 }, seven_day: { used_percentage: 24, resets_at: 1767830400 } });
+    expect(sample?.cost).toBeUndefined();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -126,6 +126,8 @@ export interface SessionState {
   tmuxSocket?: string;
   tmuxPane?: string;
   transcriptPath?: string;
+  /** Private path to the harness native session log. */
+  nativeTranscriptPath?: string;
   currentPrompt?: string;
   currentActivity?: string;
   lastMessage?: string;
@@ -164,7 +166,7 @@ export interface Group {
 
 /** Latest statusline figures for a session; `costUsd` is the sum of this session's spend steps. */
 export interface SessionUsage {
-  costUsd: number;
+  costUsd?: number;
   contextPct?: number;
   inputTokens?: number;
   outputTokens?: number;
@@ -178,6 +180,8 @@ export type RateLimitName = "five_hour" | "seven_day" | "spend_limit";
 
 /** Account-level quota window from the statusline (subscribers or gateway spend limits only). */
 export interface RateLimitWindow {
+  /** Unset means Claude. */
+  harness?: HarnessId;
   window: RateLimitName;
   usedPct: number;
   /** Unix epoch seconds. */

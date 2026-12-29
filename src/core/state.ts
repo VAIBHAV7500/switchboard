@@ -188,12 +188,14 @@ const TASK_HANDLERS: Record<string, TaskHandler> = {
 function bookkeeping(s: SessionState, rec: SpoolRecord): SessionState {
   const mode = str(rec.payload, ["permission_mode"]);
   const transcript = str(rec.payload, ["transcript_path"]);
+  const nativeTranscript = str(rec.payload, ["native_transcript_path"]);
   return {
     ...s,
     updatedAt: rec.ts > s.updatedAt ? rec.ts : s.updatedAt,
     eventCount: s.eventCount + 1,
     ...(mode ? { permissionMode: mode } : {}),
     ...(!s.transcriptPath && transcript ? { transcriptPath: transcript } : {}),
+    ...(!s.nativeTranscriptPath && nativeTranscript ? { nativeTranscriptPath: nativeTranscript } : {}),
     ...(s.pid === undefined && rec.pid !== undefined ? { pid: rec.pid } : {}),
     ...(!s.tmuxPane && rec.tmux ? { tmuxSocket: rec.tmux.socket, tmuxPane: rec.tmux.pane } : {}),
   };

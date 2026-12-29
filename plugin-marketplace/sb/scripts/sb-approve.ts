@@ -17,7 +17,7 @@
 import { randomBytes } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { homeOf, MAX_LINE_BYTES, parsePayload, spoolDir, spoolFile, tmuxInfo, truncateStrings } from "./sb-hook";
+import { harnessArg, homeOf, MAX_LINE_BYTES, parsePayload, spoolDir, spoolFile, tmuxInfo, truncateStrings } from "./sb-hook";
 
 type Env = Record<string, string | undefined>;
 type Json = Record<string, unknown>;
@@ -28,7 +28,7 @@ export const POLL_MS = 250;
 export const HEARTBEAT_FRESH_MS = 15_000;
 export const HEARTBEAT = ".alive";
 export const DENY_MESSAGE = "Denied from Switchboard by the user.";
-const SESSION_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
+const SESSION_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 /**
  * Tools whose "permission dialog" is really an interaction the dashboard can't complete: a plan review
  * has more than yes/no. Legacy servers handle these in the terminal; capable servers can handle plans.
@@ -54,10 +54,10 @@ const text = (v: unknown, max = TEXT_MAX): string => (typeof v === "string" ? v.
 export { homeOf };
 export const approvalsDirOf = (home: string): string => join(home, "approvals");
 
-export function approvalsEnabled(home: string): boolean {
+export function approvalsEnabled(home: string, harness = "claude"): boolean {
   try {
     const config: unknown = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
-    return isObj(config) && config.webApprovals === true;
+    return isObj(config) && config.webApprovals === true && (harness !== "codex" || config.afk === true);
   } catch {
     return false;
   }
@@ -167,9 +167,9 @@ export async function waitForDecision(o: WaitOptions): Promise<WaitResult> {
   }
 }
 
-function envelope(ts: string, env: Env, payload: Json): string {
+function envelope(ts: string, env: Env, payload: Json, harness = "claude"): string {
   const tmux = tmuxInfo(env);
-  return `${JSON.stringify({ v: 1, ts, ...(tmux ? { tmux } : {}), kind: "approval", payload })}\n`;
+  return `${JSON.stringify({ v: 1, ts, ...(harness !== "claude" ? { harness } : {}), ...(tmux ? { tmux } : {}), kind: "approval", payload })}\n`;
 }
 
 export interface Waiting {
@@ -183,21 +183,21 @@ export interface Waiting {
 }
 
 /** The request, as one spool line; an input too big for a line is dropped rather than the line. */
-export function waitingLine(w: Waiting, ts: string, env: Env): string {
-  const permissionSuggestions = suggestions(w.permissionSuggestions);
+export function waitingLine(w: Waiting, ts: string, env: Env, harness = "claude"): string {
+  const permissionSuggestions = harness === "codex" ? undefined : suggestions(w.permissionSuggestions);
   const input = w.toolName === "ExitPlanMode" && isObj(w.toolInput) && typeof w.toolInput.plan === "string"
     ? { ...(truncateStrings(w.toolInput) as Json), plan: truncateStrings(w.toolInput.plan, PLAN_MAX) }
     : truncateStrings(w.toolInput);
-  const payload = { hook_caps: ["deny_message", "permissions", "plan"], ...(permissionSuggestions ? { permission_suggestions: permissionSuggestions } : {}), event: "waiting", request_id: w.id, session_id: w.sessionId, tool_name: text(w.toolName, 200), tool_input: input, cwd: text(w.cwd), wait_until: w.waitUntil };
-  const line = envelope(ts, env, payload);
+  const payload = { hook_caps: harness === "codex" ? ["deny_message"] : ["deny_message", "permissions", "plan"], ...(permissionSuggestions ? { permission_suggestions: permissionSuggestions } : {}), event: "waiting", request_id: w.id, session_id: w.sessionId, tool_name: text(w.toolName, 200), tool_input: input, cwd: text(w.cwd), wait_until: w.waitUntil };
+  const line = envelope(ts, env, payload, harness);
   if (Buffer.byteLength(line) <= MAX_LINE_BYTES) return line;
   const { permission_suggestions: _dropped, ...withoutSuggestions } = payload;
-  const smaller = envelope(ts, env, withoutSuggestions);
-  return Buffer.byteLength(smaller) <= MAX_LINE_BYTES ? smaller : envelope(ts, env, { ...withoutSuggestions, tool_input: {}, input_dropped: true });
+  const smaller = envelope(ts, env, withoutSuggestions, harness);
+  return Buffer.byteLength(smaller) <= MAX_LINE_BYTES ? smaller : envelope(ts, env, { ...withoutSuggestions, tool_input: {}, input_dropped: true }, harness);
 }
 
-export function endedLine(id: string, sessionId: string, outcome: Outcome, ts: string, env: Env): string {
-  return envelope(ts, env, { event: "ended", request_id: id, session_id: sessionId, outcome });
+export function endedLine(id: string, sessionId: string, outcome: Outcome, ts: string, env: Env, harness = "claude"): string {
+  return envelope(ts, env, { event: "ended", request_id: id, session_id: sessionId, outcome }, harness);
 }
 
 /**
@@ -227,16 +227,17 @@ async function main(env: Env): Promise<void> {
   // Read the payload first in every case, so Claude never writes into a closed pipe.
   const { payload } = parsePayload(await Bun.stdin.text().catch(() => ""));
   const home = homeOf(env);
-  if (!approvalsEnabled(home)) return;
+  const harness = harnessArg(process.argv.slice(2));
+  if (!approvalsEnabled(home, harness)) return;
   const p = isObj(payload) ? payload : {};
   const sessionId = typeof p.session_id === "string" && SESSION_RE.test(p.session_id) ? p.session_id : undefined;
   if (!sessionId || p.hook_event_name !== "PermissionRequest") return;
   const startMs = Date.now();
-  if (!serverAlive(home, startMs) || (p.tool_name === "ExitPlanMode" && !serverSupportsPlan(home))) return;
+  if (!serverAlive(home, startMs) || (harness === "codex" && (p.tool_name === "ExitPlanMode" || p.tool_name === QUESTION_TOOL)) || (p.tool_name === "ExitPlanMode" && !serverSupportsPlan(home))) return;
 
   const id = randomBytes(8).toString("hex");
   const waitUntil = new Date(startMs + WAIT_MS).toISOString();
-  const line = waitingLine({ id, sessionId, toolName: text(p.tool_name), toolInput: p.tool_input ?? null, cwd: text(p.cwd), waitUntil, permissionSuggestions: p.permission_suggestions }, new Date(startMs).toISOString(), env);
+  const line = waitingLine({ id, sessionId, toolName: text(p.tool_name), toolInput: p.tool_input ?? null, cwd: text(p.cwd), waitUntil, permissionSuggestions: p.permission_suggestions }, new Date(startMs).toISOString(), env, harness);
   const sentSuggestions = (JSON.parse(line) as { payload: { permission_suggestions?: unknown[] } }).payload.permission_suggestions;
   append(env, line);
   let finished = false;
@@ -244,7 +245,7 @@ async function main(env: Env): Promise<void> {
     if (finished) return;
     finished = true;
     try {
-      append(env, endedLine(id, sessionId, outcome, new Date().toISOString(), env));
+      append(env, endedLine(id, sessionId, outcome, new Date().toISOString(), env, harness));
     } catch {
       // The server also settles requests it hears nothing more about.
     }
@@ -258,7 +259,9 @@ async function main(env: Env): Promise<void> {
   }
   const { outcome, answers, message, permissions } = await waitForDecision({ home, id, deadlineMs: startMs + WAIT_MS });
   finish(outcome);
-  const decisionLine = output(outcome, text(p.tool_name), p.tool_input, answers, message, permissions, sentSuggestions);
+  const decisionLine = harness === "codex"
+    ? outcome === "allow" ? decisionOutput("allow") : outcome === "deny" ? decisionOutput("deny", undefined, message) : undefined
+    : output(outcome, text(p.tool_name), p.tool_input, answers, message, permissions, sentSuggestions);
   // Awaited so the decision is fully written before process.exit.
   if (decisionLine) await Bun.write(Bun.stdout, decisionLine);
 }

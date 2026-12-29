@@ -15,6 +15,12 @@ describe("parseNewArgs", () => {
     expect(parseNewArgs(["--detach", "demo", "--", "--detach"])).toEqual({ name: "demo", dir: undefined, detach: true, claudeArgs: ["--detach"] });
   });
 
+  test("accepts a harness and rejects unknown or missing ones", () => {
+    expect(parseNewArgs(["--harness", "claude", "demo"])).toEqual({ name: "demo", dir: undefined, detach: false, claudeArgs: [], harness: "claude" });
+    expect(parseNewArgs(["--harness", "unknown"])).toEqual({ error: "unknown or missing harness" });
+    expect(parseNewArgs(["--harness"])).toEqual({ error: "unknown or missing harness" });
+  });
+
   test("the name is optional; an empty or blank name counts as omitted so a folder can still be given", () => {
     expect(parseNewArgs([])).toEqual({ name: undefined, dir: undefined, detach: false, claudeArgs: [] });
     expect(parseNewArgs(["--detach"])).toEqual({ name: undefined, dir: undefined, detach: true, claudeArgs: [] });
@@ -70,7 +76,7 @@ describe("newCommand", () => {
     const calls: string[][] = [];
     const run: TmuxRun = (args) => (calls.push(args), args.includes("has-session") ? { code: 1, stdout: "", stderr: "" } : { code: 0, stdout: created, stderr: "" });
     const d: NewDeps = {
-      config: { run, serverArgs: [], claude: "/bin/claude", env: {}, home },
+      config: { run, serverArgs: [], bins: { claude: "/bin/claude" }, env: {}, home },
       cwd: home,
       isTty: true,
       insideTmux: false,

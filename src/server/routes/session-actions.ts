@@ -34,7 +34,7 @@ function killOwnedTmux(ctx: Ctx, s: SessionState): void {
   const t = ctx.deps.terminal;
   const { tmuxSocket: sock, tmuxPane: pane, pid } = s;
   if (!t || !sock || !isPaneId(pane) || pid === undefined || !checkSocket(sock, t.uid).ok) return;
-  for (const name of ownedSessions(t.run, sock, pane, pid)) {
+  for (const name of ownedSessions(t.run, sock, pane, pid, t.parentPid)) {
     const r = t.run(killSessionCommand(sock, name));
     ctx.launches.delete(name);
     ctx.deps.log?.(r.code === 0 ? `sb: killed tmux session ${name} (closed ${s.sessionId})` : `sb: could not kill tmux session ${name}: ${r.stderr.trim() || `tmux exit ${r.code}`}`);

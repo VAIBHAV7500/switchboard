@@ -47,7 +47,7 @@ function footer(s: SessionState): string {
   const parts: string[] = [];
   if (s.tasks.length) parts.push(`Tasks ${s.tasks.filter((task) => task.done).length}/${s.tasks.length}`);
   if (s.usage) {
-    parts.push(formatCost(s.usage.costUsd));
+    if (s.usage.costUsd !== undefined) parts.push(formatCost(s.usage.costUsd));
     if (s.usage.contextPct !== undefined) parts.push(`context ${Math.round(s.usage.contextPct)}%`);
   }
   return parts.join(" · ");
