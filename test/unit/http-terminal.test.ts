@@ -354,7 +354,7 @@ describe("launching", () => {
     start({ bins: { claude: "/bin/claude" } });
     const response = await fetch(`${base()}/api/harnesses`, { headers: headers() });
     expect(await response.json()).toMatchObject({ harnesses: [
-      { id: "claude", label: "Claude Code", installed: true, launch: true }, { id: "codex", label: "Codex", installed: false, launch: true }, { id: "opencode", label: "OpenCode", installed: false, launch: true },
+      { id: "claude", label: "Claude Code", installed: true, launch: true }, { id: "codex", label: "Codex", installed: false, launch: true }, { id: "opencode", label: "OpenCode", installed: false, launch: true }, { id: "antigravity", label: "Antigravity", installed: false, launch: true },
     ] });
     expect((await post("/api/sessions", JSON.stringify({ dir: "/w", harness: "bogus" }))).status).toBe(400);
     const missing = await post("/api/sessions", JSON.stringify({ dir: "/w", harness: "codex" }));

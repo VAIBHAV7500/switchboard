@@ -15,7 +15,7 @@ type Env = Record<string, string | undefined>;
 
 export const MAX_STRING = 2000;
 export const MAX_LINE_BYTES = 64 * 1024;
-const FALLBACK_KEYS = ["session_id", "hook_event_name", "cwd", "tool_name", "notification_type", "reason", "source", "tool_use_id", "prompt_id", "turn_id", "agent_id", "agent_type", "transcript_path", "model"];
+const FALLBACK_KEYS = ["session_id", "hook_event_name", "cwd", "tool_name", "notification_type", "reason", "source", "tool_use_id", "prompt_id", "turn_id", "agent_id", "agent_type", "transcript_path", "model", "conversationId", "rootConversationId", "hookEventName", "invocationNum", "terminationReason", "modelName", "lastUserInput"];
 
 export interface TmuxInfo {
   socket: string;
@@ -93,6 +93,11 @@ function fallbackPayload(payload: unknown): Record<string, unknown> {
   for (const key of FALLBACK_KEYS) {
     const value = (payload as Record<string, unknown>)[key];
     if (value !== undefined) out[key] = truncateStrings(value);
+  }
+  const call = (payload as Record<string, unknown>).toolCall;
+  if (call && typeof call === "object" && !Array.isArray(call)) {
+    const { id, name } = call as Record<string, unknown>;
+    out.toolCall = truncateStrings({ id, name });
   }
   return out;
 }

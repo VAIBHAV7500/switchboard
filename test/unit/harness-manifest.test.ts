@@ -87,7 +87,7 @@ describe("harness manifests", () => {
     test(`rejects ${name}`, () => { const value = structuredClone(full); mutate(value); rejected(value, path); });
   }
 
-  test.each(["claude", "codex", "opencode"])("rejects reserved id %s", (id) => rejected({ ...full, id }, "id"));
+  test.each(["claude", "codex", "opencode", "antigravity"])("rejects reserved id %s", (id) => rejected({ ...full, id }, "id"));
   test("rejects non-objects, malformed JSON, and oversized text", () => {
     expect(validateManifest(null).ok).toBe(false);
     expect(validateManifest([]).ok).toBe(false);

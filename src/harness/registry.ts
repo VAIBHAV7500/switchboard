@@ -1,5 +1,6 @@
 import { BUILTIN_HARNESS_IDS, DEFAULT_HARNESS, descriptorFor, harnessOf, isBuiltinHarness, isValidHarnessId, setRuntimeDescriptors, type HarnessId } from "../core/harnesses";
 import type { SpoolRecord } from "../core/types";
+import { antigravityAdapter } from "./antigravity";
 import { claudeAdapter } from "./claude";
 import { codexAdapter } from "./codex";
 import { opencodeAdapter } from "./opencode";
@@ -9,7 +10,7 @@ import { loadManifests } from "./manifest/load";
 export { manifestSignature } from "./manifest/load";
 
 // timeline imports ingest, so defer reading the adapters until the modules have initialized.
-export const HARNESSES: Record<HarnessId, HarnessAdapter> = { get claude() { return claudeAdapter; }, get codex() { return codexAdapter; }, opencode: opencodeAdapter };
+export const HARNESSES: Record<HarnessId, HarnessAdapter> = { get claude() { return claudeAdapter; }, get codex() { return codexAdapter; }, opencode: opencodeAdapter, antigravity: antigravityAdapter };
 export interface RegistrySnapshot { adapters: Record<string, HarnessAdapter>; errors: { file: string; errors: string[] }[] }
 let current: RegistrySnapshot = { adapters: {}, errors: [] };
 

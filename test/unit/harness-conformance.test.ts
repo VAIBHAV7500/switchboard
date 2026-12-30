@@ -6,6 +6,7 @@ import lifecycle from "../../fixtures/codex/0.180.0/lifecycle.json";
 import { applyEvent } from "../../src/core/state";
 import type { SessionState, SpoolRecord } from "../../src/core/types";
 import { codexAdapter } from "../../src/harness/codex";
+import { checkSession } from "../../src/server/liveness";
 import { buildTurns } from "../../web/lib/turns";
 import type { EventItem } from "../../web/lib/api";
 
@@ -93,4 +94,19 @@ test("OpenCode assistant steps correlate to one completed Activity turn", async 
   expect(turns[0]).toMatchObject({ id: "user", status: "done", reply: "Done." });
   expect(turns[0]!.steps).toHaveLength(3);
   expect(turns[0]!.steps.every((step) => step.status === "ok")).toBe(true);
+});
+
+describe("Antigravity canonical conformance", () => {
+  test("no SessionEnd is synthesized when its loop stops", async () => {
+    const { antigravityAdapter } = await import("../../src/harness/antigravity");
+    const native = (await import("../../fixtures/antigravity/1.6.5/lifecycle.json")).default;
+    let state: SessionState | undefined;
+    for (const [i, payload] of native.slice(0, 6).entries()) for (const rec of antigravityAdapter.normalize({ v: 1, ts: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(), harness: "antigravity", pid: 123, payload })) state = applyEvent(state, rec);
+    expect(state?.status).toBe("waiting_for_input");
+    expect(state?.pid).toBe(123);
+    const later = antigravityAdapter.normalize({ v: 1, ts: "2026-01-01T00:00:08.000Z", harness: "antigravity", pid: 123, payload: native[1] })[0]!;
+    state = applyEvent(state, later);
+    expect(state?.status).not.toBe("ended");
+    expect(checkSession(state!, { alive: () => false, startTime: () => undefined }, "2026-01-01T00:00:09.000Z")).toMatchObject({ status: "ended", endReason: "process_exited" });
+  });
 });

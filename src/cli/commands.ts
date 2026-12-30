@@ -25,7 +25,7 @@ import { updateCommand } from "./update";
 
 export const REPO_ROOT = join(import.meta.dir, "..", "..");
 
-export const USAGE = `sb — Switchboard: one place to watch every coding-agent session on this machine (Claude Code, Codex, OpenCode and custom harnesses)
+export const USAGE = `sb — Switchboard: one place to watch every coding-agent session on this machine (Claude Code, Codex, OpenCode, Antigravity and custom harnesses)
 
 Usage: sb <command>
 
