@@ -122,7 +122,7 @@ export function harnessSetup(command: "install" | "uninstall", rest: string[], d
     code = Math.max(code, result.code);
   };
   if (command === "install") report([deps.tmux()]);
-  report([command === "install" ? installSkill(deps.ctx.repoRoot, deps.ctx.env) : uninstallSkill(deps.ctx.env)]);
+  if (command === "install" || !requested) report([command === "install" ? installSkill(deps.ctx.repoRoot, deps.ctx.env) : uninstallSkill(deps.ctx.env)]);
   for (const id of ids) {
     const adapter = deps.adapters[id] ?? adapterFor(id);
     deps.print(`${adapter.descriptor.label}:`);
