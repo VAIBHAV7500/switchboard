@@ -1,6 +1,6 @@
 # <img src="web/favicon.svg" alt="" width="32" height="32" align="absmiddle"> Switchboard (`sb`)
 
-One place to see every coding-agent session on this machine (Claude Code, Codex and OpenCode): what each is doing, which one needs you, and when one has ended. You can answer its permission prompts, open its terminal in the browser, and see what it costs. It works for sessions in tmux and in plain terminals. It is local-only, and it does nothing to your sessions when it isn't running.
+One place to see every coding-agent session on this machine (Claude Code, Codex, OpenCode and Antigravity): what each is doing, which one needs you, and when one has ended. You can answer its permission prompts, open its terminal in the browser, and see what it costs. It works for sessions in tmux and in plain terminals. It is local-only, and it does nothing to your sessions when it isn't running.
 
 ![The Switchboard Kanban board in dark mode: five columns (Working, Needs approval, Your turn, Idle, Done) and one swimlane per repository. Each session card shows its status and wait time, task, branch, subagents, cost and context ring; cards that need you have an amber border.](docs/images/kanban-board.png)
 
@@ -20,6 +20,7 @@ One place to see every coding-agent session on this machine (Claude Code, Codex 
 | Claude Code | ≥ 2.1.326 (verified 2.1.326) | Plugin and statusline |
 | Codex CLI | 0.180.x | Config hooks; trust them with `/hooks` |
 | OpenCode | 2.5–2.6 | Server and TUI plugins |
+| Antigravity (`agy`) | 1.6.x | User-level hooks |
 
 ## Install
 ```bash
@@ -29,9 +30,11 @@ sb install      # installs integrations for detected agents and checks tmux
 sb start        # starts the local server in the background (http://127.0.0.1:7430)
 sb open         # opens the dashboard in your browser, signed in
 ```
-By default, install always attempts Claude and also installs integrations for detected Codex and OpenCode binaries. Claude installs its plugin and statusline and snapshots `~/.claude/settings.json`; Codex adds hooks to `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`) and saves a snapshot under `~/.switchboard/backups`; OpenCode installs server and TUI loaders under its config directory’s `plugins/switchboard`, which re-export `harness-plugins/opencode/`. Restart an existing OpenCode service and TUI after installation or update so they load the plugin.
+By default, install always attempts Claude and also installs integrations for detected Codex, OpenCode and Antigravity binaries. Claude installs its plugin and statusline and snapshots `~/.claude/settings.json`; Codex adds hooks to `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`) and saves a snapshot under `~/.switchboard/backups`; OpenCode installs server and TUI loaders under its config directory’s `plugins/switchboard`, which re-export `harness-plugins/opencode/`. Restart an existing OpenCode service and TUI after installation or update so they load the plugin.
 
-Install a single integration with `sb install --harness claude`, `--harness codex`, or `--harness opencode`. After installing Codex hooks, open Codex and run `/hooks` to trust the Switchboard hooks. Switchboard never writes Codex trust state. Run `sb doctor` to inspect each integration.
+Antigravity requires `agy` 1.6.x and Bun. Switchboard installs hooks in `~/.gemini/config/hooks.json`, preserving other named hooks and restoring the original when safe. Launches use `--no-server`; shared-server sessions are unsupported. Antigravity supports input and resume, but has no permission hook, web approvals, transcript integration, or SessionEnd event (PID liveness detects exit).
+
+Install a single integration with `sb install --harness claude`, `--harness codex`, `--harness opencode`, or `--harness antigravity`. After installing Codex hooks, open Codex and run `/hooks` to trust the Switchboard hooks. Switchboard never writes Codex trust state. Run `sb doctor` to inspect each integration.
 
 If your shell then says `sb: command not found`, Bun's bin folder isn't on your PATH (Homebrew's Bun doesn't add it; the bun.sh installer does). `bun install` prints the fix for your shell when it's missing. For zsh:
 ```bash
@@ -68,21 +71,21 @@ Commands write errors to stderr and exit non-zero.
 
 Sessions share the board and activity. Select an agent when creating a session in the dashboard; existing sessions carry their agent identity. Availability depends on a live terminal binding and the request type.
 
-| Capability | Claude Code | Codex | OpenCode |
-|---|---|---|---|
-| Status and activity | Yes | Hooks | Plugin events |
-| Launch and resume | Yes | Yes | Yes |
-| Browser terminal | tmux | tmux; shared-daemon sessions have no terminal | tmux with current TUI binding |
-| Dashboard approvals | Supported requests | Supported requests, AFK mode required | Supported requests |
-| Rename | Yes | No | No |
-| Live model | Yes | Yes | No |
-| Live effort | Yes | Yes | No |
-| Permission mode | Yes | No | No |
-| Dollar cost | Yes | No | When reported |
-| Tokens and context | Yes | Yes | When reported |
-| Quota windows | Yes | 5 h and weekly | No |
-| Transcript artifacts and replies | Yes | No | No |
-| Slash-command menu | Yes | No | No |
+| Capability | Claude Code | Codex | OpenCode | Antigravity |
+|---|---|---|---|---|
+| Status and activity | Yes | Hooks | Plugin events | Hooks |
+| Launch and resume | Yes | Yes | Yes | Yes |
+| Browser terminal | tmux | tmux; shared-daemon sessions have no terminal | tmux with current TUI binding | tmux; no shared-server binding |
+| Dashboard approvals | Supported requests | Supported requests, AFK mode required | Supported requests | No |
+| Rename | Yes | No | No | No |
+| Live model | Yes | Yes | No | No |
+| Live effort | Yes | Yes | No | No |
+| Permission mode | Yes | No | No | No |
+| Dollar cost | Yes | No | When reported | No |
+| Tokens and context | Yes | Yes | When reported | No |
+| Quota windows | Yes | 5 h and weekly | No | No |
+| Transcript artifacts and replies | Yes | No | No | No |
+| Slash-command menu | Yes | No | No | No |
 
 - Claude Code uses its plugin hooks and statusline.
 - Codex uses hooks; the approval hook runs before its terminal prompt, so web approvals require AFK mode.
@@ -262,7 +265,7 @@ Everything stays on this machine; Switchboard makes no network requests (except 
 | Server log | `server.log` (rotated to `server.log.1` at 5 MB) | One rotation |
 
 ## Uninstall
-`sb stop && sb uninstall` removes the installed integrations. Use `sb uninstall --harness <claude|codex|opencode>` to remove one. Claude settings and Codex hooks are restored from snapshots when safe; OpenCode restores its previous plugin directory. If an integration has changed in a way that prevents safe removal, uninstall reports it and retains the snapshot for manual recovery. Delete `~/.switchboard` if you want the data gone too.
+`sb stop && sb uninstall` removes the installed integrations. Use `sb uninstall --harness <claude|codex|opencode|antigravity>` to remove one. Claude settings and Codex hooks are restored from snapshots when safe; OpenCode restores its previous plugin directory. If an integration has changed in a way that prevents safe removal, uninstall reports it and retains the snapshot for manual recovery. Delete `~/.switchboard` if you want the data gone too.
 
 ## Troubleshooting
 | Symptom | Fix |

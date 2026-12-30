@@ -1,3 +1,5 @@
+import { BUILTIN_HARNESS_IDS } from "../../core/harnesses";
+
 /** The data-only manifest accepted for a third-party harness. */
 export interface HarnessManifest {
   protocol: 1;
@@ -53,7 +55,7 @@ export function validateManifest(raw: unknown): ManifestResult {
   try {
     if (!object(raw, "$", ["protocol", "id", "label", "shortLabel", "icon", "launch", "models", "efforts", "glue"])) return { ok: false, errors };
     if (raw.protocol !== 1) fail("$.protocol", "must be 1");
-    if (str(raw.id, "$.id", 2, 32) && (!/^[a-z][a-z0-9-]{1,31}$/.test(raw.id) || ["claude", "codex", "opencode"].includes(raw.id))) fail("$.id", "invalid or reserved harness id");
+    if (str(raw.id, "$.id", 2, 32) && (!/^[a-z][a-z0-9-]{1,31}$/.test(raw.id) || (BUILTIN_HARNESS_IDS as readonly string[]).includes(raw.id))) fail("$.id", "invalid or reserved harness id");
     str(raw.label, "$.label", 1, 40);
     if (raw.shortLabel !== undefined) str(raw.shortLabel, "$.shortLabel", 1, 16);
     if (raw.icon !== undefined && object(raw.icon, "$.icon", ["viewBox", "paths"])) {
