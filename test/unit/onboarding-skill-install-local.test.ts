@@ -64,3 +64,41 @@ test("setup reports the skill once for multiple harnesses", () => {
   expect(harnessSetup("install", [], deps)).toBe(0);
   expect(lines.filter(line => line.includes("onboarding skill"))).toHaveLength(1);
 });
+
+function setupWithAllHomes() {
+  const { home, env, dirs } = fixture();
+  mkdirSync(env.CLAUDE_CONFIG_DIR); mkdirSync(env.CODEX_HOME); mkdirSync(join(home, ".config", "opencode"), { recursive: true });
+  const lines: string[] = [];
+  const uninstalled: string[] = [];
+  const adapters = { ...HARNESSES };
+  for (const id of HARNESS_IDS) {
+    const adapter = adapters[id];
+    adapters[id] = { ...adapter, setup: { ...adapter.setup, detect: () => ({ installed: true }), install: () => [], uninstall: () => { uninstalled.push(id); return []; } } };
+  }
+  const deps: HarnessSetupDeps = { adapters, ctx: { repoRoot: repo, env }, tmux: () => ({ step: "tmux", ok: true, detail: "ok" }), print: line => lines.push(line), error: line => lines.push(line) };
+  return { env, dirs, deps, lines, uninstalled };
+}
+
+test("uninstall --harness codex keeps installed managed skill copies", () => {
+  const { env, dirs, deps, lines, uninstalled } = setupWithAllHomes();
+  expect(installSkill(repo, env).ok).toBe(true);
+  expect(harnessSetup("uninstall", ["--harness", "codex"], deps)).toBe(0);
+  for (const dir of dirs) expect(existsSync(join(dir, "switchboard-onboard", ".switchboard-managed"))).toBe(true);
+  expect(lines.filter(line => line.includes("onboarding skill"))).toHaveLength(0);
+  expect(uninstalled).toEqual(["codex"]);
+});
+
+test("full uninstall without --harness removes all managed skill copies and reports once", () => {
+  const { env, dirs, deps, lines } = setupWithAllHomes();
+  expect(installSkill(repo, env).ok).toBe(true);
+  expect(harnessSetup("uninstall", [], deps)).toBe(0);
+  for (const dir of dirs) expect(existsSync(join(dir, "switchboard-onboard"))).toBe(false);
+  expect(lines.filter(line => line.includes("onboarding skill"))).toHaveLength(1);
+});
+
+test("install --harness codex still installs all managed skill copies", () => {
+  const { dirs, deps, lines } = setupWithAllHomes();
+  expect(harnessSetup("install", ["--harness", "codex"], deps)).toBe(0);
+  for (const dir of dirs) expect(existsSync(join(dir, "switchboard-onboard", ".switchboard-managed"))).toBe(true);
+  expect(lines.filter(line => line.includes("onboarding skill"))).toHaveLength(1);
+});
