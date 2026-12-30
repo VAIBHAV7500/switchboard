@@ -23,6 +23,8 @@ export interface HarnessAdapter {
   normalize(rec: SpoolRecord): SpoolRecord[];
   /** Whether missing prompt IDs are inferred from the active turn. */
   stampsPromptId?: boolean;
+  /** sb-hook's ppid is the agent process; keep it instead of resolving from the pane. */
+  trustedHookPid?: boolean;
   canonicalTool?(name: string, input: unknown): { toolName: string; toolInput: unknown };
   /** "transition": leaving needs_approval settles a request that may be answered in the terminal while its hook waits.
    * "hook": only the hook's ended record, session end, or expiry settles it. */

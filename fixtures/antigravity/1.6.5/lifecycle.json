@@ -1,0 +1,123 @@
+[
+  {
+    "artifactDirectoryPath": "/home/u/.gemini/antigravity-cli/brain/fc092570-2cdb-4ca0-91cb-15c823463dc4",
+    "conversationId": "fc092570-2cdb-4ca0-91cb-15c823463dc4",
+    "cwd": "/tmp/agy-probe",
+    "hookEventName": "SessionStart",
+    "lastUserInput": "Run the shell command 'cat a.txt', then reply with its output only.",
+    "modelName": "gemini-4-hydrogen-low",
+    "rootConversationId": "fc092570-2cdb-4ca0-91cb-15c823463dc4",
+    "transcriptPath": "/home/u/.gemini/antigravity-cli/brain/fc092570-2cdb-4ca0-91cb-15c823463dc4/.system_generated/logs/transcript_full.jsonl",
+    "workspacePaths": [
+      "/tmp/agy-probe"
+    ]
+  },
+  {
+    "artifactDirectoryPath": "/home/u/.gemini/antigravity-cli/brain/fc092570-2cdb-4ca0-91cb-15c823463dc4",
+    "conversationId": "fc092570-2cdb-4ca0-91cb-15c823463dc4",
+    "cwd": "/tmp/agy-probe",
+    "hookEventName": "PreInvocation",
+    "initialNumSteps": 1,
+    "invocationNum": 0,
+    "lastUserInput": "Run the shell command 'cat a.txt', then reply with its output only.",
+    "modelName": "gemini-4-hydrogen-low",
+    "rootConversationId": "fc092570-2cdb-4ca0-91cb-15c823463dc4",
+    "transcriptPath": "/home/u/.gemini/antigravity-cli/brain/fc092570-2cdb-4ca0-91cb-15c823463dc4/.system_generated/logs/transcript_full.jsonl",
+    "workspacePaths": [
+      "/tmp/agy-probe"
+    ]
+  },
+  {
+    "artifactDirectoryPath": "/home/u/.gemini/antigravity-cli/brain/fc092570-2cdb-4ca0-91cb-15c823463dc4",
+    "conversationId": "fc092570-2cdb-4ca0-91cb-15c823463dc4",
+    "cwd": "/tmp/agy-probe",
+    "lastUserInput": "Run the shell command 'cat a.txt', then reply with its output only.",
+    "modelName": "gemini-4-hydrogen-low",
+    "rootConversationId": "fc092570-2cdb-4ca0-91cb-15c823463dc4",
+    "transcriptPath": "/home/u/.gemini/antigravity-cli/brain/fc092570-2cdb-4ca0-91cb-15c823463dc4/.system_generated/logs/transcript_full.jsonl",
+    "workspacePaths": [
+      "/tmp/agy-probe"
+    ],
+    "hookEventName": "PreToolUse",
+    "toolCall": {
+      "id": "toolu_01",
+      "name": "run_command",
+      "args": {
+        "CommandLine": "cat a.txt",
+        "Cwd": "/tmp/agy-probe"
+      }
+    },
+    "stepIdx": 0
+  },
+  {
+    "artifactDirectoryPath": "/home/u/.gemini/antigravity-cli/brain/fc092570-2cdb-4ca0-91cb-15c823463dc4",
+    "conversationId": "fc092570-2cdb-4ca0-91cb-15c823463dc4",
+    "cwd": "/tmp/agy-probe",
+    "lastUserInput": "Run the shell command 'cat a.txt', then reply with its output only.",
+    "modelName": "gemini-4-hydrogen-low",
+    "rootConversationId": "fc092570-2cdb-4ca0-91cb-15c823463dc4",
+    "transcriptPath": "/home/u/.gemini/antigravity-cli/brain/fc092570-2cdb-4ca0-91cb-15c823463dc4/.system_generated/logs/transcript_full.jsonl",
+    "workspacePaths": [
+      "/tmp/agy-probe"
+    ],
+    "hookEventName": "PostToolUse",
+    "toolCall": {
+      "id": "toolu_01",
+      "name": "run_command",
+      "args": {
+        "CommandLine": "cat a.txt",
+        "Cwd": "/tmp/agy-probe"
+      }
+    },
+    "stepIdx": 0
+  },
+  {
+    "artifactDirectoryPath": "/home/u/.gemini/antigravity-cli/brain/fc092570-2cdb-4ca0-91cb-15c823463dc4",
+    "conversationId": "fc092570-2cdb-4ca0-91cb-15c823463dc4",
+    "cwd": "/tmp/agy-probe",
+    "hookEventName": "PreInvocation",
+    "initialNumSteps": 1,
+    "invocationNum": 1,
+    "lastUserInput": "Run the shell command 'cat a.txt', then reply with its output only.",
+    "modelName": "gemini-4-hydrogen-low",
+    "rootConversationId": "fc092570-2cdb-4ca0-91cb-15c823463dc4",
+    "transcriptPath": "/home/u/.gemini/antigravity-cli/brain/fc092570-2cdb-4ca0-91cb-15c823463dc4/.system_generated/logs/transcript_full.jsonl",
+    "workspacePaths": [
+      "/tmp/agy-probe"
+    ]
+  },
+  {
+    "artifactDirectoryPath": "/home/u/.gemini/antigravity-cli/brain/fc092570-2cdb-4ca0-91cb-15c823463dc4",
+    "conversationId": "fc092570-2cdb-4ca0-91cb-15c823463dc4",
+    "cwd": "/tmp/agy-probe",
+    "lastUserInput": "Run the shell command 'cat a.txt', then reply with its output only.",
+    "modelName": "gemini-4-hydrogen-low",
+    "rootConversationId": "fc092570-2cdb-4ca0-91cb-15c823463dc4",
+    "transcriptPath": "/home/u/.gemini/antigravity-cli/brain/fc092570-2cdb-4ca0-91cb-15c823463dc4/.system_generated/logs/transcript_full.jsonl",
+    "workspacePaths": [
+      "/tmp/agy-probe"
+    ],
+    "hookEventName": "Stop",
+    "terminationReason": "NO_TOOL_CALL",
+    "fullyIdle": true,
+    "continuationActive": false
+  },
+  {
+    "artifactDirectoryPath": "/home/u/.gemini/antigravity-cli/brain/fc092570-2cdb-4ca0-91cb-15c823463dc4",
+    "continuationActive": false,
+    "conversationId": "fc092570-2cdb-4ca0-91cb-15c823463dc4",
+    "cwd": "/tmp/agy-probe",
+    "error": "generating and executing: transport error (ResourceExhausted, HTTP 429): Individual quota reached.",
+    "executionNum": 0,
+    "fullyIdle": true,
+    "hookEventName": "Stop",
+    "lastUserInput": "Run the shell command 'cat a.txt', then reply with its output only.",
+    "modelName": "gemini-4-hydrogen-low",
+    "rootConversationId": "fc092570-2cdb-4ca0-91cb-15c823463dc4",
+    "terminationReason": "ERROR",
+    "transcriptPath": "/home/u/.gemini/antigravity-cli/brain/fc092570-2cdb-4ca0-91cb-15c823463dc4/.system_generated/logs/transcript_full.jsonl",
+    "workspacePaths": [
+      "/tmp/agy-probe"
+    ]
+  }
+]

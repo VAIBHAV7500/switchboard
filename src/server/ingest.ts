@@ -288,7 +288,7 @@ function applyRecord(store: Store, rec: SpoolRecord, git: Map<string, GitInfo>, 
       promptId = prev?.lastPromptId === base || prev?.lastPromptId?.startsWith(`${base}-`) ? `${base}-${crypto.randomUUID()}` : base;
     } else if (["PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "PermissionDenied", "Stop", "StopFailure"].includes(event)) promptId ||= prev?.lastPromptId;
     let pid: number | undefined;
-    try { pid = rec.tmux && enrich.launchedPanePid ? enrich.launchedPanePid(rec.tmux.socket, rec.tmux.pane, harnessOf(rec)) : undefined; } catch { /* Unavailable panes have no trusted pid. */ }
+    try { pid = adapterForRecord(rec)?.trustedHookPid ? rec.pid : rec.tmux && enrich.launchedPanePid ? enrich.launchedPanePid(rec.tmux.socket, rec.tmux.pane, harnessOf(rec)) : undefined; } catch { /* Unavailable panes have no trusted pid. */ }
     rec = { ...rec, pid, payload: promptId ? { ...payload, prompt_id: promptId } : payload };
   }
   store.insertEvent(sessionId, rec.ts, event, withToolOutputExcerpt(rec.payload));

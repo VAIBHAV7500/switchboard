@@ -35,3 +35,5 @@ Generic code should dispatch through adapter members and descriptor capabilities
 6. Run the relevant tests and typecheck, and update the user-facing requirements, capabilities and limitations in the root README.
 
 Codex defaults to a shared daemon whose hooks inherit the daemon’s environment. Switchboard launches Codex with `--no-daemon`; sessions started outside Switchboard with the shared daemon show status but have no terminal binding or PID liveness. Start them from the dashboard or `sb new`, or run `codex --no-daemon`.
+
+Antigravity uses user-level `~/.gemini/config/hooks.json` and launches with `--no-server`. It has no permission hook, SessionEnd hook, or transcript reader; shared-server sessions are unsupported.
