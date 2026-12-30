@@ -6,8 +6,8 @@ import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { envVar } from "../core/env";
-import { DEFAULT_HARNESS, HARNESS_IDS, type HarnessId } from "../core/harnesses";
-import { adapterFor, resolveBin } from "../harness/registry";
+import { DEFAULT_HARNESS, nativeId, shortId, type HarnessId } from "../core/harnesses";
+import { adapterFor, registeredHarnessIds, resolveBin } from "../harness/registry";
 import { argLiteral, formatLiteral, isPaneId, serverArgs, SESSION_PREFIX, tmuxRunner, SCRUBBED_ENV, type Env, type TmuxRun } from "./tmux";
 
 export type LaunchErrorCode = "invalid-name" | "invalid-dir" | "invalid-session" | "exists" | "no-binary" | "tmux-failed";
@@ -88,6 +88,7 @@ export function validateDir(dir: string, home: string): string {
 
 export interface NewSessionSpec {
   session: string;
+  harness: HarnessId;
   dir: string;
   env: Record<string, string>;
   claude: string;
@@ -107,6 +108,7 @@ export function newSessionArgs(o: NewSessionSpec): string[] {
   return [
     ...o.serverArgs,
     "new-session", "-d", "-s", o.session, "-c", argLiteral(formatLiteral(o.dir)), ...envArgs, "-P", "-F", LAUNCH_FORMAT, "--", ENV_BIN, ...(o.scrubEnv ?? []).flatMap((key) => ["-u", key]), "--", ...command,
+    ";", "set-option", "-t", `=${o.session}:`, "@sb-harness", argLiteral(o.harness),
     ";", "set-option", "-w", "-t", `=${o.session}:`, "remain-on-exit", "failed",
   ];
 }
@@ -135,6 +137,7 @@ export function launchSession(cfg: LaunchConfig, req: LaunchRequest): LaunchResu
   const dir = validateDir(req.dir, cfg.home);
   const harness = req.harness ?? DEFAULT_HARNESS;
   const adapter = adapterFor(harness);
+  if (!adapter.launch) throw new LaunchError("invalid-session", `${adapter.descriptor.label} sessions cannot be launched from Switchboard`);
   const bin = cfg.bins[harness];
   if (!bin) throw new LaunchError("no-binary", missingBinaryMessage(adapter.launch.binName));
   // `=` makes the match exact: plain `-t sb-foo` also matches sb-foobar.
@@ -142,7 +145,7 @@ export function launchSession(cfg: LaunchConfig, req: LaunchRequest): LaunchResu
     if (!isDeadSession(cfg, session)) throw exists(session);
     cfg.run([...cfg.serverArgs, "kill-session", "-t", `=${session}`]);
   }
-  const r = cfg.run(newSessionArgs({ session, dir, env: cfg.env, claude: bin, args: [...adapter.launch.args({ model: req.model, effort: req.effort }), ...(req.args ?? [])], serverArgs: cfg.serverArgs, scrubEnv: SCRUBBED_ENV.filter((key) => key !== "TMUX" && key !== "TMUX_PANE") }));
+  const r = cfg.run(newSessionArgs({ session, harness, dir, env: cfg.env, claude: bin, args: [...adapter.launch.args({ model: req.model, effort: req.effort }), ...(req.args ?? [])], serverArgs: cfg.serverArgs, scrubEnv: SCRUBBED_ENV.filter((key) => key !== "TMUX" && key !== "TMUX_PANE") }));
   // new-session prints the pane only once claude has started; a later step failing (e.g. remain-on-exit
   // "failed" on tmux < 3.3) must not report a running session as a failed launch.
   if (r.code !== 0 && !r.stdout.trim()) {
@@ -154,11 +157,17 @@ export function launchSession(cfg: LaunchConfig, req: LaunchRequest): LaunchResu
 
 export function resumeArgs(sessionId: string, harness: HarnessId = DEFAULT_HARNESS): string[] {
   const adapter = adapterFor(harness);
-  if (!adapter.launch.sessionIdRe.test(sessionId)) throw new LaunchError("invalid-session", `Not a ${adapter.descriptor.label} session id`);
-  return adapter.launch.resumeArgs(sessionId);
+  if (!adapter.launch) throw new LaunchError("invalid-session", `${adapter.descriptor.label} sessions cannot be launched from Switchboard`);
+  const native = nativeId(sessionId, harness);
+  if (!adapter.launch.sessionIdRe.test(native)) throw new LaunchError("invalid-session", `Not a ${adapter.descriptor.label} session id`);
+  try {
+    return adapter.launch.resumeArgs(native);
+  } catch {
+    throw new LaunchError("invalid-session", `${adapter.descriptor.label} does not support resuming this session`);
+  }
 }
 
-export const resumeName = (sessionId: string): string => `resume-${sessionId.slice(0, 8)}`;
+export const resumeName = (sessionId: string, harness?: string): string => `resume-${shortId(sessionId, harness)}`;
 
 /** Real configuration. SWITCHBOARD_TMUX_SOCKET (a private `-L` server) and SWITCHBOARD_CLAUDE_BIN exist for tests. */
 export function launchConfig(env: Env = process.env): LaunchConfig {
@@ -166,7 +175,7 @@ export function launchConfig(env: Env = process.env): LaunchConfig {
   return {
     run: tmuxRunner(env),
     serverArgs: serverArgs(env.SWITCHBOARD_TMUX_SOCKET),
-    bins: Object.fromEntries(HARNESS_IDS.map((id) => [id, resolveBin(adapterFor(id), env)])),
+    bins: Object.fromEntries(registeredHarnessIds().map((id) => [id, resolveBin(adapterFor(id), env)])),
     env: home ? { SWITCHBOARD_HOME: home } : {},
     home: env.HOME || homedir(),
   };

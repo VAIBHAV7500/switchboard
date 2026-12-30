@@ -3,8 +3,7 @@ import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { loadOrCreateConfig } from "../core/config";
-import { HARNESS_IDS } from "../core/harnesses";
-import { adapterFor } from "../harness/registry";
+import { adapterFor, registeredHarnessIds } from "../harness/registry";
 import { envVar, type Env } from "../core/env";
 import { appHome, appPaths, type AppPaths } from "../core/paths";
 import { createStore, migrate, openDb } from "../server/db";
@@ -210,9 +209,9 @@ export async function doctor(deps: DoctorDeps): Promise<DoctorCheck[]> {
 
 export function realDoctorDeps(repoRoot: string, env: Env = process.env): DoctorDeps {
   const claude = claudeRunner(env);
-  const versionBinaries = new Set(HARNESS_IDS.map((id) => {
+  const versionBinaries = new Set(registeredHarnessIds().map((id) => {
     const launch = adapterFor(id).launch;
-    return env[launch.binEnvVar] || launch.binName;
+    return launch ? env[launch.binEnvVar] || launch.binName : undefined;
   }));
   return {
     env,

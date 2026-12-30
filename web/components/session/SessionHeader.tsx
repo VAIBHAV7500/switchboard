@@ -18,6 +18,7 @@ import { Badge } from "../ui/badge";
 import { Button, buttonVariants } from "../ui/button";
 import { ErrorText } from "../ui/error-text";
 import { SessionName } from "./SessionName";
+import { canResume, useHarnesses } from "../../lib/harnesses";
 
 export interface ResumeState {
   busy: boolean;
@@ -83,6 +84,7 @@ function CopySessionId({ id }: { id: string }) {
  * view can answer is waiting, answering it is the primary action, so Open terminal steps back to outlined.
  */
 function PrimaryAction({ session: s, terminalShown, resume, answering, onOpenTerminal, onCloseTerminal, onResume }: Pick<Props, "session" | "terminalShown" | "resume" | "answering" | "onOpenTerminal" | "onCloseTerminal" | "onResume">) {
+  const harnesses = useHarnesses();
   const availability = terminalAvailability(s);
   if (availability === "open") {
     return terminalShown ? (
@@ -97,7 +99,7 @@ function PrimaryAction({ session: s, terminalShown, resume, answering, onOpenTer
       </Button>
     );
   }
-  if (availability === "resume") {
+  if (availability === "resume" && canResume(s, harnesses)) {
     return (
       <Button size="sm" onClick={onResume} disabled={resume.busy} data-resume>
         <SquareTerminal aria-hidden="true" />

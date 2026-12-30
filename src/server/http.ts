@@ -25,8 +25,8 @@ import { attachArgs, checkSocket, clampSize, isPaneId, paneLocation, webSessionN
 import { detectArtifacts } from "./detect-artifacts";
 import { readDocument } from "./document";
 import { PickerBusyError, type FolderPicker } from "./folder-picker";
-import { DEFAULT_HARNESS, HARNESS_IDS, harnessOf, isHarnessId, type HarnessId } from "../core/harnesses";
-import { adapterFor } from "../harness/registry";
+import { DEFAULT_HARNESS, descriptorFor, harnessOf, type HarnessId } from "../core/harnesses";
+import { adapterFor, isRegisteredHarness, registeredHarnessIds } from "../harness/registry";
 import { lastTurns } from "./timeline";
 import { sessionSkills } from "./skills";
 import { serveUi } from "./ui";
@@ -114,6 +114,10 @@ type TermData = {
   target: TermTarget;
   cols: number;
   rows: number;
+  readOnly: boolean;
+  /** A launch terminal whose session hasn't been seen yet: re-check its harness at most every PANE_RECHECK_MS. */
+  launch: boolean;
+  checkedAt?: number;
   handle?: TerminalHandle;
 };
 export type WsData = { kind: "stream"; credential: Credential } | TermData;
@@ -237,7 +241,7 @@ function resumeRoute(ctx: Ctx, id: string): Response {
   } catch (e) {
     return json({ error: (e as Error).message }, 400);
   }
-  return launchResponse(ctx, { name: resumeName(id), dir: session.cwd, args, harness: harnessOf(session) });
+  return launchResponse(ctx, { name: resumeName(id, harnessOf(session)), dir: session.cwd, args, harness: harnessOf(session) });
 }
 
 async function postRoute(req: Request, url: URL, ctx: Ctx): Promise<Response> {
@@ -249,12 +253,14 @@ async function postRoute(req: Request, url: URL, ctx: Ctx): Promise<Response> {
     if (typeof dir !== "string") return json({ error: "dir is required" }, 400);
     if (name !== undefined && typeof name !== "string") return json({ error: "name must be text" }, 400);
     const requestedHarness = isRecord(body) ? body.harness : undefined;
-    if (requestedHarness !== undefined && !isHarnessId(requestedHarness)) return json({ error: "unknown harness" }, 400);
+    if (requestedHarness !== undefined && !isRegisteredHarness(requestedHarness)) return json({ error: "unknown harness" }, 400);
     const settings = requestedHarness === undefined ? ctx.deps.settings?.read() : undefined;
     const configuredHarness = isRecord(settings) ? settings.defaultHarness : undefined;
-    const preferred = isHarnessId(configuredHarness) ? configuredHarness : DEFAULT_HARNESS;
+    const preferred = isRegisteredHarness(configuredHarness) && adapterFor(configuredHarness).launch ? configuredHarness : DEFAULT_HARNESS;
     const harness = requestedHarness ?? (ctx.deps.bins && !ctx.deps.bins[preferred] ? DEFAULT_HARNESS : preferred);
-    if (ctx.deps.bins && !ctx.deps.bins[harness]) return json({ error: missingBinaryMessage(adapterFor(harness).launch.binName) }, 400);
+    const launch = adapterFor(harness).launch;
+    if (!launch) return json({ error: `${adapterFor(harness).descriptor.label} sessions cannot be launched from Switchboard` }, 400);
+    if (ctx.deps.bins && !ctx.deps.bins[harness]) return json({ error: missingBinaryMessage(launch.binName) }, 400);
     const model = isRecord(body) ? body.model : undefined;
     const effort = isRecord(body) ? body.effort : undefined;
     const descriptor = adapterFor(harness).descriptor;
@@ -417,7 +423,7 @@ const API_ROUTES: readonly ApiRoute[] = [
   ["POST", /^\/api\/sessions\/([^/]+)\/rename$/, (req, _url, ctx, match) => withId(match, (id) => renameRoute(req, ctx, id))],
   ["POST", /^\/api\/sessions\/([^/]+)\/group$/, (req, _url, ctx, match) => withId(match, (id) => sessionGroupRoute(req, ctx, id))],
   ["POST", /^\/api\/sessions\/([^/]+)\/resume$/, (_req, _url, ctx, match) => withId(match, (id) => resumeRoute(ctx, id))],
-  ["GET", /^\/api\/harnesses$/, (_req, _url, ctx) => json({ harnesses: HARNESS_IDS.map((id) => ({ id, installed: !!ctx.deps.bins?.[id] })) })],
+  ["GET", /^\/api\/harnesses$/, (_req, _url, ctx) => json({ harnesses: registeredHarnessIds().map((id) => ({ ...adapterFor(id).descriptor, installed: !!ctx.deps.bins?.[id], launch: !!adapterFor(id).launch, launchable: !!adapterFor(id).launch, resume: !!adapterFor(id).launch && adapterFor(id).launch?.resume !== false })) })],
   ["GET", /^\/api\/sessions$/, (_req, url, ctx) => sessionsRoute(url, ctx.deps.store)],
   ["GET", /^\/api\/metrics$/, (_req, url, ctx) => json(ctx.deps.metrics?.(clampDays(url.searchParams.get("days"))) ?? {})],
   ["GET", /^\/api\/usage$/, (_req, url, ctx) => ctx.deps.usage ? json(ctx.deps.usage(clampDays(url.searchParams.get("days")))) : json({ error: "usage is not available" }, 501)],
@@ -493,7 +499,10 @@ function terminalUpgrade(req: Request, url: URL, server: Server<WsData>, ctx: Ct
   const sock = checkSocket(target.sock, t.uid);
   if (!sock.ok) return json({ error: `tmux socket rejected (${sock.reason})` }, 409);
   if (ctx.terminals.size >= MAX_TERMINALS) return json({ error: "too many open terminals" }, 429);
-  const data: TermData = { kind: "term", credential, target, cols: clampSize(url.searchParams.get("cols"), 80), rows: clampSize(url.searchParams.get("rows"), 24) };
+  const session = kind === "sessions" ? ctx.deps.store.getSession(key) : undefined;
+  const owner = session ?? (kind === "launches" ? paneSession(ctx, target) : undefined);
+  const readOnly = owner ? !descriptorFor(owner).caps.input : false;
+  const data: TermData = { kind: "term", credential, target, readOnly, launch: kind === "launches" && !owner, checkedAt: Date.now(), cols: clampSize(url.searchParams.get("cols"), 80), rows: clampSize(url.searchParams.get("rows"), 24) };
   return server.upgrade(req, { data, headers: upgradeHeaders(req) }) ? undefined : json({ error: "websocket upgrade failed" }, 400);
 }
 
@@ -540,11 +549,32 @@ function startTerminal(ws: ServerWebSocket<WsData>, data: TermData, ctx: Ctx): v
   }
 }
 
+const PANE_RECHECK_MS = 2000;
+
+/** The live session running in this tmux pane, if any. Fails closed: one input-less session among several wins. */
+function paneSession(ctx: Ctx, target: TermTarget): SessionState | undefined {
+  const owners = ctx.deps.store.liveSessions().filter((s) => s.tmuxSocket === target.sock && s.tmuxPane === target.pane);
+  return owners.find((s) => !descriptorFor(s).caps.input) ?? owners[0];
+}
+
+/** Once a launched pane's session appears, its harness decides for good whether keystrokes pass. */
+function resolveLaunchOwner(data: TermData, ctx: Ctx): void {
+  data.checkedAt = Date.now();
+  const owner = paneSession(ctx, data.target);
+  if (!owner) return;
+  data.readOnly = !descriptorFor(owner).caps.input;
+  data.launch = false;
+}
+
 /** Binary frames are keystrokes; text frames are JSON control messages ({type: "resize", cols, rows}). */
-function terminalInput(data: TermData, message: string | Uint8Array): void {
+function terminalInput(data: TermData, message: string | Uint8Array, ctx: Ctx): void {
   const handle = data.handle;
   if (!handle) return;
-  if (typeof message !== "string") return handle.write(message);
+  if (typeof message !== "string") {
+    if (data.launch && Date.now() - (data.checkedAt ?? 0) >= PANE_RECHECK_MS) resolveLaunchOwner(data, ctx);
+    if (!data.readOnly) handle.write(message);
+    return;
+  }
   let control: unknown;
   try {
     control = JSON.parse(message);
@@ -608,7 +638,7 @@ export function createServer(deps: HttpDeps) {
         else startTerminal(ws, ws.data, ctx);
       },
       message(ws, message) {
-        if (ws.data.kind === "term") terminalInput(ws.data, message);
+        if (ws.data.kind === "term") terminalInput(ws.data, message, ctx);
       },
       close(ws) {
         ctx.sockets.delete(ws);

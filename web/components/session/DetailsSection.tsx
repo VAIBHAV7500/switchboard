@@ -85,7 +85,7 @@ export function DetailsSection({ session: s, now }: { session: SessionState; now
         {s.previousSessionId ? (
           <Row term="Continued from">
             <a href={sessionHref(s.previousSessionId)} className="font-mono text-xs leading-5 underline underline-offset-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring" data-previous-session>
-              {shortId(s.previousSessionId)}
+              {shortId(s.previousSessionId, s.harness)}
             </a>
           </Row>
         ) : null}

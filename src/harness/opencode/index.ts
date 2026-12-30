@@ -3,7 +3,7 @@ import type { HarnessAdapter } from "../types";
 import { normalizeOpenCode } from "./normalize";
 import { detectOpenCode, installOpenCode, uninstallOpenCode, doctorOpenCode } from "./install";
 
-export const opencodeAdapter: HarnessAdapter = {
+export const opencodeAdapter = {
   descriptor: HARNESS_DESCRIPTORS.opencode,
   normalize: normalizeOpenCode,
   identity: "binding",
@@ -12,4 +12,4 @@ export const opencodeAdapter: HarnessAdapter = {
   terminal: { dialogRe: /^\s*(?:△\s*)?(?:Permission required|Reject permission)\s*$/im },
   controls: {},
   setup: { detect: (env) => ({ installed: detectOpenCode(env) }), install: installOpenCode, uninstall: uninstallOpenCode, doctor: doctorOpenCode },
-};
+} satisfies HarnessAdapter;

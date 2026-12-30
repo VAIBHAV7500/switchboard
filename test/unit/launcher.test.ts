@@ -75,12 +75,13 @@ describe("validateDir", () => {
 });
 
 describe("newSessionArgs", () => {
-  const spec = { session: "sb-demo", dir: "/work/repo", env: { SWITCHBOARD_HOME: "/h" }, claude: "/bin/claude", args: [] as string[], serverArgs: [] as string[] };
+  const spec = { session: "sb-demo", harness: "claude", dir: "/work/repo", env: { SWITCHBOARD_HOME: "/h" }, claude: "/bin/claude", args: [] as string[], serverArgs: [] as string[] };
 
   test("detached session in the folder, env via -e, printing its name, pane, socket and pid; claude exec'd via env", () => {
     expect(newSessionArgs({ ...spec, args: ["--model", "haiku"] })).toEqual([
       "new-session", "-d", "-s", "sb-demo", "-c", "/work/repo", "-e", "SWITCHBOARD_HOME=/h",
       "-P", "-F", "#{session_name}\t#{pane_id}\t#{socket_path}\t#{pane_pid}", "--", "/usr/bin/env", "--", "/bin/claude", "--model", "haiku",
+      ";", "set-option", "-t", "=sb-demo:", "@sb-harness", "claude",
       ";", "set-option", "-w", "-t", "=sb-demo:", "remain-on-exit", "failed",
     ]);
   });
@@ -102,7 +103,7 @@ describe("newSessionArgs", () => {
     expect(args[args.indexOf("-c") + 1]).toBe("/work/odd\\;");
     expect(args[args.indexOf("-e") + 1]).toBe("SWITCHBOARD_HOME=/h\\;");
     expect(command(args)).toEqual(["/usr/bin/env", "--", "/bin/claude", "-p", "fix it\\;", "\\;"]);
-    expect(args.filter((a) => a === ";")).toHaveLength(1);
+    expect(args.filter((a) => a === ";")).toHaveLength(2);
   });
 });
 

@@ -15,6 +15,7 @@ import { realEnrich, type Enricher } from "./enrich";
 import { adapterFor, adapterForRecord } from "../harness/registry";
 import { applyStatusRecord } from "./usage";
 import { applyBinding, refreshBinding } from "./bindings";
+import { harnessOf } from "../core/harnesses";
 
 export interface IngestResult {
   lines: number;
@@ -128,10 +129,14 @@ export function backfillRepos(store: Store, enrich: Enricher, endedSinceIso: str
 /** End every other live session of the same claude process; link the newest one as previous. */
 function supersede(store: Store, next: SessionState, rec: SpoolRecord, changed: Set<string>): SessionState {
   if (next.pid === undefined || adapterFor(next).identity !== "pid") return next;
+  const sameIdentity = (other: SessionState) => {
+    const adapter = adapterFor(other);
+    return adapter.identity === "pid" && harnessOf(other) === harnessOf(next);
+  };
   const source = str(rec.payload, ["source"]) ?? "startup";
   let previousSessionId = next.previousSessionId;
   for (const other of store.liveByPid(next.pid)) {
-    if (other.sessionId === next.sessionId || adapterFor(other).identity !== "pid") continue;
+    if (other.sessionId === next.sessionId || !sameIdentity(other)) continue;
     store.putSession({
       ...stopRunning(other, rec.ts),
       status: "ended",
@@ -146,7 +151,7 @@ function supersede(store: Store, next: SessionState, rec: SpoolRecord, changed: 
   }
   if (!previousSessionId && source === "clear") {
     const start = Date.parse(rec.ts);
-    const recent = store.listSessions({ all: true }).filter((s) => s.sessionId !== next.sessionId && adapterFor(s).identity === "pid" && s.pid === next.pid && s.endReason === "clear" && s.endedAt && start - Date.parse(s.endedAt) >= 0 && start - Date.parse(s.endedAt) <= 10_000)
+    const recent = store.listSessions({ all: true }).filter((s) => s.sessionId !== next.sessionId && sameIdentity(s) && s.pid === next.pid && s.endReason === "clear" && s.endedAt && start - Date.parse(s.endedAt) >= 0 && start - Date.parse(s.endedAt) <= 10_000)
       .sort((a, b) => (b.endedAt ?? "").localeCompare(a.endedAt ?? ""))[0];
     previousSessionId = recent?.sessionId;
   }
@@ -272,10 +277,25 @@ function applyRecord(store: Store, rec: SpoolRecord, git: Map<string, GitInfo>, 
   const sessionId = str(rec.payload, ["session_id"]);
   if (!sessionId) return false;
   const event = str(rec.payload, ["hook_event_name"]) ?? "unknown";
-  store.insertEvent(sessionId, rec.ts, event, withToolOutputExcerpt(rec.payload));
   const prev = store.getSession(sessionId);
+  const custom = adapterForRecord(rec)?.stampsPromptId === true;
+  if (custom) {
+    if (prev?.status === "ended" && event !== "SessionStart") return false;
+    const payload = isRecord(rec.payload) ? rec.payload : {};
+    let promptId = str(payload, ["prompt_id"]);
+    if (event === "UserPromptSubmit" && !promptId) {
+      const base = `p-${rec.ts}`;
+      promptId = prev?.lastPromptId === base || prev?.lastPromptId?.startsWith(`${base}-`) ? `${base}-${crypto.randomUUID()}` : base;
+    } else if (["PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "PermissionDenied", "Stop", "StopFailure"].includes(event)) promptId ||= prev?.lastPromptId;
+    let pid: number | undefined;
+    try { pid = rec.tmux && enrich.launchedPanePid ? enrich.launchedPanePid(rec.tmux.socket, rec.tmux.pane, harnessOf(rec)) : undefined; } catch { /* Unavailable panes have no trusted pid. */ }
+    rec = { ...rec, pid, payload: promptId ? { ...payload, prompt_id: promptId } : payload };
+  }
+  store.insertEvent(sessionId, rec.ts, event, withToolOutputExcerpt(rec.payload));
   let next = applyEvent(prev, rec);
   if (!next) return false;
+  if (custom && event === "SessionStart") next = { ...next, lastPromptId: undefined, pid: rec.pid, pidStartedAt: undefined };
+  if (custom && event === "UserPromptSubmit" && (!prev || (prev.status !== "ended" && rec.ts >= prev.statusTs))) next = { ...next, lastPromptId: str(rec.payload, ["prompt_id"]) };
   const info = GIT_EVENTS.has(event) ? git.get(next.cwd) : undefined;
   // A lookup that finds nothing for the same folder (a git timeout, a moment the folder is missing) keeps the known repository.
   const keep = !info?.repo && prev?.cwd === next.cwd ? prev.repoRoot : undefined;
@@ -347,7 +367,13 @@ function ingestFile(ctx: Context, dir: string, name: string): void {
 
 export function ingestOnce(store: Store, spoolDir: string, enrich: Enricher = realEnrich): IngestResult {
   const acc: IngestResult = { lines: 0, applied: 0, skipped: 0, changed: [], usageChanged: false, approvals: [], hookEvents: 0 };
-  const ctx: Context = { store, enrich, acc, changed: new Set<string>() };
+  const panes = new Map<string, number | undefined>();
+  const cachedEnrich: Enricher = { ...enrich, launchedPanePid: enrich.launchedPanePid && ((socket, pane, harness) => {
+    const key = JSON.stringify([socket, pane, harness]);
+    if (!panes.has(key)) panes.set(key, enrich.launchedPanePid!(socket, pane, harness));
+    return panes.get(key);
+  }) };
+  const ctx: Context = { store, enrich: cachedEnrich, acc, changed: new Set<string>() };
   for (const name of spoolFiles(spoolDir)) ingestFile(ctx, spoolDir, name);
   for (const id of ctx.changed) {
     applyTranscript(store, id);

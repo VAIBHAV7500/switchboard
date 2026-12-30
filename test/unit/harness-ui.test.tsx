@@ -5,6 +5,9 @@ import { BoardFilter } from "../../web/components/BoardFilter";
 import { SessionCard } from "../../web/components/SessionCard";
 import { PromptComposer, sentHint } from "../../web/components/session/PromptComposer";
 import { SessionHeader } from "../../web/components/session/SessionHeader";
+import { loadHarnesses } from "../../web/lib/harnesses";
+import { defaultHarnessOptions } from "../../web/components/SettingsPage";
+import { NewSessionDialog } from "../../web/components/NewSessionDialog";
 import { EMPTY_FILTER, filterOptions, isFiltering, matchesFilter, readFilter, writeFilter } from "../../web/lib/filter";
 import { at, session } from "../helpers";
 
@@ -30,7 +33,8 @@ describe("harness-aware UI", () => {
 
   test("missing icons fall back to the harness label badge", () => {
     const html = renderToStaticMarkup(<HarnessMark session={codex} icons={{}} />);
-    expect(html).toContain('data-harness="true">Codex</span>');
+    expect(html).toContain('data-harness="true"');
+    expect(html).toContain('>Codex</span>');
     expect(html).not.toContain('role="img"');
   });
 
@@ -50,7 +54,50 @@ describe("harness-aware UI", () => {
     writeFilter(storage, selected);
     expect(readFilter(storage).harnesses).toEqual(["codex"]);
     saved = JSON.stringify({ harnesses: ["codex", "unknown"] });
-    expect(readFilter(storage).harnesses).toEqual(["codex"]);
+    expect(readFilter(storage).harnesses).toEqual(["codex", "unknown"]);
+  });
+
+  test("unregistered harnesses remain visible and filterable", () => {
+    const unknown = session({ ...claude, sessionId: "acme:one", harness: "acme" });
+    const options = filterOptions([claude, unknown], now);
+    expect(options.harnesses).toContain("acme");
+    expect(matchesFilter(unknown, { ...EMPTY_FILTER, harnesses: ["acme"] })).toBe(true);
+    expect(matchesFilter(claude, { ...EMPTY_FILTER, harnesses: ["acme"] })).toBe(false);
+    expect(card(unknown)).toContain("acme (unregistered)");
+    expect(renderToStaticMarkup(<BoardFilter filter={{ ...EMPTY_FILTER, harnesses: ["acme"] }} options={options} shown={1} total={2} onChange={noop} />)).toContain("acme (unregistered)");
+  });
+
+  test("custom icons, unavailable settings, and resume capabilities use the runtime catalog", async () => {
+    await loadHarnesses(async () => Response.json({ harnesses: [
+      { id: "acme", label: "Acme Agent", shortLabel: "Acme", installed: true, launchable: true, resume: false, icon: { viewBox: "0 0 24 24", paths: [{ d: "M0 0h1v1z", opacity: 0.5, fillRule: "evenodd" }] } },
+      { id: "quiet", label: "Quiet Agent", shortLabel: "Quiet", installed: true, launchable: false, resume: false },
+    ] }));
+    const icon = renderToStaticMarkup(<HarnessMark session={{ harness: "acme" }} />);
+    expect(icon).toContain('aria-label="Acme Agent"');
+    expect(icon).toContain('fill="currentColor"');
+    expect(icon).toContain('fill-rule="evenodd"');
+    expect(icon).toContain('opacity="0.5"');
+    expect(renderToStaticMarkup(<HarnessMark session={{ harness: "quiet" }} />)).toContain('>Quiet</span>');
+    expect(renderToStaticMarkup(<HarnessMark session={{ harness: "unknown-agent" }} />)).toContain('>unknown-agent</span>');
+    expect(defaultHarnessOptions("quiet", [{ id: "quiet", label: "Quiet Agent", installed: true, launchable: false }, { id: "acme", label: "Acme Agent", installed: true, launchable: true }])).toEqual([{ value: "acme", label: "Acme Agent" }, { value: "quiet", label: "Quiet Agent (not installed)" }]);
+    expect(header(session({ ...claude, status: "ended", harness: "acme" }))).not.toContain("Resume in tmux");
+    await loadHarnesses(async () => Response.json({ harnesses: [] }));
+  });
+
+  test("new session offers installed launchable custom agents and their models", async () => {
+    await loadHarnesses(async () => Response.json({ harnesses: [
+      { id: "acme", label: "Acme Agent", shortLabel: "Acme", installed: true, launchable: true, resume: false, models: ["acme-large"], efforts: [] },
+      { id: "other-agent", label: "Other Agent", installed: true, launchable: true, resume: false, models: [], efforts: [] },
+      { id: "quiet", label: "Quiet Agent", installed: true, launchable: false, resume: false },
+    ] }));
+    const dialog = renderToStaticMarkup(<NewSessionDialog onCancel={noop} onSubmit={async () => undefined} />);
+    expect(dialog).toContain("Acme Agent");
+    expect(dialog).toContain("acme-large");
+    expect(dialog).not.toContain("Quiet Agent");
+    expect(dialog).not.toContain('id="new-effort"');
+    await loadHarnesses(async () => Response.json({ harnesses: [{ id: "acme", label: "Acme", installed: true, launchable: true, resume: false, models: [], efforts: [] }] }));
+    expect(renderToStaticMarkup(<NewSessionDialog onCancel={noop} onSubmit={async () => undefined} />)).not.toContain('id="new-model"');
+    await loadHarnesses(async () => Response.json({ harnesses: [] }));
   });
 
   test("Codex hides rename, mode and dollar cost while keeping context and model controls", () => {

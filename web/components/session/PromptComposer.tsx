@@ -232,6 +232,8 @@ export function PromptComposer({ sessionId, harness, sessionStatus, blocked = fa
     return descriptor.caps.menu ? "Enter to send, Shift+Enter for a new line. Type / for commands; paste, drop or attach files." : "Enter to send, Shift+Enter for a new line. Paste, drop or attach files.";
   }
 
+  if (!descriptor.caps.input) return null;
+
   return (
     <form
       onSubmit={submit}

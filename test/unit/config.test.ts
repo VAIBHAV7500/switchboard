@@ -7,11 +7,11 @@ import { tmp } from "../helpers";
 test("default coding agent is validated and persists alongside other keys", () => {
   const path = join(tmp(), "config.json");
   expect(readSettings(path, {}).defaultHarness).toBe("claude");
-  writeFileSync(path, JSON.stringify({ token: "preserved", updateCheck: false, defaultHarness: "invalid" }));
+  writeFileSync(path, JSON.stringify({ token: "preserved", updateCheck: false, defaultHarness: "INVALID" }));
   expect(readSettings(path, {}).defaultHarness).toBe("claude");
   expect(updateSettings(path, { defaultHarness: "codex" }, {})).toMatchObject({ defaultHarness: "codex" });
   expect(readSettings(path, {}).defaultHarness).toBe("codex");
-  expect(updateSettings(path, { defaultHarness: "invalid" }, {})).toContain("defaultHarness must be one of");
+  expect(updateSettings(path, { defaultHarness: "INVALID" }, {})).toContain("defaultHarness must be a valid harness id");
   expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ token: "preserved", updateCheck: false, defaultHarness: "codex" });
 });
 

@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { basename, dirname, isAbsolute } from "node:path";
+import { checkSocket, isPaneId, SESSION_PREFIX, tmuxRunner, type TmuxRun } from "./tmux";
 
 export interface Enricher {
   gitBranch(cwd: string): string | undefined;
@@ -7,6 +8,8 @@ export interface Enricher {
   gitRepo?(cwd: string): string | undefined;
   /** The process's parent pid. Optional: fakes may leave it out. */
   parentPid?(pid: number): number | undefined;
+  /** PID of a pane launched by Switchboard, if its socket and pane still match. */
+  launchedPanePid?(socket: string, pane: string, harness: string): number | undefined;
 }
 
 const GIT_TIMEOUT_MS = 500;
@@ -55,7 +58,18 @@ export function repoRootOf(commonDir: string | undefined): string | undefined {
   return basename(dir) === ".git" ? dirname(dir) : dir;
 }
 
+/** Only a Switchboard-named tmux session can supply process identity for custom hooks. */
+export function launchedPanePid(socket: string, pane: string, harness: string, run: TmuxRun = tmuxRunner(process.env, GIT_TIMEOUT_MS)): number | undefined {
+  if (!isPaneId(pane) || !checkSocket(socket).ok) return undefined;
+  const result = run(["-S", socket, "display-message", "-p", "-t", pane, "#{session_name}\t#{pane_pid}\t#{@sb-harness}"]);
+  if (result.code !== 0) return undefined;
+  const [name, rawPid, stampedHarness] = result.stdout.trim().split("\t");
+  const pid = Number(rawPid);
+  return name?.startsWith(SESSION_PREFIX) && stampedHarness === harness && Number.isSafeInteger(pid) && pid > 1 ? pid : undefined;
+}
+
 export const realEnrich: Enricher = {
+  launchedPanePid,
   gitBranch: (cwd) => git(cwd, ["branch", "--show-current"]),
   gitRepo: (cwd) => {
     const common = absolutePath(git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]));

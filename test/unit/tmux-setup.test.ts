@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { renderSteps } from "../../src/cli/sb";
+import { renderSteps } from "../../src/cli/commands";
 import { ensureTmux, parseTmuxVersion, tmuxInstallHint, tmuxPostinstallHint, type TmuxSetupDeps } from "../../src/cli/tmux-setup";
 
 function fake(opts: { tmux?: boolean; brew?: boolean; interactive?: boolean; accept?: boolean; exit?: number; installed?: boolean; version?: string; platform?: NodeJS.Platform } = {}) {

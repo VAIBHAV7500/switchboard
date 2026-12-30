@@ -16,7 +16,7 @@ const line = (id: string, harness?: unknown) => JSON.stringify({
 }) + "\n";
 
 describe("harness ingestion", () => {
-  test("accepts legacy and explicit Claude records, skips unknown harnesses, and advances offsets", () => {
+  test("accepts legacy, explicit Claude, and unregistered harness records, and advances offsets", () => {
     const home = tmp();
     const spool = join(home, "spool");
     mkdirSync(spool);
@@ -27,11 +27,11 @@ describe("harness ingestion", () => {
     const records = line("legacy") + line("explicit", "claude") + line("unknown", "future");
     writeFileSync(file, records);
     const enrich = { gitBranch: () => undefined };
-    expect(ingestOnce(store, spool, enrich)).toMatchObject({ lines: 3, applied: 2, skipped: 1 });
+    expect(ingestOnce(store, spool, enrich)).toMatchObject({ lines: 3, applied: 3, skipped: 0 });
     expect(store.getSession("legacy")).toBeDefined();
     expect(Object.hasOwn(store.getSession("legacy")!, "harness")).toBe(false);
     expect(store.getSession("explicit")?.harness).toBe("claude");
-    expect(store.getSession("unknown")).toBeUndefined();
+    expect(store.getSession("future:unknown")).toBeDefined();
     expect(store.getOffset("2026-11-27.jsonl")).toBe(Buffer.byteLength(records));
     expect(ingestOnce(store, spool, enrich).lines).toBe(0);
     appendFileSync(file, line("later", "claude"));
@@ -65,7 +65,8 @@ describe("Claude harness facade", () => {
     expect(adapterForRecord({ ...record, harness: "claude" })).toBe(claudeAdapter);
     expect(claudeAdapter.normalize(record)).toEqual([record]);
     expect(claudeAdapter.normalize(record)[0]).toBe(record);
-    for (const value of ["bogus", "", null, 42]) {
+    expect(adapterForRecord({ ...record, harness: "bogus" })).toBeDefined();
+    for (const value of ["", null, 42]) {
       expect(adapterForRecord({ ...record, harness: value } as never)).toBeUndefined();
     }
   });

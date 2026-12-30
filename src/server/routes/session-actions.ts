@@ -58,8 +58,17 @@ function inputAttachments(dir: string | undefined, raw: unknown): InputAttachmen
   return found.every((a) => a !== undefined) ? found : "an attachment was not found; attach it again";
 }
 
+function inputCapability(ctx: Ctx, id: string): Response | undefined {
+  const session = ctx.deps.store.getSession(id);
+  if (!session) return undefined;
+  const descriptor = descriptorFor(session);
+  if (!descriptor.caps.input) return json({ error: `${descriptor.label} sessions do not accept input from Switchboard` }, 409);
+}
+
 /** POST /api/sessions/:id/input {text, attachments?}: types a message (and its attachments) into the session's prompt and submits it. */
 export async function inputRoute(req: Request, ctx: Ctx, id: string): Promise<Response> {
+  const capability = inputCapability(ctx, id);
+  if (capability) return capability;
   const t = ctx.deps.terminal;
   if (!t) return json({ error: "the terminal is not available" }, 501);
   const body = await readJson(req, INPUT_BODY_BYTES);
@@ -121,7 +130,7 @@ export async function renameRoute(req: Request, ctx: Ctx, id: string): Promise<R
   if (target instanceof Response) return target;
   const session = ctx.deps.store.getSession(id);
   if (!session) return notFound();
-  const rename = adapterFor(session).controls.rename;
+  const rename = adapterFor(session).controls?.rename;
   const descriptor = descriptorFor(session);
   if (!descriptor.caps.rename || !rename) return json({ error: `renaming isn't supported for ${descriptor.label} sessions` }, 409);
   if (session.customTitle === name) return json({ session });
@@ -174,7 +183,7 @@ export async function setSettingRoute(req: Request, ctx: Ctx, id: string, settin
   if (typeof want !== "string" || !options.includes(want)) return json({ error: `${setting} must be one of ${options.join(", ")}` }, 400);
   const target = sessionTarget(ctx.deps.store, id);
   if (target instanceof Response) return target;
-  const settingCommand = adapterFor(session).controls.setting;
+  const settingCommand = adapterFor(session).controls?.setting;
   if (!(setting === "model" ? descriptor.caps.liveModel : descriptor.caps.liveEffort) || !settingCommand) return json({ error: `changing ${setting} isn't supported for ${descriptor.label} sessions` }, 409);
   if (session && currentSetting(session, setting) === want) return json({ session });
   if (!isPaneId(target.pane)) return json({ error: "invalid tmux pane" }, 400);
@@ -200,6 +209,8 @@ export async function setSettingRoute(req: Request, ctx: Ctx, id: string, settin
 
 /** POST /api/sessions/:id/attachments?name=…, the file as the body: saves it for the session's next message and answers its path. */
 export async function attachmentRoute(req: Request, url: URL, ctx: Ctx, id: string): Promise<Response> {
+  const capability = inputCapability(ctx, id);
+  if (capability) return capability;
   const dir = ctx.deps.uploadsDir;
   if (!dir) return json({ error: "attachments are not available" }, 501);
   const target = sessionTarget(ctx.deps.store, id);

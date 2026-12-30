@@ -43,6 +43,8 @@ import { reconcile } from "./reconcile";
 import { openTerminal, type TerminalHandle } from "./terminal";
 import { terminalEnv, tmuxRunner } from "./tmux";
 import { usageSummary } from "./usage";
+import { registeredHarnessIds, reloadRegistry, adapterFor, resolveBin } from "../harness/registry";
+import { manifestSignature } from "../harness/manifest/load";
 
 /** Days of totals pushed to dashboards with each usage update. */
 const USAGE_DAYS = 7;
@@ -148,6 +150,12 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
   const paths = appPaths(env);
   mkdirSync(paths.spoolDir, { recursive: true, mode: 0o700 });
   mkdirSync(paths.approvalsDir, { recursive: true, mode: 0o700 });
+  const loadHarnesses = () => {
+    const errors = reloadRegistry(paths.home);
+    for (const error of errors) console.error(`sb: harness manifest ${error.file}: ${error.errors.join(", ")}`);
+  };
+  loadHarnesses();
+  let registrySignature = manifestSignature(paths.home);
   const config = loadOrCreateConfig(paths.config, env);
   let currentToken = config.token;
   const db = openDb(paths.db);
@@ -336,6 +344,13 @@ export async function runServer(env: Env = process.env): Promise<RunningServer> 
     if (busy) return;
     busy = true;
     try {
+      const signature = manifestSignature(paths.home);
+      if (signature !== registrySignature) {
+        loadHarnesses();
+        for (const id of Object.keys(launch.bins)) delete launch.bins[id];
+        for (const id of registeredHarnessIds()) launch.bins[id] = resolveBin(adapterFor(id), env);
+        registrySignature = signature;
+      }
       const result = ingestAndPublish(store, paths.spoolDir, realEnrich, publish);
       if (result.usageChanged) publishUsage(server, usageSummary(store, USAGE_DAYS, Date.now()));
       const approvals = [...result.approvals, ...reconcileApprovals({ store, dir: paths.approvalsDir, nowMs: Date.now() })];

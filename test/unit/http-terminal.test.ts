@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SESSION_NAME_MAX } from "../../src/core/story";
@@ -8,7 +8,7 @@ import { createStore, migrate, openDb, type Store } from "../../src/server/db";
 import { createServer, MAX_BODY_BYTES, MAX_TERMINALS, type AppServer, type HttpDeps } from "../../src/server/http";
 import { LaunchError, type LaunchRequest, type LaunchResult } from "../../src/server/launcher";
 import type { OpenTerminal, OpenTerminalOptions, TerminalHandle } from "../../src/server/terminal";
-import { typeMessage } from "../../src/server/session-input";
+import { typeMessage, typingProblem } from "../../src/server/session-input";
 import { MAX_INPUT_CHARS, type TmuxRun } from "../../src/server/tmux";
 import { BunWebSocket, session, signedIn, tmp } from "../helpers";
 
@@ -214,9 +214,61 @@ describe("launch terminal (/api/launches/:name/terminal): the same guards as a s
     expect(`${res.status} ${((await res.json()) as { error: string }).error}`).toBe("409 tmux socket rejected (not-owner)");
     expect(runCalls).toEqual([]);
   });
+
+  test("a launch for a known read-only pane discards keystrokes, even beside a typeable session on the same pane", async () => {
+    await launchDemo();
+    store.putSession(session({ sessionId: "toy", harness: "toy", status: "working", tmuxSocket: sockPath, tmuxPane: "%3" }));
+    const { ws } = await openWs(LAUNCH_PATH);
+    const t = await until(() => terms[0]);
+    ws.send(new TextEncoder().encode("hello"));
+    ws.send(JSON.stringify({ type: "resize", cols: 90, rows: 25 }));
+    expect(await until(() => t!.resizes.length === 1)).toBe(true);
+    expect(t!.writes).toEqual([]);
+    ws.close();
+  });
+
+  test("a launch becomes read-only when its session is discovered (after the recheck interval)", async () => {
+    store.putSession({ ...store.getSession("live")!, status: "ended" });
+    await launchDemo();
+    const { ws } = await openWs(LAUNCH_PATH);
+    const t = await until(() => terms[0]);
+    ws.send(new TextEncoder().encode("before"));
+    expect(await until(() => t!.writes.length === 1)).toBe(true);
+    store.putSession(session({ sessionId: "toy", harness: "toy", status: "working", tmuxSocket: sockPath, tmuxPane: "%3" }));
+    setSystemTime(new Date(Date.now() + 3000));
+    try {
+      ws.send(new TextEncoder().encode("after"));
+      ws.send(JSON.stringify({ type: "resize", cols: 90, rows: 25 }));
+      expect(await until(() => t!.resizes.length === 1)).toBe(true);
+      expect(t!.writes).toHaveLength(1);
+    } finally {
+      setSystemTime();
+    }
+    ws.close();
+  });
 });
 
 describe("terminal websocket: bridging", () => {
+  test("unknown harness terminals discard keystrokes but accept resizes", async () => {
+    store.putSession(session({ sessionId: "toy", harness: "toy", status: "working", tmuxSocket: sockPath, tmuxPane: "%3" }));
+    const { ws } = await openWs(termPath("toy"));
+    const t = await until(() => terms[0]);
+    ws.send(new TextEncoder().encode("hello"));
+    ws.send(JSON.stringify({ type: "resize", cols: 90, rows: 25 }));
+    expect(await until(() => t!.resizes.length === 1)).toBe(true);
+    expect(t!.writes).toEqual([]);
+    expect(t!.resizes).toEqual([[90, 25]]);
+    ws.close();
+  });
+
+  test("typing checks harness capabilities before inspecting tmux", () => {
+    store.putSession(session({ sessionId: "toy", harness: "toy", status: "working", tmuxSocket: sockPath, tmuxPane: "%3" }));
+    const target = { sock: sockPath, pane: "%3", label: "toy" };
+    const terminal = { run: () => ({ code: 0, stdout: "0", stderr: "" }) };
+    expect(typingProblem({ store, terminal }, "toy", target)).toEqual({ status: 409, error: "toy (unregistered) sessions do not accept input from Switchboard" });
+    expect(typingProblem({ store, terminal }, "live", target)).toBeUndefined();
+  });
+
   test("spawns a grouped tmux client at the requested size and relays bytes both ways", async () => {
     const { ws, received } = await openWs(termPath("live", "?cols=120&rows=5000"));
     const t = await until(() => terms[0]);
@@ -301,8 +353,8 @@ describe("launching", () => {
     server.stop(true);
     start({ bins: { claude: "/bin/claude" } });
     const response = await fetch(`${base()}/api/harnesses`, { headers: headers() });
-    expect(await response.json()).toEqual({ harnesses: [
-      { id: "claude", installed: true }, { id: "codex", installed: false }, { id: "opencode", installed: false },
+    expect(await response.json()).toMatchObject({ harnesses: [
+      { id: "claude", label: "Claude Code", installed: true, launch: true }, { id: "codex", label: "Codex", installed: false, launch: true }, { id: "opencode", label: "OpenCode", installed: false, launch: true },
     ] });
     expect((await post("/api/sessions", JSON.stringify({ dir: "/w", harness: "bogus" }))).status).toBe(400);
     const missing = await post("/api/sessions", JSON.stringify({ dir: "/w", harness: "codex" }));

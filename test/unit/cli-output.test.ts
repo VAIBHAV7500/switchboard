@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { main } from "../../src/cli/sb";
+import { main } from "../../src/cli/commands";
 import { tmp } from "../helpers";
 
 describe("CLI result output streams", () => {

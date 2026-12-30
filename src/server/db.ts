@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { chmodSync } from "node:fs";
-import { DEFAULT_HARNESS, isHarnessId } from "../core/harnesses";
+import { DEFAULT_HARNESS, isValidHarnessId } from "../core/harnesses";
 import type { Approval, ApprovalOutcome, DecidedVia, Group, RateLimitName, RateLimitWindow, SessionState, SessionStatus, SessionUsage } from "../core/types";
 
 export interface StoredEvent {
@@ -312,7 +312,7 @@ interface GroupRow {
 const toWindow = (r: RateRow): RateLimitWindow => {
   const separator = r.window.indexOf(":");
   const prefix = separator < 0 ? undefined : r.window.slice(0, separator);
-  const harness = isHarnessId(prefix) ? prefix : undefined;
+  const harness = isValidHarnessId(prefix) ? prefix : undefined;
   return {
     window: (harness ? r.window.slice(separator + 1) : r.window) as RateLimitName,
     ...(harness ? { harness } : {}),

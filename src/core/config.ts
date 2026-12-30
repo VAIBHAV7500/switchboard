@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { dirname } from "node:path";
 import { envVar, type Env } from "./env";
 import { isRecord } from "./json";
-import { DEFAULT_HARNESS, HARNESS_IDS, isHarnessId, type HarnessId } from "./harnesses";
+import { DEFAULT_HARNESS, isValidHarnessId, type HarnessId } from "./harnesses";
 import { DEFAULT_NOTIFY_ON } from "./status";
 export { DEFAULT_NOTIFY_ON } from "./status";
 import { CHANNEL_KINDS, CHANNEL_LABELS, SESSION_STATUSES, type ChannelKind, type SessionStatus } from "./types";
@@ -134,7 +134,7 @@ const isChannel = (value: unknown): value is ChannelKind => CHANNEL_KINDS.includ
 export function readSettings(path: string, env: Env = process.env): Settings & { macNotificationsForcedOff: boolean } {
   const stored = readStored(path);
   return {
-    defaultHarness: isHarnessId(stored.defaultHarness) ? stored.defaultHarness : DEFAULT_HARNESS,
+    defaultHarness: isValidHarnessId(stored.defaultHarness) ? stored.defaultHarness : DEFAULT_HARNESS,
     updateCheck: stored.updateCheck !== false,
     notifyOn: parseNotifyOn(stored.notifyOn),
     macNotifications: stored.macNotifications !== false,
@@ -179,7 +179,7 @@ export function updateSettings(path: string, patch: unknown, env: Env = process.
       if (typeof value !== "boolean") return `${key} must be true or false`;
       next[key] = value;
     } else if (key === "defaultHarness") {
-      if (!isHarnessId(value)) return `defaultHarness must be one of ${HARNESS_IDS.join(", ")}`;
+      if (!isValidHarnessId(value)) return "defaultHarness must be a valid harness id";
       next[key] = value;
     } else if (key === "afkChannel") {
       if (!isChannel(value)) return `afkChannel must be one of ${CHANNEL_KINDS.join(", ")}`;

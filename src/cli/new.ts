@@ -1,7 +1,8 @@
 /** Start a coding agent in tmux, then attach or print how to. */
+import { adapterFor, isRegisteredHarness } from "../harness/registry";
 import { resolve } from "node:path";
 import { readSettings } from "../core/config";
-import { DEFAULT_HARNESS, HARNESS_IDS, isHarnessId, type HarnessId } from "../core/harnesses";
+import { DEFAULT_HARNESS, HARNESS_IDS, type HarnessId } from "../core/harnesses";
 import { appPaths } from "../core/paths";
 import { LaunchError, launchConfig, launchSession, randomSessionName, type LaunchConfig, type LaunchResult } from "../server/launcher";
 
@@ -22,7 +23,7 @@ export function parseNewArgs(argv: string[]): NewArgs | { error: string } {
   const claudeArgs = split === -1 ? [] : argv.slice(split + 1);
   const harnessIndex = own.indexOf("--harness");
   const harness = harnessIndex < 0 ? undefined : own[harnessIndex + 1];
-  if (harnessIndex >= 0 && !isHarnessId(harness)) return { error: "unknown or missing harness" };
+  if (harnessIndex >= 0 && !isRegisteredHarness(harness)) return { error: "unknown or missing harness" };
   const positional = own.filter((a, index) => a !== "--detach" && (harnessIndex < 0 || (index !== harnessIndex && index !== harnessIndex + 1)));
   const unknown = positional.find((a) => a.startsWith("-"));
   if (unknown) return { error: `unknown option: ${unknown}` };
@@ -83,9 +84,10 @@ export async function newCommand(argv: string[], deps: NewDeps): Promise<number>
     deps.err(`sb new: ${parsed.error}\n${NEW_USAGE}`);
     return 2;
   }
+  const fallback = deps.defaultHarness && isRegisteredHarness(deps.defaultHarness) && adapterFor(deps.defaultHarness).launch ? deps.defaultHarness : DEFAULT_HARNESS;
   let result: LaunchResult;
   try {
-    result = launchSession(deps.config, { name: parsed.name ?? randomSessionName(), dir: resolveDir(parsed.dir, deps.cwd), args: parsed.claudeArgs, harness: parsed.harness ?? deps.defaultHarness });
+    result = launchSession(deps.config, { name: parsed.name ?? randomSessionName(), dir: resolveDir(parsed.dir, deps.cwd), args: parsed.claudeArgs, harness: parsed.harness ?? fallback });
   } catch (e) {
     if (!(e instanceof LaunchError)) throw e;
     deps.err(`sb new: ${e.message}${!parsed.harness && deps.defaultHarness && deps.defaultHarness !== DEFAULT_HARNESS && e.code === "no-binary" ? `; try --harness ${DEFAULT_HARNESS}` : ""}`);
