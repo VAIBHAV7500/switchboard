@@ -76,7 +76,7 @@ describe("terminal and launch API", () => {
     await expect(createSession({ name: "d", dir: "/d" }, async () => new Response("oops", { status: 500 }))).rejects.toThrow("HTTP 500");
   });
 
-  test("the harness list reports installation and ignores ids this client does not know", async () => {
+  test("the harness list reports installation and retains valid unknown ids", async () => {
     let path = "";
     const harnesses = await fetchHarnesses(async (url) => {
       path = url;
@@ -87,7 +87,7 @@ describe("terminal and launch API", () => {
       ] });
     });
     expect(path).toBe("/api/harnesses");
-    expect(harnesses).toEqual([{ id: "claude", installed: false }, { id: "codex", installed: true }]);
+    expect(harnesses).toMatchObject([{ id: "claude", installed: false }, { id: "codex", installed: true }, { id: "future-agent", installed: true }]);
   });
 
   test("createSession sends the chosen harness", async () => {
@@ -203,7 +203,7 @@ describe("SessionModal terminal section", () => {
     expect(panel(plainLive)).not.toContain("Open terminal");
     const html = panel(ended);
     expect(html).toContain("Resume in tmux");
-    expect(html).toContain("claude --resume");
+    expect(html).toContain("continues this conversation with Claude Code in");
     expect(html).toContain("/work/repo-a");
   });
 

@@ -1,5 +1,5 @@
 import type { Approval, ApprovalOutcome, ChannelKind, DetectedArtifact, Group, SessionDocument, SessionState, SessionStatus, TurnDetails, UsageSummary } from "../../src/core/types";
-import { isHarnessId, type HarnessId } from "../../src/core/harnesses";
+import { descriptorFor, isBuiltinHarness, isValidHarnessId, type HarnessDescriptor, type HarnessId } from "../../src/core/harnesses";
 import type { PickResult } from "../../src/server/folder-picker";
 import type { IntegrationStatus } from "../../src/server/integrations/manager";
 import type { LaunchResult } from "../../src/server/launcher";
@@ -234,9 +234,20 @@ export function setSessionGroup(sessionId: string, groupId: string | null, fetch
   return postJson(`/api/sessions/${encodeURIComponent(sessionId)}/group`, { groupId }, fetchImpl);
 }
 
-export async function fetchHarnesses(fetchImpl: Fetch = fetch): Promise<{ id: HarnessId; installed: boolean }[]> {
-  const { harnesses } = await getJson<{ harnesses: { id: unknown; installed: boolean }[] }>("/api/harnesses", fetchImpl);
-  return harnesses.filter((item): item is { id: HarnessId; installed: boolean } => isHarnessId(item.id));
+export interface HarnessInfo extends HarnessDescriptor {
+  installed: boolean;
+  launchable: boolean;
+  resume: boolean;
+}
+
+export async function fetchHarnesses(fetchImpl: Fetch = fetch): Promise<HarnessInfo[]> {
+  const { harnesses } = await getJson<{ harnesses: (Partial<HarnessInfo> & { id: unknown })[] }>("/api/harnesses", fetchImpl);
+  return harnesses.filter((item) => isValidHarnessId(item.id)).map((item) => {
+    const id = item.id as string;
+    const fallback = descriptorFor(id);
+    return { ...fallback, ...item, id, installed: item.installed === true,
+      launchable: item.launchable ?? isBuiltinHarness(id), resume: item.resume ?? isBuiltinHarness(id) };
+  });
 }
 
 export function createSession(input: { name: string; dir: string; harness?: HarnessId; model?: string; effort?: string }, fetchImpl: Fetch = fetch): Promise<LaunchResult> {

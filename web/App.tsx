@@ -24,6 +24,8 @@ import { soundForChanges, type SoundPrefs, type StatusChange } from "./lib/sound
 import { nestChildren } from "./lib/board";
 import { readWindowDays, writeWindowDays } from "./lib/board-window";
 import { findLaunched, pendingApprovalFor, STATUS_META } from "./lib/view";
+import { loadHarnesses, reloadUnknownHarnesses, useHarnesses } from "./lib/harnesses";
+import { harnessOf } from "../src/core/harnesses";
 
 const EVENTS_REFRESH_MS = 5000;
 /** The timeline loads this many events, then "Show older" adds a page at a time, up to the server's limit. */
@@ -93,6 +95,8 @@ function useRemoteSession(id: string | undefined, known: boolean): { session?: S
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function App() {
+  const harnesses = useHarnesses();
+  useEffect(() => { void loadHarnesses().catch(() => undefined); }, []);
   const update = useUpdate();
   const [windowDays, setWindowDays] = useState(() => readWindowDays(tabStorage()));
   useEffect(() => writeWindowDays(tabStorage(), windowDays), [windowDays]);
@@ -114,6 +118,7 @@ export function App() {
   const [eventsLimit, setEventsLimit] = useState(TURNS_PAGE);
   const onMoreEvents = useCallback(() => setEventsLimit((n) => Math.min(1000, n + TURNS_STEP)), []);
   const sessions = useMemo(() => Object.values(state.sessions), [state.sessions]);
+  useEffect(() => { reloadUnknownHarnesses(sessions.map((session) => harnessOf(session))); }, [sessions, harnesses]);
   // Sessions an agent started show inside their parent (as subagents), not as their own cards.
   const nested = useMemo(() => nestChildren(sessions), [sessions]);
 
@@ -208,7 +213,7 @@ export function App() {
   };
 
   // If the user cancelled or moved on meanwhile, the session still starts (it joins the dashboard) but no panel pops up.
-  const startSession = async (input: { name: string; dir: string; harness: import("../src/core/harnesses").HarnessId }): Promise<string | undefined> => {
+  const startSession = async (input: { name: string; dir: string; harness: import("../src/core/harnesses").HarnessId; model?: string; effort?: string }): Promise<string | undefined> => {
     const asked = intent.current;
     try {
       const result = await createSession(input);

@@ -1,7 +1,8 @@
 import { descriptorFor, type HarnessId } from "../../src/core/harnesses";
 import { Badge } from "./ui/badge";
+import { useHarnesses } from "../lib/harnesses";
 
-type IconDef = { viewBox: string; paths: { d: string; fillRule?: "evenodd"; opacity?: number }[] };
+type IconDef = { viewBox: string; paths: { d: string; fillRule?: "evenodd" | "nonzero"; opacity?: number }[] };
 
 // Claude and OpenAI: Simple Icons (CC0); OpenCode: OpenCode favicon (MIT).
 export const HARNESS_ICONS: Partial<Record<HarnessId, IconDef>> = {
@@ -14,13 +15,15 @@ export const HARNESS_ICONS: Partial<Record<HarnessId, IconDef>> = {
 };
 
 export function HarnessMark({ session, icons = HARNESS_ICONS }: { session: { harness?: HarnessId }; icons?: Partial<Record<HarnessId, IconDef>> }) {
-  const { id, label } = descriptorFor(session);
-  const icon = icons[id];
-  if (!icon) return <Badge variant="neutral" data-harness>{label}</Badge>;
+  const harnesses = useHarnesses();
+  const fallback = descriptorFor(session);
+  const { id, label, shortLabel, icon: customIcon } = harnesses.find((item) => item.id === fallback.id) ?? fallback;
+  const icon = icons[id] ?? customIcon;
+  if (!icon) return <Badge variant="neutral" data-harness aria-label={label} title={label}>{shortLabel}</Badge>;
   return (
     <svg role="img" aria-label={label} viewBox={icon.viewBox} className="h-4 w-4 shrink-0" data-harness>
       <title>{label}</title>
-      {icon.paths.map((path) => <path key={path.d} {...path} fill="currentColor" />)}
+      {icon.paths.map((path, index) => <path key={index} d={path.d} fillRule={path.fillRule} opacity={path.opacity} fill="currentColor" />)}
     </svg>
   );
 }

@@ -1,5 +1,6 @@
 import { relative } from "../core/time";
 /** `sb status`: a plain-text table of sessions, most urgent first. */
+import { shortId } from "../core/harnesses";
 import { existsSync } from "node:fs";
 import type { Env } from "../core/env";
 import { appPaths } from "../core/paths";
@@ -58,7 +59,7 @@ export function renderStatus(sessions: SessionState[], now: number): string {
     relativeTime(s.updatedAt, now),
     s.usage?.costUsd !== undefined ? formatCost(s.usage.costUsd) : "-",
     s.usage?.contextPct !== undefined ? `${Math.round(s.usage.contextPct)}%` : "-",
-    s.sessionId.slice(0, 8),
+    shortId(s.sessionId, s.harness),
   ]);
   const widths = header.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] ?? "").length)));
   const format = (cells: string[]) => cells.map((c, i) => (i === cells.length - 1 ? c : c.padEnd(widths[i] ?? 0))).join("  ");

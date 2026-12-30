@@ -2,7 +2,7 @@
  * The board's filter (pure): free text plus stage, repository and model. Empty fields match everything,
  * so the default filter shows the whole board.
  */
-import { descriptorFor, harnessOf, isHarnessId, type HarnessId } from "../../src/core/harnesses";
+import { descriptorFor, harnessOf, isValidHarnessId, type HarnessId } from "../../src/core/harnesses";
 import type { SessionState } from "../../src/core/types";
 import { epicKey, lastSegment, onBoard, STAGES, stageOf, storyTitle, type StageId } from "./board";
 import { DEFAULT_WINDOW_DAYS } from "./board-window";
@@ -72,7 +72,7 @@ export function readFilter(storage: KeyValueStore | undefined): BoardFilter {
     const raw = JSON.parse(storage?.getItem(FILTER_KEY) ?? "null") as Record<string, unknown> | null;
     if (!raw || typeof raw !== "object") return EMPTY_FILTER;
     const stages = strings(raw.stages).filter((s): s is StageId => STAGE_IDS.has(s));
-    return { query: str(raw.query), stages, repos: strings(raw.repos), models: strings(raw.models), harnesses: strings(raw.harnesses).filter(isHarnessId) };
+    return { query: str(raw.query), stages, repos: strings(raw.repos), models: strings(raw.models), harnesses: strings(raw.harnesses).filter(isValidHarnessId) };
   } catch {
     return EMPTY_FILTER;
   }

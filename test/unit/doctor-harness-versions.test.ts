@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { reloadRegistry } from "../../src/harness/registry";
 import { realDoctorDeps } from "../../src/cli/doctor";
 import { doctorCodex } from "../../src/harness/codex/install";
 import { doctorOpenCode } from "../../src/harness/opencode/install";
@@ -29,5 +30,24 @@ test("doctor runs configured harness version commands and reports supported rang
     expect(doctorDeps.run([codex, "other"]).stderr).toBe("unsupported");
   } finally {
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+
+test("doctor permits registered custom harness version commands", () => {
+  const home = mkdtempSync(join(tmpdir(), "sb-doctor-custom-"));
+  try {
+    mkdirSync(join(home, "harnesses"));
+    const bin = join(home, "custom-agent");
+    writeFileSync(bin, "#!/bin/sh\nprintf 'custom 1.0\\n'\n");
+    chmodSync(bin, 0o755);
+    writeFileSync(join(home, "harnesses", "acme.json"), JSON.stringify({ protocol: 1, id: "acme", label: "Acme", launch: { bin: "custom-agent" } }));
+    reloadRegistry(home);
+    const deps = realDoctorDeps(process.cwd(), { PATH: home, SB_ACME_BIN: bin });
+    expect(deps.run([bin, "--version"])).toMatchObject({ code: 0, stdout: "custom 1.0\n" });
+    expect(deps.run([bin, "other"]).stderr).toBe("unsupported");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+    reloadRegistry(home);
   }
 });

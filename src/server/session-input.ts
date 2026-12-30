@@ -1,4 +1,5 @@
 import type { SessionState } from "../core/types";
+import { descriptorFor } from "../core/harnesses";
 import { adapterFor } from "../harness/registry";
 import type { Store } from "./db";
 import { bindingProblem } from "./bindings";
@@ -79,6 +80,10 @@ async function typeMessageInTarget(deps: { store: Store; terminal: Pick<NonNulla
 
 export function typingProblem(deps: { store: Store; terminal: Pick<NonNullable<Ctx["deps"]["terminal"]>, "run" | "uid">; probe?: ProcessProbe }, id: string, target: TermTarget, expected?: SessionState["binding"]): { status: number; error: string } | undefined {
   const session = deps.store.getSession(id);
+  if (session) {
+    const descriptor = descriptorFor(session);
+    if (!descriptor.caps.input) return { status: 409, error: `${descriptor.label} sessions do not accept input from Switchboard` };
+  }
   const problem = bindingProblem(deps.store, session, target, deps.probe, expected);
   if (problem) return problem;
   if (session?.status === "needs_approval") return { status: 409, error: "the session is showing an approval prompt; answer it first" };
@@ -88,6 +93,6 @@ export function typingProblem(deps: { store: Store; terminal: Pick<NonNullable<C
   if (mode.stdout.trim() !== "0") return { status: 409, error: "the pane is in copy mode: leave it (q) and send again" };
   const screen = run(captureCommand(target.sock, target.pane));
   if (screen.code !== 0) return { status: 502, error: "tmux could not read the pane" };
-  if (adapterFor(session).terminal.dialogRe.test(screen.stdout.split("\n").filter((line) => line.trim()).slice(-20).join("\n"))) return { status: 409, error: "the session is showing a prompt; answer it first" };
+  if (adapterFor(session).terminal?.dialogRe.test(screen.stdout.split("\n").filter((line) => line.trim()).slice(-20).join("\n"))) return { status: 409, error: "the session is showing a prompt; answer it first" };
 }
 

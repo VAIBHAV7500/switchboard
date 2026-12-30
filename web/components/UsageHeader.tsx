@@ -1,6 +1,7 @@
 import { DEFAULT_HARNESS, descriptorFor, HARNESS_DESCRIPTORS } from "../../src/core/harnesses";
 import type { SessionState, UsageSummary } from "../../src/core/types";
 import { cn } from "../lib/utils";
+import { useHarnesses } from "../lib/harnesses";
 import { formatCost, resetLabel, windowLabel } from "../lib/view";
 
 interface Props {
@@ -13,10 +14,11 @@ const QUOTA_HIGH_PCT = 80;
 
 /** Today's estimated spend and, when Claude Code provides them (subscribers, gateway spend limits), quota meters. */
 export function UsageHeader({ usage, now, sessions = [] }: Props) {
+  const harnesses = useHarnesses();
   if (!usage) return null;
   const windows = usage.rateLimits.filter((w) => w.resetsAt === undefined || w.resetsAt * 1000 > now);
   const qualifier = sessions.some((s) => !descriptorFor(s).caps.costUsd)
-    ? Object.values(HARNESS_DESCRIPTORS).filter((d) => d.caps.costUsd).map((d) => d.label).join(" + ")
+    ? (harnesses.length ? harnesses : Object.values(HARNESS_DESCRIPTORS)).filter((d) => d.caps.costUsd).map((d) => d.label).join(" + ")
     : "";
   return (
     <div className="flex flex-wrap items-center gap-4 text-sm" data-usage-header>

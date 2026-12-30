@@ -21,6 +21,8 @@ export interface HarnessAdapter {
   descriptor: HarnessDescriptor;
   /** Convert a native spool record into canonical hook records. */
   normalize(rec: SpoolRecord): SpoolRecord[];
+  /** Whether missing prompt IDs are inferred from the active turn. */
+  stampsPromptId?: boolean;
   canonicalTool?(name: string, input: unknown): { toolName: string; toolInput: unknown };
   /** "transition": leaving needs_approval settles a request that may be answered in the terminal while its hook waits.
    * "hook": only the hook's ended record, session end, or expiry settles it. */
@@ -28,11 +30,11 @@ export interface HarnessAdapter {
   /** How the session's process is identified. */
   identity: "pid" | "binding";
   /** Binary lookup and resume arguments. */
-  launch: { binName: string; binEnvVar: string; sessionIdRe: RegExp; resumeArgs(sessionId: string): string[]; args(opts: { model?: string; effort?: string }): string[] };
+  launch?: { resume?: boolean; binName: string; binEnvVar: string; sessionIdRe: RegExp; resumeArgs(sessionId: string): string[]; args(opts: { model?: string; effort?: string }): string[] };
   /** Detect dialogs that block typing. */
-  terminal: { dialogRe: RegExp };
+  terminal?: { dialogRe: RegExp };
   /** Commands for live session controls. */
-  controls: { rename?(name: string): string; setting?(setting: "model" | "effort", value: string, currentModel?: string): string };
+  controls?: { rename?(name: string): string; setting?(setting: "model" | "effort", value: string, currentModel?: string): string };
   /** Read cumulative session usage, when available. */
   usage?: { read(session: SessionState): StatusSample | undefined };
   /** Install and diagnose harness integration. */

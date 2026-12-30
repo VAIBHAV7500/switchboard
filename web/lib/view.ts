@@ -116,7 +116,7 @@ export function taskProgress(s: SessionState): string | undefined {
   return `${s.tasks.filter((t) => t.done).length}/${s.tasks.length} tasks`;
 }
 
-export const shortId = (id: string) => id.slice(0, 8);
+export { shortId } from "../../src/core/harnesses";
 
 export function accessibleName(s: SessionState): string {
   const running = s.subagents?.filter((a) => a.status === "running").length ?? 0;

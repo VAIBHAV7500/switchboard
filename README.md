@@ -56,6 +56,8 @@ Automatic checks are on by default: the server sends one git fetch to your clone
 | `sb stats [--days N]` | How long sessions waited for you |
 | `sb report [--baseline A..B] [--compare C..D]` | The success metrics, one window against another |
 | `sb logout` | Signs out every dashboard and replaces the access token |
+| `sb harness add\|list\|show\|remove\|guide\|verify` | Manages custom harnesses |
+| `sb emit --harness <id> [--check]` | Sends or checks a harness event |
 | `sb doctor` | Checks plugin, statusline, spool, server and coverage |
 | `sb update [--check]` | Updates the clone, or checks for updates without applying them |
 | `sb stop`, `sb uninstall` | Stops the server; removes Switchboard |
@@ -87,6 +89,12 @@ Sessions share the board and activity. Select an agent when creating a session i
 - OpenCode uses a server plugin for events and a TUI plugin for terminal bindings.
 - The board shows a badge for non-Claude sessions; use the agent filter to narrow the board.
 - Daily dollar totals cover only agents that report cost.
+
+### Custom harnesses
+
+A custom harness connects through protocol v1 without changing Switchboard code. `sb install` copies the `switchboard-onboard` skill into the agent homes it finds. Ask your agent to use the skill to onboard the harness, or follow the [harness protocol](docs/harness-protocol.md). Run `sb install` again after adding an agent home.
+
+Use `sb harness add`, `list`, `show`, `remove`, `guide`, and `verify` to manage and check a harness. Its hooks send events with `sb emit`. See [what v1 does not do](docs/harness-protocol.md#what-v1-does-not-do-for-custom-harnesses). To undo an integration, run `sb harness remove <id>`; it prints the harness-side glue to delete.
 
 ## Features
 

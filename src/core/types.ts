@@ -134,6 +134,8 @@ export interface SessionState {
   /** Private path to the harness native session log. */
   nativeTranscriptPath?: string;
   currentPrompt?: string;
+  /** Most recent custom-harness prompt id, used to correlate events that omit one. */
+  lastPromptId?: string;
   currentActivity?: string;
   lastMessage?: string;
   pendingPermission?: PendingPermission;

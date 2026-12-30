@@ -1,9 +1,10 @@
 import { Bell, Download, Moon, Palette, Plug, ShieldCheck, Sun, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
-import { DEFAULT_HARNESS, HARNESS_DESCRIPTORS, type HarnessId } from "../../src/core/harnesses";
+import { DEFAULT_HARNESS, descriptorFor, type HarnessId } from "../../src/core/harnesses";
 import type { UpdateInfo } from "../../src/core/update";
 import type { SessionStatus } from "../../src/core/types";
-import { fetchHarnesses, fetchSettings, saveSettings, type ServerSettings } from "../lib/api";
+import { fetchSettings, saveSettings, type ServerSettings } from "../lib/api";
+import { getSnapshot, loadHarnesses, useHarnesses } from "../lib/harnesses";
 import type { AlertPrefs } from "../lib/notify";
 import { SETTINGS_SECTIONS, settingsHref, type SettingsSection } from "../lib/route";
 import type { SoundName, SoundPrefs } from "../lib/sound";
@@ -190,19 +191,21 @@ function checkedAgo(timestamp: number): string {
   return `${value} ${unit}${value === 1 ? "" : "s"} ago`;
 }
 
-export function defaultHarnessOptions(saved: HarnessId, available: { id: HarnessId; installed: boolean }[]) {
-  const installed = available.filter((item) => item.installed).map(({ id }) => ({ value: id, label: HARNESS_DESCRIPTORS[id].label }));
-  if (!installed.some((item) => item.value === saved)) installed.push({ value: saved, label: `${HARNESS_DESCRIPTORS[saved].label} (not installed)` });
+export function defaultHarnessOptions(saved: HarnessId, available: { id: HarnessId; installed: boolean; launchable?: boolean; label?: string }[]) {
+  const installed = available.filter((item) => item.installed && item.launchable !== false).map(({ id, label }) => ({ value: id, label: label ?? descriptorFor(id).label }));
+  if (!installed.some((item) => item.value === saved)) installed.push({ value: saved, label: `${available.find((item) => item.id === saved)?.label ?? descriptorFor(saved).label} (not installed)` });
   return installed;
 }
 
 export function SettingsPage({ section, theme, onTheme, alertPrefs, onAlertStatuses, soundPrefs, onSoundPrefs, onPreviewSound, initialServer, initialHarnesses, load = fetchSettings, save = saveSettings, integrationsApi, initialIntegrations, updateInfo, updateChecking, updateError, onCheckUpdate, onApplyUpdate, ...header }: SettingsPageProps) {
-  const [availableHarnesses, setAvailableHarnesses] = useState<{ id: HarnessId; installed: boolean }[] | undefined>(initialHarnesses);
+  const harnesses = useHarnesses();
+  const [harnessLoaded, setHarnessLoaded] = useState(false);
+  const availableHarnesses = initialHarnesses ?? (harnessLoaded ? harnesses : undefined);
   const [harnessLoadFailed, setHarnessLoadFailed] = useState(false);
   useEffect(() => {
     if (initialHarnesses) return;
     let live = true;
-    void fetchHarnesses().then((items) => { if (live) setAvailableHarnesses(items); }).catch(() => { if (live) setHarnessLoadFailed(true); });
+    void (getSnapshot().length ? Promise.resolve() : loadHarnesses()).then(() => { if (live) setHarnessLoaded(true); }).catch(() => { if (live) setHarnessLoadFailed(true); });
     return () => { live = false; };
   }, [initialHarnesses]);
   const [server, setServer] = useState<ServerSettings | undefined>(initialServer);

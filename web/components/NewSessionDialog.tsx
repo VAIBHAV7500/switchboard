@@ -1,7 +1,8 @@
 import { FolderOpen } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type Ref } from "react";
-import { DEFAULT_HARNESS, HARNESS_DESCRIPTORS, type HarnessId } from "../../src/core/harnesses";
-import { fetchHarnesses, fetchSettings, fetchRecentFolders, type PickOutcome, type RecentFolder } from "../lib/api";
+import { DEFAULT_HARNESS, descriptorFor, isBuiltinHarness, type HarnessId } from "../../src/core/harnesses";
+import { fetchSettings, fetchRecentFolders, type PickOutcome, type RecentFolder } from "../lib/api";
+import { getSnapshot, loadHarnesses, useHarnesses } from "../lib/harnesses";
 import { FolderCombobox } from "./FolderCombobox";
 import { validateNewSession, type NewSessionErrors } from "../lib/view";
 import { useBackdropClose } from "./Modal";
@@ -11,7 +12,7 @@ import { ErrorText } from "./ui/error-text";
 interface Props {
   onCancel(): void;
   /** Resolves with an error message to show, or undefined on success. */
-  onSubmit(input: { name: string; dir: string; harness: HarnessId }): Promise<string | undefined>;
+  onSubmit(input: { name: string; dir: string; harness: HarnessId; model?: string; effort?: string }): Promise<string | undefined>;
   /** Browse…: opens the native folder dialog, starting from the typed folder. Without it the folder can only be typed. */
   onPickFolder?(start: string): Promise<PickOutcome>;
   /** Opened from a project's + whose launch failed: its folder, and why it failed. */
@@ -66,24 +67,27 @@ function Field({ id, label, hint, value, error, placeholder, maxLength, inputRef
   );
 }
 
-export function initialHarness(preferred: HarnessId, items: { id: HarnessId; installed: boolean }[]): HarnessId {
-  return items.find((item) => item.id === preferred && item.installed)?.id ?? items.find((item) => item.id === DEFAULT_HARNESS && item.installed)?.id ?? items.find((item) => item.installed)?.id ?? preferred;
+export function initialHarness(preferred: HarnessId, items: { id: HarnessId; installed: boolean; launchable?: boolean }[]): HarnessId {
+  return items.find((item) => item.id === preferred && item.installed && item.launchable !== false)?.id ?? items.find((item) => item.id === DEFAULT_HARNESS && item.installed && item.launchable !== false)?.id ?? items.find((item) => item.installed && item.launchable !== false)?.id ?? preferred;
 }
 
 /** Starts a coding-agent session in tmux; the server re-validates everything. */
 export function NewSessionDialog({ onCancel, onSubmit, onPickFolder, initialDir = "", initialError }: Props) {
-  const [harness, setHarness] = useState<HarnessId>(DEFAULT_HARNESS);
-  const [available, setAvailable] = useState<{ id: HarnessId; installed: boolean }[]>();
+  const [harness, setHarness] = useState<HarnessId>(() => initialHarness(DEFAULT_HARNESS, getSnapshot()));
+  const available = useHarnesses();
+  const [harnessLoadFailed, setHarnessLoadFailed] = useState(false);
+  const [model, setModel] = useState("");
+  const [effort, setEffort] = useState("");
   useEffect(() => {
     let active = true;
-    void Promise.allSettled([fetchHarnesses(), fetchSettings()]).then(([harnesses, settings]) => {
+    void Promise.allSettled([getSnapshot().length ? Promise.resolve() : loadHarnesses(), fetchSettings()]).then(([harnesses, settings]) => {
       if (!active) return;
       const preferred = settings.status === "fulfilled" ? settings.value.defaultHarness ?? DEFAULT_HARNESS : DEFAULT_HARNESS;
       if (harnesses.status === "fulfilled") {
-        setAvailable(harnesses.value);
-        setHarness(initialHarness(preferred, harnesses.value));
+        setHarness(initialHarness(preferred, getSnapshot()));
       } else {
-        setHarness(preferred);
+        setHarnessLoadFailed(true);
+        setHarness(isBuiltinHarness(preferred) ? preferred : DEFAULT_HARNESS);
       }
     });
     return () => { active = false; };
@@ -108,7 +112,7 @@ export function NewSessionDialog({ onCancel, onSubmit, onPickFolder, initialDir 
     // Move focus to the first invalid field; its error has role="alert", so it is announced even if focus was already there.
     if (found.name || found.dir) return void (found.name ? nameRef : dirRef).current?.focus();
     setBusy(true);
-    const error = await onSubmit({ name: name.trim(), dir: dir.trim(), harness });
+    const error = await onSubmit({ name: name.trim(), dir: dir.trim(), harness, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
     setBusy(false);
     if (error) setServerError(error);
   };
@@ -135,6 +139,16 @@ export function NewSessionDialog({ onCancel, onSubmit, onPickFolder, initialDir 
     </Button>
   ) : undefined;
 
+  const selected = available.find((item) => item.id === harness);
+  const launchable = available.filter((item) => item.installed && item.launchable !== false);
+  useEffect(() => {
+    if (launchable.length && !launchable.some((item) => item.id === harness)) {
+      setHarness(initialHarness(harness, launchable));
+      setModel("");
+      setEffort("");
+    }
+  }, [available, harness]);
+
   return (
     <div className="sb-backdrop fixed inset-0 z-30 flex items-start justify-center bg-black/40 p-4 pt-24" {...backdrop} data-panel-backdrop>
       <div
@@ -148,14 +162,28 @@ export function NewSessionDialog({ onCancel, onSubmit, onPickFolder, initialDir 
         <h2 id="new-session-title" className="text-lg font-semibold">
           New session
         </h2>
-        <p className="text-sm text-muted-foreground">Starts {HARNESS_DESCRIPTORS[harness].label} in tmux and opens its terminal here. Your own terminal can attach to it too.</p>
+        <p className="text-sm text-muted-foreground">Starts {selected?.label ?? descriptorFor(harness).label} in tmux and opens its terminal here. Your own terminal can attach to it too.</p>
         <form className="flex flex-col gap-4" onSubmit={(e) => void submit(e)} noValidate>
-          {(available?.filter((item) => item.installed).length ?? 0) > 1 ? <div className="flex flex-col gap-1">
+          {launchable.length > 1 ? <div className="flex flex-col gap-1">
             <label htmlFor="new-harness" className="text-sm font-medium">Coding agent</label>
-            <select id="new-harness" value={harness} onChange={(e) => setHarness(e.target.value as HarnessId)} className="h-10 rounded-md border border-input bg-card px-3 text-sm">
-              {available?.filter((item) => item.installed).map(({ id }) => (
-                <option key={id} value={id}>{HARNESS_DESCRIPTORS[id].label}</option>
+            <select id="new-harness" value={harness} onChange={(e) => { setHarness(e.target.value as HarnessId); setModel(""); setEffort(""); }} className="h-10 rounded-md border border-input bg-card px-3 text-sm">
+              {launchable.map(({ id, label }) => (
+                <option key={id} value={id}>{label}</option>
               ))}
+            </select>
+          </div> : null}
+          {selected?.models.length ? <div className="flex flex-col gap-1">
+            <label htmlFor="new-model" className="text-sm font-medium">Model</label>
+            <select id="new-model" value={model} onChange={(e) => setModel(e.target.value)} className="h-10 rounded-md border border-input bg-card px-3 text-sm">
+              <option value="">Default</option>
+              {selected.models.map((value) => <option key={value} value={value}>{value}</option>)}
+            </select>
+          </div> : null}
+          {selected?.efforts.length ? <div className="flex flex-col gap-1">
+            <label htmlFor="new-effort" className="text-sm font-medium">Effort</label>
+            <select id="new-effort" value={effort} onChange={(e) => setEffort(e.target.value)} className="h-10 rounded-md border border-input bg-card px-3 text-sm">
+              <option value="">Default</option>
+              {selected.efforts.map((value) => <option key={value} value={value}>{value}</option>)}
             </select>
           </div> : null}
           <FolderCombobox value={dir} onChange={(value) => { setDir(value); setErrors((prev) => ({ ...prev, dir: undefined })); }} folders={folders} error={errors.dir} inputRef={dirRef} action={browseButton} picking={picking} initialDir={initialDir} />
@@ -179,7 +207,7 @@ export function NewSessionDialog({ onCancel, onSubmit, onPickFolder, initialDir 
             <Button variant="ghost" onClick={onCancel} data-close>
               Cancel
             </Button>
-            <Button type="submit" disabled={busy} data-start-session>
+            <Button type="submit" disabled={busy || !(launchable.some((item) => item.id === harness) || (harnessLoadFailed && available.length === 0 && isBuiltinHarness(harness)))} data-start-session>
               {busy ? "Starting…" : "Start session"}
             </Button>
           </div>

@@ -1,5 +1,11 @@
-import { expect, test } from "bun:test";
-import { harnessSetup, type HarnessSetupDeps } from "../../src/cli/sb";
+import { afterAll, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const home = mkdtempSync(join(tmpdir(), "sb-setup-test-"));
+afterAll(() => rmSync(home, { recursive: true, force: true }));
+import { harnessSetup, type HarnessSetupDeps } from "../../src/cli/commands";
 import { HARNESS_IDS, type HarnessId } from "../../src/core/harnesses";
 import { HARNESSES } from "../../src/harness/registry";
 
@@ -15,7 +21,7 @@ function fixture(detected: HarnessId[] = []) {
       uninstall: () => { calls.push(`uninstall:${id}`); return []; },
     } };
   }
-  const deps: HarnessSetupDeps = { adapters, ctx: { repoRoot: "/repo", env: { PATH: "" } },
+  const deps: HarnessSetupDeps = { adapters, ctx: { repoRoot: "/repo", env: { PATH: "", HOME: home, CLAUDE_CONFIG_DIR: join(home, "claude"), CODEX_HOME: join(home, "coding") } },
     tmux: () => ({ step: "tmux", ok: true, detail: "ok" }), print: () => {}, error: (line) => errors.push(line) };
   return { calls, errors, deps };
 }

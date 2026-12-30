@@ -5,6 +5,7 @@ import { createStore, migrate, openDb } from "../../src/server/db";
 import type { Enricher } from "../../src/server/enrich";
 import { backfillRepos, ingestOnce, readChunk, settleBackground, TOOL_OUTPUT_MAX, withToolOutputExcerpt } from "../../src/server/ingest";
 import { at, session, tmp } from "../helpers";
+import { buildTurns } from "../../web/lib/turns";
 
 const fakeGit: Enricher = { gitBranch: () => "main" };
 const line = (payload: unknown, seconds: number, extra: Record<string, unknown> = {}) =>
@@ -21,6 +22,71 @@ function setup() {
 }
 
 describe("ingestOnce", () => {
+  test("custom sessions stamp missing turn ids across ingests, pair tools, and ignore events after end", () => {
+    const { spool, store, file } = setup();
+    const custom = (event: string, second: number, extra: Record<string, unknown> = {}) => line(p("native", event, extra), second, { harness: "acme", pid: 999 });
+    writeFileSync(file, custom("SessionStart", 1) + custom("UserPromptSubmit", 2, { prompt: "go" }));
+    ingestOnce(store, spool, fakeGit);
+    appendFileSync(file, custom("PreToolUse", 3, { tool_name: "Bash", tool_use_id: "t1", tool_input: { command: "echo hi" } }) + custom("PostToolUse", 4, { tool_name: "Bash", tool_use_id: "t1", tool_response: "hi" }) + custom("Stop", 5, { last_assistant_message: "Done." }));
+    ingestOnce(store, spool, fakeGit);
+    const events = store.eventsFor("acme:native", 20);
+    const turns = buildTurns(events, true);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]).toMatchObject({ prompt: "go", reply: "Done.", status: "done" });
+    expect(turns[0]!.steps).toHaveLength(1);
+    expect(store.getSession("acme:native")?.pid).toBeUndefined();
+    appendFileSync(file, custom("SessionEnd", 6) + custom("UserPromptSubmit", 7, { prompt: "ignored" }));
+    ingestOnce(store, spool, fakeGit);
+    expect(store.getSession("acme:native")?.status).toBe("ended");
+    expect(store.eventsFor("acme:native", 20)).toHaveLength(6);
+  });
+
+  test("custom pid comes only from the trusted pane lookup and is cached within an ingest", () => {
+    const { spool, store, file } = setup();
+    const extra = { harness: "acme", pid: 999, tmux: { socket: "/tmp/tmux", pane: "%1" } };
+    writeFileSync(file, line(p("native", "SessionStart"), 1, extra) + line(p("native", "UserPromptSubmit", { prompt: "go" }), 2, extra));
+    let calls = 0;
+    ingestOnce(store, spool, { ...fakeGit, launchedPanePid: () => { calls++; return 123; } });
+    expect(store.getSession("acme:native")?.pid).toBe(123);
+    expect(calls).toBe(1);
+  });
+
+  test("a custom session sharing a pane pid cannot supersede another harness", () => {
+    const { spool, store, file } = setup();
+    writeFileSync(file, line(p("builtin", "SessionStart"), 1, { pid: 123 }) + line(p("native", "SessionStart"), 2, { harness: "acme", tmux: { socket: "/tmp/tmux", pane: "%1" } }));
+    ingestOnce(store, spool, { ...fakeGit, launchedPanePid: () => 123 });
+    expect(store.getSession("builtin")?.status).toBe("idle");
+    expect(store.getSession("acme:native")?.previousSessionId).toBeUndefined();
+    appendFileSync(file, line(p("builtin2", "SessionStart"), 3, { pid: 123 }));
+    ingestOnce(store, spool, fakeGit);
+    expect(store.getSession("acme:native")?.status).toBe("idle");
+    expect(store.getSession("builtin")?.status).toBe("ended");
+  });
+
+  test("custom explicit prompt ids are preserved and a resumed session cannot retain an old pid", () => {
+    const { spool, store, file } = setup();
+    const extra = { harness: "acme", tmux: { socket: "/tmp/tmux", pane: "%1" } };
+    writeFileSync(file, line(p("native", "SessionStart"), 1, extra) + line(p("native", "UserPromptSubmit", { prompt: "go", prompt_id: "native-turn" }), 2, extra) + line(p("native", "Stop", { prompt_id: "explicit", last_assistant_message: "done" }), 3, extra));
+    ingestOnce(store, spool, { ...fakeGit, launchedPanePid: () => 123 });
+    const events = store.eventsFor("acme:native", 20);
+    expect(events.find((e) => e.event === "UserPromptSubmit")?.payload).toMatchObject({ prompt_id: "native-turn" });
+    expect(events.find((e) => e.event === "Stop")?.payload).toMatchObject({ prompt_id: "explicit" });
+    appendFileSync(file, line(p("native", "SessionStart", { source: "resume" }), 4, { harness: "acme", pid: 999 }));
+    ingestOnce(store, spool, fakeGit);
+    expect(store.getSession("acme:native")?.pid).toBeUndefined();
+  });
+
+  test("custom prompts use timestamp ids, disambiguate simultaneous prompts, and stamp permission requests", () => {
+    const { spool, store, file } = setup();
+    const custom = (event: string, second: number, extra: Record<string, unknown> = {}) => line(p("native", event, extra), second, { harness: "acme" });
+    writeFileSync(file, custom("SessionStart", 1) + custom("UserPromptSubmit", 2, { prompt: "one" }) + custom("UserPromptSubmit", 2, { prompt: "two" }) + custom("PermissionRequest", 3, { tool_name: "Bash", tool_use_id: "t" }));
+    ingestOnce(store, spool, fakeGit);
+    const events = store.eventsFor("acme:native", 20);
+    const prompts = events.filter((e) => e.event === "UserPromptSubmit").map((e) => (e.payload as { prompt_id: string }).prompt_id);
+    expect(new Set(prompts).size).toBe(2);
+    expect(prompts).toContain(`p-${at(2)}`);
+    expect(store.getSession("acme:native")?.lastPromptId).toBe((events.find((e) => e.event === "PermissionRequest")!.payload as { prompt_id: string }).prompt_id);
+  });
   test("consumes complete lines only; a partial trailing line waits for the next call", () => {
     const { spool, store, file } = setup();
     const second = line(p("s1", "UserPromptSubmit", { prompt: "hi" }), 2);
